@@ -1,0 +1,106 @@
+{
+  "machine": "Apple M4 Max",
+  "os": "macOS-15.3.1-arm64-arm-64bit",
+  "toolchain": [
+    "scarb 2.22.0",
+    "cairo: 2.22.0 (https://crates.io/crates/cairo-lang-compiler/2.22.0)",
+    "sierra: 1.10.0",
+    "arch: aarch64-apple-darwin"
+  ],
+  "gas_metering": "disabled",
+  "source_sha256": "8be04f4e1ca8c02ec09119dbd213fb7b456e6088485fd5dcbd5b7dd912f7f28c",
+  "order": [
+    "portable",
+    "qm31_opcode",
+    "qm31_opcode",
+    "portable"
+  ],
+  "tests_passed_per_run": 72,
+  "selected_results": [
+    {
+      "test": "stwo_verifier_core::fri_test::valid_proof_passes_verification",
+      "portable": {
+        "steps": 14631,
+        "memory_holes": 1929,
+        "builtins": {
+          "range_check_builtin": 1470
+        }
+      },
+      "qm31_opcode": {
+        "steps": 11767,
+        "memory_holes": 1359,
+        "builtins": {
+          "range_check_builtin": 979
+        }
+      }
+    },
+    {
+      "test": "stwo_verifier_core::fri_test::valid_proof_with_fold_step_2_passes_verification",
+      "portable": {
+        "steps": 31048,
+        "memory_holes": 3483,
+        "builtins": {
+          "range_check_builtin": 4174
+        }
+      },
+      "qm31_opcode": {
+        "steps": 17135,
+        "memory_holes": 1971,
+        "builtins": {
+          "range_check_builtin": 1630
+        }
+      }
+    },
+    {
+      "test": "stwo_verifier_core::fri_test::valid_proof_with_fold_step_3_passes_verification",
+      "portable": {
+        "steps": 42998,
+        "memory_holes": 4643,
+        "builtins": {
+          "range_check_builtin": 6153
+        }
+      },
+      "qm31_opcode": {
+        "steps": 20742,
+        "memory_holes": 2542,
+        "builtins": {
+          "range_check_builtin": 2048
+        }
+      }
+    },
+    {
+      "test": "stwo_verifier_core::pcs::quotients::test::test_accumulate_row_quotients",
+      "portable": {
+        "steps": 4271,
+        "memory_holes": 329,
+        "builtins": {
+          "range_check_builtin": 656
+        }
+      },
+      "qm31_opcode": {
+        "steps": 941,
+        "memory_holes": 128,
+        "builtins": {
+          "range_check_builtin": 68
+        }
+      }
+    },
+    {
+      "test": "stwo_verifier_core::pcs::quotients::test::test_fri_answers_with_1000_columns",
+      "portable": {
+        "steps": 1526880,
+        "memory_holes": 238418,
+        "builtins": {
+          "range_check_builtin": 88029
+        }
+      },
+      "qm31_opcode": {
+        "steps": 1220709,
+        "memory_holes": 15469,
+        "builtins": {
+          "range_check_builtin": 52659
+        }
+      }
+    }
+  ]
+}
