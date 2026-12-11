@@ -1,0 +1,90 @@
+{
+  "butterflies": 256,
+  "modulus": 12289,
+  "samples": [
+    {
+      "compiler": "upstream",
+      "tests": {
+        "generic_modulus_stage": {
+          "test_gas": 2224380,
+          "steps": 20228,
+          "memory_holes": 541,
+          "builtins": {
+            "range_check_builtin": 2804
+          }
+        },
+        "singleton_modulus_stage": {
+          "test_gas": 2129660,
+          "steps": 19460,
+          "memory_holes": 541,
+          "builtins": {
+            "range_check_builtin": 2548
+          }
+        }
+      }
+    },
+    {
+      "compiler": "candidate",
+      "tests": {
+        "generic_modulus_stage": {
+          "test_gas": 2224380,
+          "steps": 20228,
+          "memory_holes": 541,
+          "builtins": {
+            "range_check_builtin": 2804
+          }
+        },
+        "singleton_modulus_stage": {
+          "test_gas": 2078460,
+          "steps": 18948,
+          "memory_holes": 541,
+          "builtins": {
+            "range_check_builtin": 2548
+          }
+        }
+      }
+    },
+    {
+      "compiler": "candidate",
+      "tests": {
+        "generic_modulus_stage": {
+          "test_gas": 2224380,
+          "steps": 20228,
+          "memory_holes": 541,
+          "builtins": {
+            "range_check_builtin": 2804
+          }
+        },
+        "singleton_modulus_stage": {
+          "test_gas": 2078460,
+          "steps": 18948,
+          "memory_holes": 541,
+          "builtins": {
+            "range_check_builtin": 2548
+          }
+        }
+      }
+    },
+    {
+      "compiler": "upstream",
+      "tests": {
+        "generic_modulus_stage": {
+          "test_gas": 2224380,
+          "steps": 20228,
+          "memory_holes": 541,
+          "builtins": {
+            "range_check_builtin": 2804
+          }
+        },
+        "singleton_modulus_stage": {
+          "test_gas": 2129660,
+          "steps": 19460,
+          "memory_holes": 541,
+          "builtins": {
+            "range_check_builtin": 2548
+          }
+        }
+      }
+    }
+  ]
+}

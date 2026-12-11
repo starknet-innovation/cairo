@@ -1,0 +1,1853 @@
+{
+  "jezero_commit": "43eb5c4cdb424fe5ca18fadb52fbabe0d2b13aeb",
+  "reference_fixtures": {
+    "blake2s-message-1.json": "aae421cb2f0f1153a27eba54a25b44f30b5c2336c4ad24eec285402cf84dfe20",
+    "blake2s-message-5.json": "9705617247c32f0215e9f60c34d32e498114e97edb09eecd77d76f77080eeffe",
+    "blake2s-message-8.json": "e967659825b5a29417dd9d86b92f1c43b0706144ec007b674a96846a75f5794b",
+    "blake2s.json": "cee39e9c55749623769f152d1ccf1581125de333ca0a8d437df7d6ff43f2c31e",
+    "images.json": "0a1ab48d468b7bf7f7e6d9db12350f71b8e4939c4622b66876cd8620802053d2",
+    "sha256-shallow-layer1.json": "f66ea2c99f0560415c4552cc7caaa647f06032a5e1924b75038dd766ae08993c",
+    "sha256-shallow-layer3.json": "8c2755775f3c4aa3ecb6fbf66f9dabcacd45f7a603257daeae7104a779ae5832",
+    "sha256.json": "ecb1c3ad76ace2b1a311a7d610ce5c5b2265db88d0a08195b7c123a032ba7423"
+  },
+  "host": {
+    "cpu": "Apple M4 Max",
+    "os": "macOS-15.3.1-arm64-arm-64bit",
+    "arch": "arm64"
+  },
+  "cairo_test": "cairo-test 2.22.0",
+  "samples": [
+    {
+      "configuration": "upstream_original",
+      "tests": [
+        {
+          "test": "accepts_protocol_execution_context_and_rejects_empty_dapp_signature",
+          "test_gas": 115800,
+          "steps": 194,
+          "memory_holes": 189,
+          "builtins": {
+            "range_check_builtin": 3
+          },
+          "syscalls": {
+            "GetExecutionInfo": 6,
+            "StorageRead": 1,
+            "StorageWrite": 1
+          }
+        },
+        {
+          "test": "rejects_forwarded_execution",
+          "test_gas": 57570,
+          "steps": 71,
+          "memory_holes": 72,
+          "builtins": {},
+          "syscalls": {
+            "GetExecutionInfo": 1,
+            "StorageWrite": 1
+          }
+        },
+        {
+          "test": "rejects_different_protocol_sender",
+          "test_gas": 59870,
+          "steps": 94,
+          "memory_holes": 109,
+          "builtins": {},
+          "syscalls": {
+            "GetExecutionInfo": 3,
+            "StorageWrite": 1
+          }
+        },
+        {
+          "test": "rejects_legacy_invoke",
+          "test_gas": 59270,
+          "steps": 91,
+          "memory_holes": 107,
+          "builtins": {},
+          "syscalls": {
+            "GetExecutionInfo": 3,
+            "StorageWrite": 1
+          }
+        },
+        {
+          "test": "invoke_validation_rejects_empty_signature",
+          "test_gas": 60700,
+          "steps": 127,
+          "memory_holes": 99,
+          "builtins": {},
+          "syscalls": {
+            "GetExecutionInfo": 3,
+            "StorageWrite": 1
+          }
+        },
+        {
+          "test": "validate_blake2s_invoke_with_the_reference_signature",
+          "test_gas": 61744950,
+          "steps": 462057,
+          "memory_holes": 16443,
+          "builtins": {
+            "bitwise_builtin": 2373,
+            "range_check_builtin": 82814
+          },
+          "syscalls": {
+            "GetExecutionInfo": 3,
+            "StorageRead": 1,
+            "StorageWrite": 1
+          }
+        },
+        {
+          "test": "verify_blake2s_message_one",
+          "test_gas": 61959860,
+          "steps": 464658,
+          "memory_holes": 16207,
+          "builtins": {
+            "bitwise_builtin": 2373,
+            "range_check_builtin": 83017
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "verify_blake2s_message_five",
+          "test_gas": 61861123,
+          "steps": 463672,
+          "memory_holes": 16217,
+          "builtins": {
+            "bitwise_builtin": 2374,
+            "range_check_builtin": 82960
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "verify_blake2s_message_eight",
+          "test_gas": 61845593,
+          "steps": 463591,
+          "memory_holes": 16140,
+          "builtins": {
+            "bitwise_builtin": 2374,
+            "range_check_builtin": 82942
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "reject_blake2s_signature_with_altered_message",
+          "test_gas": 61925616,
+          "steps": 464244,
+          "memory_holes": 16228,
+          "builtins": {
+            "bitwise_builtin": 2375,
+            "range_check_builtin": 83025
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "reject_blake2s_signature_with_altered_key",
+          "test_gas": 61671583,
+          "steps": 461949,
+          "memory_holes": 16172,
+          "builtins": {
+            "bitwise_builtin": 2374,
+            "range_check_builtin": 82813
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "reject_blake2s_signature_with_altered_bytes",
+          "test_gas": 61721953,
+          "steps": 462362,
+          "memory_holes": 16232,
+          "builtins": {
+            "bitwise_builtin": 2374,
+            "range_check_builtin": 82891
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "reject_sha256_signature_on_the_blake2s_verifier",
+          "test_gas": 61866003,
+          "steps": 463710,
+          "memory_holes": 16218,
+          "builtins": {
+            "bitwise_builtin": 2374,
+            "range_check_builtin": 82954
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "rejects_noncanonical_groups_and_radices",
+          "test_gas": 6940242,
+          "steps": 53966,
+          "memory_holes": 1959,
+          "builtins": {
+            "bitwise_builtin": 1446,
+            "range_check_builtin": 7916
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "matches_reference_fields",
+          "test_gas": 9859845,
+          "steps": 78076,
+          "memory_holes": 2536,
+          "builtins": {
+            "bitwise_builtin": 1427,
+            "range_check_builtin": 14829
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "matches_reference_paths_in_all_routes",
+          "test_gas": 18016455,
+          "steps": 145200,
+          "memory_holes": 6308,
+          "builtins": {
+            "bitwise_builtin": 2135,
+            "range_check_builtin": 24609
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "guard_uses_the_special_radix_only_at_step_zero",
+          "test_gas": 243648,
+          "steps": 1806,
+          "memory_holes": 113,
+          "builtins": {
+            "bitwise_builtin": 16,
+            "range_check_builtin": 395
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "packed_chain_matches_the_portable_frame",
+          "test_gas": 301676,
+          "steps": 2187,
+          "memory_holes": 89,
+          "builtins": {
+            "bitwise_builtin": 24,
+            "range_check_builtin": 531
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "blake2s_zero_frame",
+          "test_gas": 32234,
+          "steps": 225,
+          "memory_holes": 21,
+          "builtins": {
+            "range_check_builtin": 60
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "matches_split_and_lexicographic_rank_vectors",
+          "test_gas": 4245070,
+          "steps": 38215,
+          "memory_holes": 213,
+          "builtins": {
+            "range_check_builtin": 5895
+          },
+          "syscalls": {}
+        }
+      ]
+    },
+    {
+      "configuration": "upstream_typed",
+      "tests": [
+        {
+          "test": "accepts_protocol_execution_context_and_rejects_empty_dapp_signature",
+          "test_gas": 115800,
+          "steps": 194,
+          "memory_holes": 189,
+          "builtins": {
+            "range_check_builtin": 3
+          },
+          "syscalls": {
+            "GetExecutionInfo": 6,
+            "StorageRead": 1,
+            "StorageWrite": 1
+          }
+        },
+        {
+          "test": "rejects_forwarded_execution",
+          "test_gas": 57570,
+          "steps": 71,
+          "memory_holes": 72,
+          "builtins": {},
+          "syscalls": {
+            "GetExecutionInfo": 1,
+            "StorageWrite": 1
+          }
+        },
+        {
+          "test": "rejects_different_protocol_sender",
+          "test_gas": 59870,
+          "steps": 94,
+          "memory_holes": 109,
+          "builtins": {},
+          "syscalls": {
+            "GetExecutionInfo": 3,
+            "StorageWrite": 1
+          }
+        },
+        {
+          "test": "rejects_legacy_invoke",
+          "test_gas": 59270,
+          "steps": 91,
+          "memory_holes": 107,
+          "builtins": {},
+          "syscalls": {
+            "GetExecutionInfo": 3,
+            "StorageWrite": 1
+          }
+        },
+        {
+          "test": "invoke_validation_rejects_empty_signature",
+          "test_gas": 60700,
+          "steps": 127,
+          "memory_holes": 99,
+          "builtins": {},
+          "syscalls": {
+            "GetExecutionInfo": 3,
+            "StorageWrite": 1
+          }
+        },
+        {
+          "test": "validate_blake2s_invoke_with_the_reference_signature",
+          "test_gas": 56345410,
+          "steps": 422445,
+          "memory_holes": 12561,
+          "builtins": {
+            "bitwise_builtin": 2373,
+            "range_check_builtin": 68390
+          },
+          "syscalls": {
+            "GetExecutionInfo": 3,
+            "StorageRead": 1,
+            "StorageWrite": 1
+          }
+        },
+        {
+          "test": "verify_blake2s_message_one",
+          "test_gas": 56555600,
+          "steps": 425014,
+          "memory_holes": 12316,
+          "builtins": {
+            "bitwise_builtin": 2373,
+            "range_check_builtin": 68587
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "verify_blake2s_message_five",
+          "test_gas": 56452143,
+          "steps": 423996,
+          "memory_holes": 12317,
+          "builtins": {
+            "bitwise_builtin": 2374,
+            "range_check_builtin": 68524
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "verify_blake2s_message_eight",
+          "test_gas": 56441643,
+          "steps": 423936,
+          "memory_holes": 12264,
+          "builtins": {
+            "bitwise_builtin": 2374,
+            "range_check_builtin": 68505
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "reject_blake2s_signature_with_altered_message",
+          "test_gas": 56516636,
+          "steps": 424568,
+          "memory_holes": 12328,
+          "builtins": {
+            "bitwise_builtin": 2375,
+            "range_check_builtin": 68589
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "reject_blake2s_signature_with_altered_key",
+          "test_gas": 56272043,
+          "steps": 422337,
+          "memory_holes": 12290,
+          "builtins": {
+            "bitwise_builtin": 2374,
+            "range_check_builtin": 68389
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "reject_blake2s_signature_with_altered_bytes",
+          "test_gas": 56312973,
+          "steps": 422686,
+          "memory_holes": 12332,
+          "builtins": {
+            "bitwise_builtin": 2374,
+            "range_check_builtin": 68455
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "reject_sha256_signature_on_the_blake2s_verifier",
+          "test_gas": 56457023,
+          "steps": 424034,
+          "memory_holes": 12318,
+          "builtins": {
+            "bitwise_builtin": 2374,
+            "range_check_builtin": 68518
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "rejects_noncanonical_groups_and_radices",
+          "test_gas": 6940242,
+          "steps": 53966,
+          "memory_holes": 1959,
+          "builtins": {
+            "bitwise_builtin": 1446,
+            "range_check_builtin": 7916
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "matches_reference_fields",
+          "test_gas": 9859845,
+          "steps": 78076,
+          "memory_holes": 2536,
+          "builtins": {
+            "bitwise_builtin": 1427,
+            "range_check_builtin": 14829
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "matches_reference_paths_in_all_routes",
+          "test_gas": 18016455,
+          "steps": 145200,
+          "memory_holes": 6308,
+          "builtins": {
+            "bitwise_builtin": 2135,
+            "range_check_builtin": 24609
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "guard_uses_the_special_radix_only_at_step_zero",
+          "test_gas": 177098,
+          "steps": 1315,
+          "memory_holes": 64,
+          "builtins": {
+            "bitwise_builtin": 16,
+            "range_check_builtin": 230
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "packed_chain_matches_the_portable_frame",
+          "test_gas": 207686,
+          "steps": 1485,
+          "memory_holes": 29,
+          "builtins": {
+            "bitwise_builtin": 24,
+            "range_check_builtin": 294
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "blake2s_zero_frame",
+          "test_gas": 7434,
+          "steps": 43,
+          "memory_holes": 1,
+          "builtins": {},
+          "syscalls": {}
+        },
+        {
+          "test": "matches_split_and_lexicographic_rank_vectors",
+          "test_gas": 4245070,
+          "steps": 38215,
+          "memory_holes": 213,
+          "builtins": {
+            "range_check_builtin": 5895
+          },
+          "syscalls": {}
+        }
+      ]
+    },
+    {
+      "configuration": "candidate_typed",
+      "tests": [
+        {
+          "test": "accepts_protocol_execution_context_and_rejects_empty_dapp_signature",
+          "test_gas": 115800,
+          "steps": 194,
+          "memory_holes": 189,
+          "builtins": {
+            "range_check_builtin": 3
+          },
+          "syscalls": {
+            "GetExecutionInfo": 6,
+            "StorageRead": 1,
+            "StorageWrite": 1
+          }
+        },
+        {
+          "test": "rejects_forwarded_execution",
+          "test_gas": 57570,
+          "steps": 71,
+          "memory_holes": 72,
+          "builtins": {},
+          "syscalls": {
+            "GetExecutionInfo": 1,
+            "StorageWrite": 1
+          }
+        },
+        {
+          "test": "rejects_different_protocol_sender",
+          "test_gas": 59870,
+          "steps": 94,
+          "memory_holes": 109,
+          "builtins": {},
+          "syscalls": {
+            "GetExecutionInfo": 3,
+            "StorageWrite": 1
+          }
+        },
+        {
+          "test": "rejects_legacy_invoke",
+          "test_gas": 59270,
+          "steps": 91,
+          "memory_holes": 107,
+          "builtins": {},
+          "syscalls": {
+            "GetExecutionInfo": 3,
+            "StorageWrite": 1
+          }
+        },
+        {
+          "test": "invoke_validation_rejects_empty_signature",
+          "test_gas": 60700,
+          "steps": 127,
+          "memory_holes": 99,
+          "builtins": {},
+          "syscalls": {
+            "GetExecutionInfo": 3,
+            "StorageWrite": 1
+          }
+        },
+        {
+          "test": "validate_blake2s_invoke_with_the_reference_signature",
+          "test_gas": 54784430,
+          "steps": 406891,
+          "memory_holes": 12003,
+          "builtins": {
+            "bitwise_builtin": 2373,
+            "range_check_builtin": 68390
+          },
+          "syscalls": {
+            "GetExecutionInfo": 3,
+            "StorageRead": 1,
+            "StorageWrite": 1
+          }
+        },
+        {
+          "test": "verify_blake2s_message_one",
+          "test_gas": 54994020,
+          "steps": 409454,
+          "memory_holes": 11758,
+          "builtins": {
+            "bitwise_builtin": 2373,
+            "range_check_builtin": 68587
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "verify_blake2s_message_five",
+          "test_gas": 54889963,
+          "steps": 408430,
+          "memory_holes": 11759,
+          "builtins": {
+            "bitwise_builtin": 2374,
+            "range_check_builtin": 68524
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "verify_blake2s_message_eight",
+          "test_gas": 54880663,
+          "steps": 408382,
+          "memory_holes": 11706,
+          "builtins": {
+            "bitwise_builtin": 2374,
+            "range_check_builtin": 68505
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "reject_blake2s_signature_with_altered_message",
+          "test_gas": 54954456,
+          "steps": 409002,
+          "memory_holes": 11770,
+          "builtins": {
+            "bitwise_builtin": 2375,
+            "range_check_builtin": 68589
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "reject_blake2s_signature_with_altered_key",
+          "test_gas": 54711063,
+          "steps": 406783,
+          "memory_holes": 11732,
+          "builtins": {
+            "bitwise_builtin": 2374,
+            "range_check_builtin": 68389
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "reject_blake2s_signature_with_altered_bytes",
+          "test_gas": 54750793,
+          "steps": 407120,
+          "memory_holes": 11774,
+          "builtins": {
+            "bitwise_builtin": 2374,
+            "range_check_builtin": 68455
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "reject_sha256_signature_on_the_blake2s_verifier",
+          "test_gas": 54894843,
+          "steps": 408468,
+          "memory_holes": 11760,
+          "builtins": {
+            "bitwise_builtin": 2374,
+            "range_check_builtin": 68518
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "rejects_noncanonical_groups_and_radices",
+          "test_gas": 6940242,
+          "steps": 53966,
+          "memory_holes": 1959,
+          "builtins": {
+            "bitwise_builtin": 1446,
+            "range_check_builtin": 7916
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "matches_reference_fields",
+          "test_gas": 9859845,
+          "steps": 78076,
+          "memory_holes": 2536,
+          "builtins": {
+            "bitwise_builtin": 1427,
+            "range_check_builtin": 14829
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "matches_reference_paths_in_all_routes",
+          "test_gas": 18016455,
+          "steps": 145200,
+          "memory_holes": 6308,
+          "builtins": {
+            "bitwise_builtin": 2135,
+            "range_check_builtin": 24609
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "guard_uses_the_special_radix_only_at_step_zero",
+          "test_gas": 171698,
+          "steps": 1261,
+          "memory_holes": 64,
+          "builtins": {
+            "bitwise_builtin": 16,
+            "range_check_builtin": 230
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "packed_chain_matches_the_portable_frame",
+          "test_gas": 201086,
+          "steps": 1419,
+          "memory_holes": 29,
+          "builtins": {
+            "bitwise_builtin": 24,
+            "range_check_builtin": 294
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "blake2s_zero_frame",
+          "test_gas": 7434,
+          "steps": 43,
+          "memory_holes": 1,
+          "builtins": {},
+          "syscalls": {}
+        },
+        {
+          "test": "matches_split_and_lexicographic_rank_vectors",
+          "test_gas": 4245070,
+          "steps": 38215,
+          "memory_holes": 213,
+          "builtins": {
+            "range_check_builtin": 5895
+          },
+          "syscalls": {}
+        }
+      ]
+    },
+    {
+      "configuration": "candidate_original",
+      "tests": [
+        {
+          "test": "accepts_protocol_execution_context_and_rejects_empty_dapp_signature",
+          "test_gas": 115800,
+          "steps": 194,
+          "memory_holes": 189,
+          "builtins": {
+            "range_check_builtin": 3
+          },
+          "syscalls": {
+            "GetExecutionInfo": 6,
+            "StorageRead": 1,
+            "StorageWrite": 1
+          }
+        },
+        {
+          "test": "rejects_forwarded_execution",
+          "test_gas": 57570,
+          "steps": 71,
+          "memory_holes": 72,
+          "builtins": {},
+          "syscalls": {
+            "GetExecutionInfo": 1,
+            "StorageWrite": 1
+          }
+        },
+        {
+          "test": "rejects_different_protocol_sender",
+          "test_gas": 59870,
+          "steps": 94,
+          "memory_holes": 109,
+          "builtins": {},
+          "syscalls": {
+            "GetExecutionInfo": 3,
+            "StorageWrite": 1
+          }
+        },
+        {
+          "test": "rejects_legacy_invoke",
+          "test_gas": 59270,
+          "steps": 91,
+          "memory_holes": 107,
+          "builtins": {},
+          "syscalls": {
+            "GetExecutionInfo": 3,
+            "StorageWrite": 1
+          }
+        },
+        {
+          "test": "invoke_validation_rejects_empty_signature",
+          "test_gas": 60700,
+          "steps": 127,
+          "memory_holes": 99,
+          "builtins": {},
+          "syscalls": {
+            "GetExecutionInfo": 3,
+            "StorageWrite": 1
+          }
+        },
+        {
+          "test": "validate_blake2s_invoke_with_the_reference_signature",
+          "test_gas": 61744950,
+          "steps": 462057,
+          "memory_holes": 16443,
+          "builtins": {
+            "bitwise_builtin": 2373,
+            "range_check_builtin": 82814
+          },
+          "syscalls": {
+            "GetExecutionInfo": 3,
+            "StorageRead": 1,
+            "StorageWrite": 1
+          }
+        },
+        {
+          "test": "verify_blake2s_message_one",
+          "test_gas": 61959860,
+          "steps": 464658,
+          "memory_holes": 16207,
+          "builtins": {
+            "bitwise_builtin": 2373,
+            "range_check_builtin": 83017
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "verify_blake2s_message_five",
+          "test_gas": 61861123,
+          "steps": 463672,
+          "memory_holes": 16217,
+          "builtins": {
+            "bitwise_builtin": 2374,
+            "range_check_builtin": 82960
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "verify_blake2s_message_eight",
+          "test_gas": 61845593,
+          "steps": 463591,
+          "memory_holes": 16140,
+          "builtins": {
+            "bitwise_builtin": 2374,
+            "range_check_builtin": 82942
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "reject_blake2s_signature_with_altered_message",
+          "test_gas": 61925616,
+          "steps": 464244,
+          "memory_holes": 16228,
+          "builtins": {
+            "bitwise_builtin": 2375,
+            "range_check_builtin": 83025
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "reject_blake2s_signature_with_altered_key",
+          "test_gas": 61671583,
+          "steps": 461949,
+          "memory_holes": 16172,
+          "builtins": {
+            "bitwise_builtin": 2374,
+            "range_check_builtin": 82813
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "reject_blake2s_signature_with_altered_bytes",
+          "test_gas": 61721953,
+          "steps": 462362,
+          "memory_holes": 16232,
+          "builtins": {
+            "bitwise_builtin": 2374,
+            "range_check_builtin": 82891
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "reject_sha256_signature_on_the_blake2s_verifier",
+          "test_gas": 61866003,
+          "steps": 463710,
+          "memory_holes": 16218,
+          "builtins": {
+            "bitwise_builtin": 2374,
+            "range_check_builtin": 82954
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "rejects_noncanonical_groups_and_radices",
+          "test_gas": 6940242,
+          "steps": 53966,
+          "memory_holes": 1959,
+          "builtins": {
+            "bitwise_builtin": 1446,
+            "range_check_builtin": 7916
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "matches_reference_fields",
+          "test_gas": 9859845,
+          "steps": 78076,
+          "memory_holes": 2536,
+          "builtins": {
+            "bitwise_builtin": 1427,
+            "range_check_builtin": 14829
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "matches_reference_paths_in_all_routes",
+          "test_gas": 18016455,
+          "steps": 145200,
+          "memory_holes": 6308,
+          "builtins": {
+            "bitwise_builtin": 2135,
+            "range_check_builtin": 24609
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "guard_uses_the_special_radix_only_at_step_zero",
+          "test_gas": 243648,
+          "steps": 1806,
+          "memory_holes": 113,
+          "builtins": {
+            "bitwise_builtin": 16,
+            "range_check_builtin": 395
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "packed_chain_matches_the_portable_frame",
+          "test_gas": 301676,
+          "steps": 2187,
+          "memory_holes": 89,
+          "builtins": {
+            "bitwise_builtin": 24,
+            "range_check_builtin": 531
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "blake2s_zero_frame",
+          "test_gas": 32234,
+          "steps": 225,
+          "memory_holes": 21,
+          "builtins": {
+            "range_check_builtin": 60
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "matches_split_and_lexicographic_rank_vectors",
+          "test_gas": 4245070,
+          "steps": 38215,
+          "memory_holes": 213,
+          "builtins": {
+            "range_check_builtin": 5895
+          },
+          "syscalls": {}
+        }
+      ]
+    },
+    {
+      "configuration": "candidate_original",
+      "tests": [
+        {
+          "test": "accepts_protocol_execution_context_and_rejects_empty_dapp_signature",
+          "test_gas": 115800,
+          "steps": 194,
+          "memory_holes": 189,
+          "builtins": {
+            "range_check_builtin": 3
+          },
+          "syscalls": {
+            "GetExecutionInfo": 6,
+            "StorageRead": 1,
+            "StorageWrite": 1
+          }
+        },
+        {
+          "test": "rejects_forwarded_execution",
+          "test_gas": 57570,
+          "steps": 71,
+          "memory_holes": 72,
+          "builtins": {},
+          "syscalls": {
+            "GetExecutionInfo": 1,
+            "StorageWrite": 1
+          }
+        },
+        {
+          "test": "rejects_different_protocol_sender",
+          "test_gas": 59870,
+          "steps": 94,
+          "memory_holes": 109,
+          "builtins": {},
+          "syscalls": {
+            "GetExecutionInfo": 3,
+            "StorageWrite": 1
+          }
+        },
+        {
+          "test": "rejects_legacy_invoke",
+          "test_gas": 59270,
+          "steps": 91,
+          "memory_holes": 107,
+          "builtins": {},
+          "syscalls": {
+            "GetExecutionInfo": 3,
+            "StorageWrite": 1
+          }
+        },
+        {
+          "test": "invoke_validation_rejects_empty_signature",
+          "test_gas": 60700,
+          "steps": 127,
+          "memory_holes": 99,
+          "builtins": {},
+          "syscalls": {
+            "GetExecutionInfo": 3,
+            "StorageWrite": 1
+          }
+        },
+        {
+          "test": "validate_blake2s_invoke_with_the_reference_signature",
+          "test_gas": 61744950,
+          "steps": 462057,
+          "memory_holes": 16443,
+          "builtins": {
+            "bitwise_builtin": 2373,
+            "range_check_builtin": 82814
+          },
+          "syscalls": {
+            "GetExecutionInfo": 3,
+            "StorageRead": 1,
+            "StorageWrite": 1
+          }
+        },
+        {
+          "test": "verify_blake2s_message_one",
+          "test_gas": 61959860,
+          "steps": 464658,
+          "memory_holes": 16207,
+          "builtins": {
+            "bitwise_builtin": 2373,
+            "range_check_builtin": 83017
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "verify_blake2s_message_five",
+          "test_gas": 61861123,
+          "steps": 463672,
+          "memory_holes": 16217,
+          "builtins": {
+            "bitwise_builtin": 2374,
+            "range_check_builtin": 82960
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "verify_blake2s_message_eight",
+          "test_gas": 61845593,
+          "steps": 463591,
+          "memory_holes": 16140,
+          "builtins": {
+            "bitwise_builtin": 2374,
+            "range_check_builtin": 82942
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "reject_blake2s_signature_with_altered_message",
+          "test_gas": 61925616,
+          "steps": 464244,
+          "memory_holes": 16228,
+          "builtins": {
+            "bitwise_builtin": 2375,
+            "range_check_builtin": 83025
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "reject_blake2s_signature_with_altered_key",
+          "test_gas": 61671583,
+          "steps": 461949,
+          "memory_holes": 16172,
+          "builtins": {
+            "bitwise_builtin": 2374,
+            "range_check_builtin": 82813
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "reject_blake2s_signature_with_altered_bytes",
+          "test_gas": 61721953,
+          "steps": 462362,
+          "memory_holes": 16232,
+          "builtins": {
+            "bitwise_builtin": 2374,
+            "range_check_builtin": 82891
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "reject_sha256_signature_on_the_blake2s_verifier",
+          "test_gas": 61866003,
+          "steps": 463710,
+          "memory_holes": 16218,
+          "builtins": {
+            "bitwise_builtin": 2374,
+            "range_check_builtin": 82954
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "rejects_noncanonical_groups_and_radices",
+          "test_gas": 6940242,
+          "steps": 53966,
+          "memory_holes": 1959,
+          "builtins": {
+            "bitwise_builtin": 1446,
+            "range_check_builtin": 7916
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "matches_reference_fields",
+          "test_gas": 9859845,
+          "steps": 78076,
+          "memory_holes": 2536,
+          "builtins": {
+            "bitwise_builtin": 1427,
+            "range_check_builtin": 14829
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "matches_reference_paths_in_all_routes",
+          "test_gas": 18016455,
+          "steps": 145200,
+          "memory_holes": 6308,
+          "builtins": {
+            "bitwise_builtin": 2135,
+            "range_check_builtin": 24609
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "guard_uses_the_special_radix_only_at_step_zero",
+          "test_gas": 243648,
+          "steps": 1806,
+          "memory_holes": 113,
+          "builtins": {
+            "bitwise_builtin": 16,
+            "range_check_builtin": 395
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "packed_chain_matches_the_portable_frame",
+          "test_gas": 301676,
+          "steps": 2187,
+          "memory_holes": 89,
+          "builtins": {
+            "bitwise_builtin": 24,
+            "range_check_builtin": 531
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "blake2s_zero_frame",
+          "test_gas": 32234,
+          "steps": 225,
+          "memory_holes": 21,
+          "builtins": {
+            "range_check_builtin": 60
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "matches_split_and_lexicographic_rank_vectors",
+          "test_gas": 4245070,
+          "steps": 38215,
+          "memory_holes": 213,
+          "builtins": {
+            "range_check_builtin": 5895
+          },
+          "syscalls": {}
+        }
+      ]
+    },
+    {
+      "configuration": "candidate_typed",
+      "tests": [
+        {
+          "test": "accepts_protocol_execution_context_and_rejects_empty_dapp_signature",
+          "test_gas": 115800,
+          "steps": 194,
+          "memory_holes": 189,
+          "builtins": {
+            "range_check_builtin": 3
+          },
+          "syscalls": {
+            "GetExecutionInfo": 6,
+            "StorageRead": 1,
+            "StorageWrite": 1
+          }
+        },
+        {
+          "test": "rejects_forwarded_execution",
+          "test_gas": 57570,
+          "steps": 71,
+          "memory_holes": 72,
+          "builtins": {},
+          "syscalls": {
+            "GetExecutionInfo": 1,
+            "StorageWrite": 1
+          }
+        },
+        {
+          "test": "rejects_different_protocol_sender",
+          "test_gas": 59870,
+          "steps": 94,
+          "memory_holes": 109,
+          "builtins": {},
+          "syscalls": {
+            "GetExecutionInfo": 3,
+            "StorageWrite": 1
+          }
+        },
+        {
+          "test": "rejects_legacy_invoke",
+          "test_gas": 59270,
+          "steps": 91,
+          "memory_holes": 107,
+          "builtins": {},
+          "syscalls": {
+            "GetExecutionInfo": 3,
+            "StorageWrite": 1
+          }
+        },
+        {
+          "test": "invoke_validation_rejects_empty_signature",
+          "test_gas": 60700,
+          "steps": 127,
+          "memory_holes": 99,
+          "builtins": {},
+          "syscalls": {
+            "GetExecutionInfo": 3,
+            "StorageWrite": 1
+          }
+        },
+        {
+          "test": "validate_blake2s_invoke_with_the_reference_signature",
+          "test_gas": 54784430,
+          "steps": 406891,
+          "memory_holes": 12003,
+          "builtins": {
+            "bitwise_builtin": 2373,
+            "range_check_builtin": 68390
+          },
+          "syscalls": {
+            "GetExecutionInfo": 3,
+            "StorageRead": 1,
+            "StorageWrite": 1
+          }
+        },
+        {
+          "test": "verify_blake2s_message_one",
+          "test_gas": 54994020,
+          "steps": 409454,
+          "memory_holes": 11758,
+          "builtins": {
+            "bitwise_builtin": 2373,
+            "range_check_builtin": 68587
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "verify_blake2s_message_five",
+          "test_gas": 54889963,
+          "steps": 408430,
+          "memory_holes": 11759,
+          "builtins": {
+            "bitwise_builtin": 2374,
+            "range_check_builtin": 68524
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "verify_blake2s_message_eight",
+          "test_gas": 54880663,
+          "steps": 408382,
+          "memory_holes": 11706,
+          "builtins": {
+            "bitwise_builtin": 2374,
+            "range_check_builtin": 68505
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "reject_blake2s_signature_with_altered_message",
+          "test_gas": 54954456,
+          "steps": 409002,
+          "memory_holes": 11770,
+          "builtins": {
+            "bitwise_builtin": 2375,
+            "range_check_builtin": 68589
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "reject_blake2s_signature_with_altered_key",
+          "test_gas": 54711063,
+          "steps": 406783,
+          "memory_holes": 11732,
+          "builtins": {
+            "bitwise_builtin": 2374,
+            "range_check_builtin": 68389
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "reject_blake2s_signature_with_altered_bytes",
+          "test_gas": 54750793,
+          "steps": 407120,
+          "memory_holes": 11774,
+          "builtins": {
+            "bitwise_builtin": 2374,
+            "range_check_builtin": 68455
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "reject_sha256_signature_on_the_blake2s_verifier",
+          "test_gas": 54894843,
+          "steps": 408468,
+          "memory_holes": 11760,
+          "builtins": {
+            "bitwise_builtin": 2374,
+            "range_check_builtin": 68518
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "rejects_noncanonical_groups_and_radices",
+          "test_gas": 6940242,
+          "steps": 53966,
+          "memory_holes": 1959,
+          "builtins": {
+            "bitwise_builtin": 1446,
+            "range_check_builtin": 7916
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "matches_reference_fields",
+          "test_gas": 9859845,
+          "steps": 78076,
+          "memory_holes": 2536,
+          "builtins": {
+            "bitwise_builtin": 1427,
+            "range_check_builtin": 14829
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "matches_reference_paths_in_all_routes",
+          "test_gas": 18016455,
+          "steps": 145200,
+          "memory_holes": 6308,
+          "builtins": {
+            "bitwise_builtin": 2135,
+            "range_check_builtin": 24609
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "guard_uses_the_special_radix_only_at_step_zero",
+          "test_gas": 171698,
+          "steps": 1261,
+          "memory_holes": 64,
+          "builtins": {
+            "bitwise_builtin": 16,
+            "range_check_builtin": 230
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "packed_chain_matches_the_portable_frame",
+          "test_gas": 201086,
+          "steps": 1419,
+          "memory_holes": 29,
+          "builtins": {
+            "bitwise_builtin": 24,
+            "range_check_builtin": 294
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "blake2s_zero_frame",
+          "test_gas": 7434,
+          "steps": 43,
+          "memory_holes": 1,
+          "builtins": {},
+          "syscalls": {}
+        },
+        {
+          "test": "matches_split_and_lexicographic_rank_vectors",
+          "test_gas": 4245070,
+          "steps": 38215,
+          "memory_holes": 213,
+          "builtins": {
+            "range_check_builtin": 5895
+          },
+          "syscalls": {}
+        }
+      ]
+    },
+    {
+      "configuration": "upstream_typed",
+      "tests": [
+        {
+          "test": "accepts_protocol_execution_context_and_rejects_empty_dapp_signature",
+          "test_gas": 115800,
+          "steps": 194,
+          "memory_holes": 189,
+          "builtins": {
+            "range_check_builtin": 3
+          },
+          "syscalls": {
+            "GetExecutionInfo": 6,
+            "StorageRead": 1,
+            "StorageWrite": 1
+          }
+        },
+        {
+          "test": "rejects_forwarded_execution",
+          "test_gas": 57570,
+          "steps": 71,
+          "memory_holes": 72,
+          "builtins": {},
+          "syscalls": {
+            "GetExecutionInfo": 1,
+            "StorageWrite": 1
+          }
+        },
+        {
+          "test": "rejects_different_protocol_sender",
+          "test_gas": 59870,
+          "steps": 94,
+          "memory_holes": 109,
+          "builtins": {},
+          "syscalls": {
+            "GetExecutionInfo": 3,
+            "StorageWrite": 1
+          }
+        },
+        {
+          "test": "rejects_legacy_invoke",
+          "test_gas": 59270,
+          "steps": 91,
+          "memory_holes": 107,
+          "builtins": {},
+          "syscalls": {
+            "GetExecutionInfo": 3,
+            "StorageWrite": 1
+          }
+        },
+        {
+          "test": "invoke_validation_rejects_empty_signature",
+          "test_gas": 60700,
+          "steps": 127,
+          "memory_holes": 99,
+          "builtins": {},
+          "syscalls": {
+            "GetExecutionInfo": 3,
+            "StorageWrite": 1
+          }
+        },
+        {
+          "test": "validate_blake2s_invoke_with_the_reference_signature",
+          "test_gas": 56345410,
+          "steps": 422445,
+          "memory_holes": 12561,
+          "builtins": {
+            "bitwise_builtin": 2373,
+            "range_check_builtin": 68390
+          },
+          "syscalls": {
+            "GetExecutionInfo": 3,
+            "StorageRead": 1,
+            "StorageWrite": 1
+          }
+        },
+        {
+          "test": "verify_blake2s_message_one",
+          "test_gas": 56555600,
+          "steps": 425014,
+          "memory_holes": 12316,
+          "builtins": {
+            "bitwise_builtin": 2373,
+            "range_check_builtin": 68587
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "verify_blake2s_message_five",
+          "test_gas": 56452143,
+          "steps": 423996,
+          "memory_holes": 12317,
+          "builtins": {
+            "bitwise_builtin": 2374,
+            "range_check_builtin": 68524
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "verify_blake2s_message_eight",
+          "test_gas": 56441643,
+          "steps": 423936,
+          "memory_holes": 12264,
+          "builtins": {
+            "bitwise_builtin": 2374,
+            "range_check_builtin": 68505
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "reject_blake2s_signature_with_altered_message",
+          "test_gas": 56516636,
+          "steps": 424568,
+          "memory_holes": 12328,
+          "builtins": {
+            "bitwise_builtin": 2375,
+            "range_check_builtin": 68589
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "reject_blake2s_signature_with_altered_key",
+          "test_gas": 56272043,
+          "steps": 422337,
+          "memory_holes": 12290,
+          "builtins": {
+            "bitwise_builtin": 2374,
+            "range_check_builtin": 68389
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "reject_blake2s_signature_with_altered_bytes",
+          "test_gas": 56312973,
+          "steps": 422686,
+          "memory_holes": 12332,
+          "builtins": {
+            "bitwise_builtin": 2374,
+            "range_check_builtin": 68455
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "reject_sha256_signature_on_the_blake2s_verifier",
+          "test_gas": 56457023,
+          "steps": 424034,
+          "memory_holes": 12318,
+          "builtins": {
+            "bitwise_builtin": 2374,
+            "range_check_builtin": 68518
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "rejects_noncanonical_groups_and_radices",
+          "test_gas": 6940242,
+          "steps": 53966,
+          "memory_holes": 1959,
+          "builtins": {
+            "bitwise_builtin": 1446,
+            "range_check_builtin": 7916
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "matches_reference_fields",
+          "test_gas": 9859845,
+          "steps": 78076,
+          "memory_holes": 2536,
+          "builtins": {
+            "bitwise_builtin": 1427,
+            "range_check_builtin": 14829
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "matches_reference_paths_in_all_routes",
+          "test_gas": 18016455,
+          "steps": 145200,
+          "memory_holes": 6308,
+          "builtins": {
+            "bitwise_builtin": 2135,
+            "range_check_builtin": 24609
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "guard_uses_the_special_radix_only_at_step_zero",
+          "test_gas": 177098,
+          "steps": 1315,
+          "memory_holes": 64,
+          "builtins": {
+            "bitwise_builtin": 16,
+            "range_check_builtin": 230
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "packed_chain_matches_the_portable_frame",
+          "test_gas": 207686,
+          "steps": 1485,
+          "memory_holes": 29,
+          "builtins": {
+            "bitwise_builtin": 24,
+            "range_check_builtin": 294
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "blake2s_zero_frame",
+          "test_gas": 7434,
+          "steps": 43,
+          "memory_holes": 1,
+          "builtins": {},
+          "syscalls": {}
+        },
+        {
+          "test": "matches_split_and_lexicographic_rank_vectors",
+          "test_gas": 4245070,
+          "steps": 38215,
+          "memory_holes": 213,
+          "builtins": {
+            "range_check_builtin": 5895
+          },
+          "syscalls": {}
+        }
+      ]
+    },
+    {
+      "configuration": "upstream_original",
+      "tests": [
+        {
+          "test": "accepts_protocol_execution_context_and_rejects_empty_dapp_signature",
+          "test_gas": 115800,
+          "steps": 194,
+          "memory_holes": 189,
+          "builtins": {
+            "range_check_builtin": 3
+          },
+          "syscalls": {
+            "GetExecutionInfo": 6,
+            "StorageRead": 1,
+            "StorageWrite": 1
+          }
+        },
+        {
+          "test": "rejects_forwarded_execution",
+          "test_gas": 57570,
+          "steps": 71,
+          "memory_holes": 72,
+          "builtins": {},
+          "syscalls": {
+            "GetExecutionInfo": 1,
+            "StorageWrite": 1
+          }
+        },
+        {
+          "test": "rejects_different_protocol_sender",
+          "test_gas": 59870,
+          "steps": 94,
+          "memory_holes": 109,
+          "builtins": {},
+          "syscalls": {
+            "GetExecutionInfo": 3,
+            "StorageWrite": 1
+          }
+        },
+        {
+          "test": "rejects_legacy_invoke",
+          "test_gas": 59270,
+          "steps": 91,
+          "memory_holes": 107,
+          "builtins": {},
+          "syscalls": {
+            "GetExecutionInfo": 3,
+            "StorageWrite": 1
+          }
+        },
+        {
+          "test": "invoke_validation_rejects_empty_signature",
+          "test_gas": 60700,
+          "steps": 127,
+          "memory_holes": 99,
+          "builtins": {},
+          "syscalls": {
+            "GetExecutionInfo": 3,
+            "StorageWrite": 1
+          }
+        },
+        {
+          "test": "validate_blake2s_invoke_with_the_reference_signature",
+          "test_gas": 61744950,
+          "steps": 462057,
+          "memory_holes": 16443,
+          "builtins": {
+            "bitwise_builtin": 2373,
+            "range_check_builtin": 82814
+          },
+          "syscalls": {
+            "GetExecutionInfo": 3,
+            "StorageRead": 1,
+            "StorageWrite": 1
+          }
+        },
+        {
+          "test": "verify_blake2s_message_one",
+          "test_gas": 61959860,
+          "steps": 464658,
+          "memory_holes": 16207,
+          "builtins": {
+            "bitwise_builtin": 2373,
+            "range_check_builtin": 83017
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "verify_blake2s_message_five",
+          "test_gas": 61861123,
+          "steps": 463672,
+          "memory_holes": 16217,
+          "builtins": {
+            "bitwise_builtin": 2374,
+            "range_check_builtin": 82960
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "verify_blake2s_message_eight",
+          "test_gas": 61845593,
+          "steps": 463591,
+          "memory_holes": 16140,
+          "builtins": {
+            "bitwise_builtin": 2374,
+            "range_check_builtin": 82942
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "reject_blake2s_signature_with_altered_message",
+          "test_gas": 61925616,
+          "steps": 464244,
+          "memory_holes": 16228,
+          "builtins": {
+            "bitwise_builtin": 2375,
+            "range_check_builtin": 83025
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "reject_blake2s_signature_with_altered_key",
+          "test_gas": 61671583,
+          "steps": 461949,
+          "memory_holes": 16172,
+          "builtins": {
+            "bitwise_builtin": 2374,
+            "range_check_builtin": 82813
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "reject_blake2s_signature_with_altered_bytes",
+          "test_gas": 61721953,
+          "steps": 462362,
+          "memory_holes": 16232,
+          "builtins": {
+            "bitwise_builtin": 2374,
+            "range_check_builtin": 82891
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "reject_sha256_signature_on_the_blake2s_verifier",
+          "test_gas": 61866003,
+          "steps": 463710,
+          "memory_holes": 16218,
+          "builtins": {
+            "bitwise_builtin": 2374,
+            "range_check_builtin": 82954
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "rejects_noncanonical_groups_and_radices",
+          "test_gas": 6940242,
+          "steps": 53966,
+          "memory_holes": 1959,
+          "builtins": {
+            "bitwise_builtin": 1446,
+            "range_check_builtin": 7916
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "matches_reference_fields",
+          "test_gas": 9859845,
+          "steps": 78076,
+          "memory_holes": 2536,
+          "builtins": {
+            "bitwise_builtin": 1427,
+            "range_check_builtin": 14829
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "matches_reference_paths_in_all_routes",
+          "test_gas": 18016455,
+          "steps": 145200,
+          "memory_holes": 6308,
+          "builtins": {
+            "bitwise_builtin": 2135,
+            "range_check_builtin": 24609
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "guard_uses_the_special_radix_only_at_step_zero",
+          "test_gas": 243648,
+          "steps": 1806,
+          "memory_holes": 113,
+          "builtins": {
+            "bitwise_builtin": 16,
+            "range_check_builtin": 395
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "packed_chain_matches_the_portable_frame",
+          "test_gas": 301676,
+          "steps": 2187,
+          "memory_holes": 89,
+          "builtins": {
+            "bitwise_builtin": 24,
+            "range_check_builtin": 531
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "blake2s_zero_frame",
+          "test_gas": 32234,
+          "steps": 225,
+          "memory_holes": 21,
+          "builtins": {
+            "range_check_builtin": 60
+          },
+          "syscalls": {}
+        },
+        {
+          "test": "matches_split_and_lexicographic_rank_vectors",
+          "test_gas": 4245070,
+          "steps": 38215,
+          "memory_holes": 213,
+          "builtins": {
+            "range_check_builtin": 5895
+          },
+          "syscalls": {}
+        }
+      ]
+    }
+  ]
+}
