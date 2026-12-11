@@ -209,18 +209,24 @@ impl NamedLibfunc for BoundedIntDivRemLibfunc {
         require(!lhs_range.lower.is_negative() && !rhs_range.lower.is_negative())
             .ok_or(SpecializationError::UnsupportedGenericArg)?;
         // Making sure the algorithm is runnable.
-        BoundedIntDivRemAlgorithm::try_new(&lhs_range, &rhs_range)
+        let algorithm = BoundedIntDivRemAlgorithm::try_new(&lhs_range, &rhs_range)
             .ok_or(SpecializationError::UnsupportedGenericArg)?;
         require(rhs_range.upper >= BigInt::from(2))
             .ok_or(SpecializationError::UnsupportedGenericArg)?;
         let quotient_min = lhs_range.lower / (&rhs_range.upper - 1);
         let quotient_max = (&lhs_range.upper - 1) / std::cmp::max(rhs_range.lower, BigInt::one());
         let range_check_type = context.get_concrete_type(RangeCheckType::id(), &[])?;
+        let divisor = ParamSignature::new(nonzero_ty(context, rhs)?);
+        let divisor = if matches!(algorithm, BoundedIntDivRemAlgorithm::KnownSmallRhs(Some(_))) {
+            divisor.with_allow_const()
+        } else {
+            divisor
+        };
         Ok(LibfuncSignature::new_non_branch_ex(
             vec![
                 ParamSignature::new(range_check_type.clone()).with_allow_add_const(),
                 ParamSignature::new(lhs.clone()),
-                ParamSignature::new(nonzero_ty(context, rhs)?),
+                divisor,
             ],
             vec![
                 OutputVarInfo::new_builtin(range_check_type),
@@ -265,7 +271,8 @@ impl SignatureBasedConcreteLibfunc for BoundedIntDivRemConcreteLibfunc {
 /// The algorithm to use for division and remainder of bounded integers.
 pub enum BoundedIntDivRemAlgorithm {
     /// The rhs is small enough to be multiplied by `2**128` without wraparound.
-    KnownSmallRhs,
+    /// Carries the divisor when its type admits exactly one value.
+    KnownSmallRhs(Option<BigInt>),
     /// The quotient is small enough to be multiplied by `2**128` without wraparound.
     KnownSmallQuotient { q_upper_bound: BigInt },
     /// The lhs is small enough so that its square root plus 1 can be multiplied by `2**128`
@@ -290,7 +297,9 @@ impl BoundedIntDivRemAlgorithm {
         // `2**128 + 1`.
         require(rhs.upper <= &u128_limit + 1)?;
         if &rhs.upper * &u128_limit < prime {
-            return Some(Self::KnownSmallRhs);
+            let constant = (rhs.lower > BigInt::zero() && rhs.size() == BigInt::one())
+                .then(|| rhs.lower.clone());
+            return Some(Self::KnownSmallRhs(constant));
         }
         let q_upper_bound = q_max + 1;
         if &q_upper_bound * &u128_limit < prime {

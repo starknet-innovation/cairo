@@ -60,13 +60,15 @@ pub fn build_div_rem(
     lhs: &Range,
     rhs: &Range,
 ) -> Result<CompiledInvocation, InvocationError> {
-    let [range_check, a, b] = builder.try_get_single_cells()?;
-
     let alg = BoundedIntDivRemAlgorithm::try_new(lhs, rhs).unwrap();
+    if let BoundedIntDivRemAlgorithm::KnownSmallRhs(Some(divisor)) = alg {
+        return build_div_rem_by_small_constant(builder, divisor);
+    }
+    let [range_check, a, b] = builder.try_get_single_cells()?;
 
     let mut casm_builder = CasmBuilder::with_capacity(12, 2);
     let rc_slack = match &alg {
-        BoundedIntDivRemAlgorithm::KnownSmallRhs => 2,
+        BoundedIntDivRemAlgorithm::KnownSmallRhs(_) => 2,
         BoundedIntDivRemAlgorithm::KnownSmallQuotient { .. }
         | BoundedIntDivRemAlgorithm::KnownSmallLhs { .. } => 3,
     };
@@ -82,7 +84,7 @@ pub fn build_div_rem(
     };
 
     let (q_is_small, b_or_q_bound_rc_value) = match alg {
-        BoundedIntDivRemAlgorithm::KnownSmallRhs => (None, None),
+        BoundedIntDivRemAlgorithm::KnownSmallRhs(_) => (None, None),
         BoundedIntDivRemAlgorithm::KnownSmallQuotient { .. } => {
             (None, Some(casm_builder.alloc_var(false)))
         }
@@ -100,7 +102,7 @@ pub fn build_div_rem(
     // The following assertion is added in all algorithms.
     // For backward compatibility with the `u*_safe_divmod` libfuncs, we put it either here
     // or below according to `alg`.
-    let range_check_q_after = matches!(alg, BoundedIntDivRemAlgorithm::KnownSmallRhs);
+    let range_check_q_after = matches!(alg, BoundedIntDivRemAlgorithm::KnownSmallRhs(_));
     if !range_check_q_after {
         casm_build_extend!(casm_builder, assert q = *(range_check++););
     }
@@ -120,7 +122,7 @@ pub fn build_div_rem(
 
     // Validating `(q + 1) * b <= prime` and therefore `q * b + r < q * b + b <= prime`.
     match alg {
-        BoundedIntDivRemAlgorithm::KnownSmallRhs => {
+        BoundedIntDivRemAlgorithm::KnownSmallRhs(_) => {
             // For this case `q + 1 <= q_max + 1 <= 2**128` and `b < rhs.upper` therefore
             // `(q + 1) * b < 2**128 * rhs.upper <= prime`.
         }
@@ -169,6 +171,50 @@ pub fn build_div_rem(
         assert bq = b * q;
         assert a = bq + r;
     }
+    Ok(builder.build_from_casm_builder(
+        casm_builder,
+        [("Fallthrough", &[&[range_check], &[q], &[r]], None)],
+        CostValidationInfo {
+            builtin_infos: vec![BuiltinInfo {
+                cost_token_ty: CostTokenType::RangeCheck,
+                start: orig_range_check,
+                end: range_check,
+            }],
+            extra_costs: None,
+        },
+    ))
+}
+
+/// Divides by a positive singleton divisor satisfying `divisor * 2**128 < prime`.
+fn build_div_rem_by_small_constant(
+    builder: CompiledInvocationBuilder<'_>,
+    divisor: BigInt,
+) -> Result<CompiledInvocation, InvocationError> {
+    let [range_check, value, _] = builder.try_get_single_cells()?;
+    let mut casm_builder = CasmBuilder::with_capacity(7, 1);
+    add_input_variables! {casm_builder,
+        buffer(2) range_check;
+        deref value;
+    };
+    casm_build_extend! {casm_builder,
+        let orig_range_check = range_check;
+        const shift = (BigInt::one().shl(128usize) - &divisor) as BigInt;
+        const divisor = divisor;
+        tempvar q;
+        tempvar r;
+        tempvar shifted_r;
+        tempvar product;
+        hint DivMod { lhs: value, rhs: divisor } into { quotient: q, remainder: r };
+        assert r = *(range_check++);
+        // With r < 2**128, adding shift cannot wrap in the field. The second
+        // range check then proves r < divisor.
+        assert shifted_r = r + shift;
+        assert shifted_r = *(range_check++);
+        assert q = *(range_check++);
+        // q * divisor + r < 2**128 * divisor < prime.
+        assert product = q * divisor;
+        assert value = product + r;
+    };
     Ok(builder.build_from_casm_builder(
         casm_builder,
         [("Fallthrough", &[&[range_check], &[q], &[r]], None)],

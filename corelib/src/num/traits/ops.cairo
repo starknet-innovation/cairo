@@ -1,5 +1,6 @@
 pub mod checked;
 pub mod divrem;
+pub(crate) mod join;
 pub mod overflowing;
 pub mod pow;
 pub mod saturating;

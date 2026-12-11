@@ -428,7 +428,9 @@ pub fn core_libfunc_ap_change<InfoProvider: InvocationApChangeInfoProvider>(
             BoundedIntConcreteLibfunc::DivRem(libfunc) => {
                 vec![ApChange::Known(
                     match BoundedIntDivRemAlgorithm::try_new(&libfunc.lhs, &libfunc.rhs).unwrap() {
-                        BoundedIntDivRemAlgorithm::KnownSmallRhs => 5,
+                        BoundedIntDivRemAlgorithm::KnownSmallRhs(constant) => {
+                            if constant.is_some() { 4 } else { 5 }
+                        }
                         BoundedIntDivRemAlgorithm::KnownSmallQuotient { .. } => 6,
                         BoundedIntDivRemAlgorithm::KnownSmallLhs { .. } => 7,
                     },

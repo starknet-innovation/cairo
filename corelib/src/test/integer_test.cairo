@@ -1975,6 +1975,7 @@ mod bounded_int {
         self, AddHelper, BoundedInt, ConstrainHelper, DivRemHelper, MulHelper, SubHelper, UnitInt,
         downcast, upcast,
     };
+    use crate::num::traits::{DivRem, Join, Split};
 
     const U128_UPPER: felt252 = 0x100000000000000000000000000000000;
     const U128_MAX: felt252 = U128_UPPER - 1;
@@ -2117,6 +2118,33 @@ mod bounded_int {
         assert!(div_rem_helper(255, 3) == (85, 0));
         assert!(div_rem_helper(128, 8) == (16, 0));
         assert!(div_rem_helper(255, 8) == (31, 7));
+    }
+
+    impl DivRemBy135 of DivRemHelper<u64, UnitInt<135>> {
+        type DivT = BoundedInt<0, 136642548694144826>;
+        type RemT = BoundedInt<0, 134>;
+    }
+
+    #[inline(never)]
+    fn bounded_div_rem_by_135(value: u64, divisor: NonZero<UnitInt<135>>) -> (u64, u64) {
+        let (q, r) = bounded_int::div_rem(value, divisor);
+        (upcast(q), upcast(r))
+    }
+
+    #[test]
+    fn test_word_join_and_constant_division() {
+        assert_eq!(Join::join(0x12_u8, 0x34), 0x1234_u16);
+        assert_eq!(Join::join(0x1234_u16, 0xfedc), 0x1234fedc_u32);
+        assert_eq!(Join::join(0_u64, 0), 0_u128);
+        assert_eq!(
+            Join::join(0xffffffffffffffff_u64, 0xffffffffffffffff),
+            0xffffffffffffffffffffffffffffffff_u128,
+        );
+        for value in array![0_u64, 134, 135, 136, 0x100000000, 0xffffffffffffffff].span() {
+            let (high, low) = (*value).split();
+            assert_eq!(Join::join(high, low), *value);
+            assert_eq!(bounded_div_rem_by_135(*value, 135), DivRem::div_rem(*value, 135));
+        };
     }
 
     impl U128DivRemRes of DivRemHelper<u128, BoundedInt<1, 0xffffffffffffffffffffffffffffffff>> {
