@@ -251,3 +251,88 @@ fn refresh_reuses_exact_keys_and_releases_closed_buffers() {
         }
     }
 }
+
+#[test]
+fn managed_index_tracks_the_authoritative_view_across_all_writers() {
+    use salsa::{Durability, Setter};
+
+    use super::{OverrideMap, files_group_input, set_file_override};
+    use crate::ids::{FileInput, FileKind, VirtualFileInput};
+
+    let mut db = FilesDatabaseForTesting::default();
+    let group = files_group_input(&db);
+    let names = [
+        FileInput::OnDisk("absent/x.cairo".into()),
+        FileInput::OnDisk("absent/y.cairo".into()),
+        FileInput::OnDisk("absent/z.cairo".into()),
+        FileInput::Virtual(VirtualFileInput {
+            parent: None,
+            name: "inline".into(),
+            content: "raw".into(),
+            code_mappings: Default::default(),
+            kind: FileKind::Module,
+            original_item_removed: false,
+        }),
+    ];
+    let mut current = OverrideMap::default();
+    // First pin the two-file base. The third file is deliberately outside it.
+    for (i, key) in names[..2].iter().enumerate() {
+        current.insert(key.clone(), format!("s{i}").into());
+    }
+    group.refresh_file_overrides(&mut db, current.clone());
+    let stable = group.base_slots(&db).clone();
+    current.insert(names[2].clone(), "third".into());
+    group.refresh_file_overrides(&mut db, current.clone());
+    assert!(group.base_slots(&db) == &stable);
+    let mut state = 17_u32;
+    for step in 0..1024 {
+        state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+        let index = (state >> 30) as usize;
+        let key = names[index].clone();
+        let text =
+            (state & 0x100 != 0).then(|| std::sync::Arc::<str>::from(format!("v{}", step % 10)));
+        if let Some(v) = &text {
+            current.insert(key.clone(), v.clone());
+        } else {
+            current.swap_remove(&key);
+        }
+        match (state >> 8) % 13 {
+            0 => {
+                group
+                    .set_file_overrides(&mut db)
+                    .with_durability(Durability::MEDIUM)
+                    .to(Some(current.clone()));
+            }
+            1 => {
+                group.set_file_overrides(&mut db).to(Some(current.clone()));
+            }
+            2 | 3 => set_file_override(&mut db, key, text),
+            4 => {
+                group.set_file_overrides(&mut db).to(None);
+                assert!(group.file_overrides(&db).is_none() && group.base_slots(&db).is_none());
+                group.refresh_file_overrides(&mut db, current.clone());
+            }
+            _ => {
+                if state & 0x4000 != 0 {
+                    current = current.into_iter().rev().collect();
+                }
+                group.refresh_file_overrides(&mut db, current.clone());
+            }
+        }
+        let handles = group.override_slots(&db).as_ref().unwrap();
+        if let Some(base) = group.base_slots(&db).as_ref() {
+            assert!(base.iter().all(|(k, v)| handles.get(k) == Some(v)));
+            assert!(base.get(&names[3]) == handles.get(&names[3]));
+        }
+        let view = group.file_overrides(&db).as_ref().unwrap();
+        assert!(current.iter().eq(view.iter()));
+        assert_eq!(db.file_overrides().len(), current.len());
+        for (i, name) in names.iter().enumerate() {
+            let file = name.clone().into_file_long_id(&db).intern(&db);
+            let fallback = (i == 3).then_some("raw");
+            let expected = current.get(name).map(AsRef::as_ref);
+            assert_eq!(db.file_content(file), expected.or(fallback), "step {step}, key {i}");
+            assert_eq!(db.file_overrides().get(&file).map(|s| s.as_ref()), expected);
+        }
+    }
+}

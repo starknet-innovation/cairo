@@ -256,6 +256,10 @@ pub struct FilesGroupInput {
     /// Overrides for file content. Mostly used by language server and tests.
     #[returns(ref)]
     override_slots: Option<OverrideSlots>,
+    /// A stable subset of a managed snapshot. The full map above
+    /// remains authoritative for iteration and additional disk files.
+    #[returns(ref)]
+    base_slots: Option<OverrideSlots>,
     // TODO(yuval): consider moving this to a separate crate, or rename this crate.
     /// The compilation flags.
     #[returns(ref)]
@@ -283,6 +287,7 @@ impl FilesGroupInput {
             db,
             crate_configs,
             overrides.map(|map| slots(db, map, salsa::Durability::LOW)),
+            None,
             flags,
             cfg_set,
             ext,
@@ -310,9 +315,10 @@ impl FilesGroupInput {
     pub fn refresh_file_overrides(self, db: &mut dyn Database, snapshot: OverrideMap) {
         let Some(current) = self.override_slots(db).as_ref() else {
             let initial = slots(db, snapshot, salsa::Durability::MEDIUM);
-            self.set_override_slots(db)
+            self.set_base_slots(db)
                 .with_durability(salsa::Durability::MEDIUM)
-                .to(Some(initial));
+                .to(Some(initial.clone()));
+            self.set_override_slots(db).with_durability(salsa::Durability::LOW).to(Some(initial));
             return;
         };
         if !current.keys().eq(snapshot.keys()) {
@@ -337,6 +343,16 @@ impl FilesGroupInput {
     /// are deliberately shared, so only clear the ones absent from `next`.
     fn reconcile_membership(self, db: &mut dyn Database, snapshot: OverrideMap) {
         let current = self.override_slots(db).as_ref().unwrap();
+        let retain = self.base_slots(db).as_ref().is_some_and(|base| {
+            // Reconciliation reuses every continuing slot. Keep all
+            // non-disk entries in order even if two virtual inputs
+            // intern to one file. New disk entries use the slow path.
+            let non_disk = |file: &&FileInput| !matches!(file, FileInput::OnDisk(_));
+            !base.is_empty()
+                && base.keys().all(|k| snapshot.contains_key(k))
+                && base.keys().filter(non_disk).eq(snapshot.keys().filter(non_disk))
+        });
+        let durability = if retain { salsa::Durability::LOW } else { salsa::Durability::MEDIUM };
         let mut edits = vec![];
         // Iterate the supplied map, preserving its exact key order.
         let next: OverrideSlots = snapshot
@@ -349,9 +365,7 @@ impl FilesGroupInput {
                         }
                         slot
                     }
-                    None => {
-                        FileOverride::builder(text).durability(salsa::Durability::MEDIUM).new(db)
-                    }
+                    None => FileOverride::builder(text).durability(durability).new(db),
                 };
                 (file, handle)
             })
@@ -360,12 +374,23 @@ impl FilesGroupInput {
             .iter()
             .filter_map(|(file, &slot)| (!next.contains_key(file)).then_some(slot))
             .collect();
-        self.set_override_slots(db).with_durability(salsa::Durability::MEDIUM).to(Some(next));
+        if !retain {
+            self.set_base_slots(db)
+                .with_durability(salsa::Durability::MEDIUM)
+                .to(Some(next.clone()));
+        }
+        self.set_override_slots(db).with_durability(salsa::Durability::LOW).to(Some(next));
         for (slot, text) in edits {
             slot.set_text(db).with_durability(salsa::Durability::LOW).to(text);
         }
         for slot in closed {
             slot.set_text(db).to(Arc::default());
+        }
+    }
+
+    fn clear_base(self, db: &mut dyn Database) {
+        if self.base_slots(db).is_some() {
+            self.set_base_slots(db).with_durability(salsa::Durability::HIGH).to(None);
         }
     }
 
@@ -399,6 +424,7 @@ impl Setter for BulkOverrides<'_> {
         let next =
             value.map(|map| slots(self.db, map, self.durability.unwrap_or(salsa::Durability::LOW)));
 
+        self.input.clear_base(self.db);
         let mut setter = self.input.set_override_slots(self.db);
         if let Some(durability) = self.durability {
             setter = setter.with_durability(durability);
@@ -485,6 +511,7 @@ impl<T: Database + ?Sized> FilesGroup for T {}
 pub fn init_files_group<'db>(db: &mut (dyn Database + 'db)) {
     // Initialize inputs.
     let inp = files_group_input(db);
+    inp.set_base_slots(db).with_durability(salsa::Durability::HIGH).to(None);
     inp.set_file_overrides(db)
         .with_durability(salsa::Durability::MEDIUM)
         .to(Some(Default::default()));
@@ -639,6 +666,7 @@ pub fn set_file_override(db: &mut dyn Database, file: FileInput, content: Option
                 let closed = next.swap_remove(&file).unwrap();
                 closed.set_text(db).to(Arc::default());
             }
+            input.clear_base(db);
             input.set_override_slots(db).to(Some(next));
         }
     }
@@ -739,11 +767,31 @@ fn override_handles<'db>(db: &'db dyn Database) -> OrderedHashMap<FileId<'db>, F
         .collect()
 }
 
+#[salsa::tracked(returns(ref))]
+fn base_handles<'db>(db: &'db dyn Database) -> Option<OrderedHashMap<FileId<'db>, FileOverride>> {
+    Some(
+        files_group_input(db)
+            .base_slots(db)
+            .as_ref()?
+            .iter()
+            .map(|(file, slot)| (file.clone().into_file_long_id(db).intern(db), *slot))
+            .collect(),
+    )
+}
+
 /// Query implementation of [FilesGroup::file_content].
 #[salsa::tracked(returns(ref))]
 fn file_content<'db>(db: &'db dyn Database, file_id: FileId<'db>) -> Option<Arc<str>> {
-    let overrides = override_handles(db);
-    overrides.get(&file_id).map(|slot| slot.text(db).clone()).or_else(|| {
+    let slot = match base_handles(db) {
+        Some(base)
+            if base.contains_key(&file_id)
+                || !matches!(file_id.long(db), FileLongId::OnDisk(_)) =>
+        {
+            base.get(&file_id)
+        }
+        _ => override_handles(db).get(&file_id),
+    };
+    slot.map(|slot| slot.text(db).clone()).or_else(|| {
         priv_raw_file_content(db, file_id).map(|content| content.long(db).clone().into())
     })
 }
