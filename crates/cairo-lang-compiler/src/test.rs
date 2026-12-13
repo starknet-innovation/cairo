@@ -1214,3 +1214,20 @@ fn signed_return_bounds_require_every_exit_and_demand() {
     OptimizationTarget::SIERRA.install(&mut db);
     assert_eq!(arity(&db, src), (4, 3));
 }
+
+#[test]
+fn signed_linear_witness_is_valid_only_after_success() {
+    use crate::compile_prepared_db_program;
+    let db = RootDatabase::builder().detect_corelib().build().unwrap();
+    let checks = |expr: &str| {
+        let src = format!("pub fn refund(x:i128,y:i128,z:i128,p:bool)->i128 {{ {expr} }}");
+        let id = setup_test_crate(&db, &src);
+        let p = compile_prepared_db_program(&db, vec![id], Default::default()).unwrap();
+        ["i128_overflowing_sub_impl", "i128_overflowing_add_impl"]
+            .map(|op| p.libfunc_declarations.iter().any(|d| d.long_id.generic_id.0.as_str() == op))
+    };
+    assert_eq!(checks("(x-y)+y"), [true, false]);
+    assert_eq!(checks("(x+y)-y"), [false, true]);
+    assert_eq!(checks("(x-y)+z"), [true, true]);
+    assert_eq!(checks("let q=if p {x-y} else {z}; q+y"), [true, true]);
+}

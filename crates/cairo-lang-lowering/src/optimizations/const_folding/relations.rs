@@ -1,4 +1,4 @@
-//! Exact integer equalities in regions of successful unsigned arithmetic.
+//! Exact integer equalities in regions of successful checked arithmetic.
 //!
 //! Every arm that actually produced x + y or x - y without overflow binds
 //! an SSA value to that mathematical integer. A later check is redundant
@@ -60,13 +60,18 @@ pub(crate) fn fold<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>) {
     for (id, block) in lowered.blocks.iter() {
         let BlockEnd::Match { info: MatchInfo::Extern(info) } = &block.end else { continue };
         let [a, b] = info.inputs.as_slice() else { continue };
-        let [ok, _] = info.arms.as_slice() else { continue };
+        let Some(ok) = info.arms.first() else { continue };
         let [out] = ok.var_ids.as_slice() else { continue };
         let Some((func, _)) = info.function.get_extern(db) else { continue };
-        let subtract = lib.usub_fns.contains(&func);
-        if !subtract && !lib.uadd_fns.contains(&func) {
-            continue;
-        }
+        // Signed functions have distinct overflow and underflow arms.
+        // Only the first result is an equality over mathematical integers.
+        let subtract = match info.arms.len() {
+            2 if lib.uadd_fns.contains(&func) => false,
+            2 if lib.usub_fns.contains(&func) => true,
+            3 if lib.iadd_fns.contains(&func) => false,
+            3 if lib.isub_fns.contains(&func) => true,
+            _ => continue,
+        };
         let ty = lowered.variables[*out].ty;
         if [a, b].iter().any(|v| lowered.variables[v.var_id].ty != ty)
             || lowered.variables[*out].info.copyable.is_err()
