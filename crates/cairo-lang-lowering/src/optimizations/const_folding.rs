@@ -192,7 +192,11 @@ pub fn const_folding<'db>(
     }
     // Delay fixed hashes until after the specialization decisions. Propagating
     // unique storage paths to callees can otherwise clone an entire call tree.
-    if ctx.has_hash {
+    // Specializing the inputs can make a different hash constant for every
+    // call site. Do not reward those clones in the specialization cost model.
+    if ctx.has_hash
+        && !matches!(function_id.long(db), ConcreteFunctionWithBodyLongId::Specialized(_))
+    {
         for i in 0..lowered.blocks.len() {
             for stmt in &mut lowered.blocks[BlockId(i)].statements {
                 if let Statement::Call(call) = stmt
