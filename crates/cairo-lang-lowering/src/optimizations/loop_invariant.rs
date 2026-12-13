@@ -25,7 +25,7 @@ struct Invariant<'db> {
     index: usize,
 }
 
-fn is_loop(db: &dyn Database, f: ConcreteFunctionWithBodyId<'_>) -> bool {
+pub(super) fn is_loop(db: &dyn Database, f: ConcreteFunctionWithBodyId<'_>) -> bool {
     matches!(
         f.long(db),
         ConcreteFunctionWithBodyLongId::Generated(GeneratedFunction {

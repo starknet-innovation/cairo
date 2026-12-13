@@ -59,6 +59,7 @@ pub enum OptimizationPhase<'db> {
     /// The following is not really an optimization but we want to apply optimizations before and
     /// after it, so it is convenient to treat it as an optimization.
     LowerImplicits,
+    PairLoopIterations,
     /// A validation phase that checks the lowering is valid. Used for debugging purposes.
     Validate,
     /// A phase that iteratively a set of optimizations to the lowering.
@@ -116,6 +117,7 @@ impl<'db> ApplyOptimization<'db> for OptimizationPhase<'db> {
             OptimizationPhase::TrimUnusedParams => trim_unused_params(db, function, lowered)?,
             OptimizationPhase::VariableForwarding => variable_forwarding(db, lowered),
             OptimizationPhase::LowerImplicits => lower_implicits(db, function, lowered),
+            OptimizationPhase::PairLoopIterations => super::unroll::pair(db, function, lowered),
             OptimizationPhase::GasRedeposit => gas_redeposit(db, function, lowered),
             OptimizationPhase::Validate => validate(lowered).unwrap_or_else(|err| {
                 panic!(
@@ -258,6 +260,7 @@ pub fn final_optimization_strategy<'db>(db: &'db dyn Database) -> OptimizationSt
                 // `unsafe_panic` calls.
                 OptimizationPhase::TrimUnreachable,
                 OptimizationPhase::LowerImplicits,
+                OptimizationPhase::PairLoopIterations,
                 OptimizationPhase::ReorganizeBlocks,
             ])
         }
