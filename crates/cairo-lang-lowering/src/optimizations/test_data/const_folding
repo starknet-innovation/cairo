@@ -8649,3 +8649,49 @@ End:
   Return(v9)
 
 //! > lowering_diagnostics
+
+//! > ==========================================================================
+
+//! > Split an unsigned limb with a literal divisor and retain a dynamic division.
+
+//! > test_runner_name
+test_const_folding
+
+//! > cairo_code
+#[target_function]
+fn foo(x: u64, d: NonZero<u64>) -> ((u64, u64), (u64, u64)) {
+    (core::num::traits::DivRem::div_rem(x, 0x100000000), core::num::traits::DivRem::div_rem(x, d))
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::integer::u64, v1: core::zeroable::NonZero::<core::integer::u64>
+blk0 (root):
+Statements:
+  (v2: core::zeroable::NonZero::<core::integer::u64>) <- NonZero(4294967296)
+  (v3: core::integer::u64, v4: core::integer::u64) <- core::integer::u64_safe_divmod(v0, v2)
+  (v5: (core::integer::u64, core::integer::u64)) <- struct_construct(v3, v4)
+  (v6: core::integer::u64, v7: core::integer::u64) <- core::integer::u64_safe_divmod(v0, v1)
+  (v8: (core::integer::u64, core::integer::u64)) <- struct_construct(v6, v7)
+  (v9: ((core::integer::u64, core::integer::u64), (core::integer::u64, core::integer::u64))) <- struct_construct(v5, v8)
+End:
+  Return(v9)
+
+//! > after
+Parameters: v0: core::integer::u64, v1: core::zeroable::NonZero::<core::integer::u64>
+blk0 (root):
+Statements:
+  (v10: core::zeroable::NonZero::<core::internal::bounded_int::BoundedInt::<4294967296, 4294967296>>) <- NonZero(4294967296)
+  (v2: core::zeroable::NonZero::<core::integer::u64>) <- NonZero(4294967296)
+  (v11: core::internal::bounded_int::BoundedInt::<0, 4294967295>, v12: core::internal::bounded_int::BoundedInt::<0, 4294967295>) <- core::internal::bounded_int::bounded_int_div_rem::<core::integer::u64, core::internal::bounded_int::BoundedInt::<4294967296, 4294967296>, core::integer::signed_div_rem::impls::DivRem::<core::integer::u64, core::internal::bounded_int::BoundedInt::<4294967296, 4294967296>, core::internal::bounded_int::BoundedInt::<0, 4294967295>, core::internal::bounded_int::BoundedInt::<0, 4294967295>>>(v0, v10)
+  (v3: core::integer::u64) <- core::internal::bounded_int::upcast::<core::internal::bounded_int::BoundedInt::<0, 4294967295>, core::integer::u64>(v11)
+  (v4: core::integer::u64) <- core::internal::bounded_int::upcast::<core::internal::bounded_int::BoundedInt::<0, 4294967295>, core::integer::u64>(v12)
+  (v5: (core::integer::u64, core::integer::u64)) <- struct_construct(v3, v4)
+  (v6: core::integer::u64, v7: core::integer::u64) <- core::integer::u64_safe_divmod(v0, v1)
+  (v8: (core::integer::u64, core::integer::u64)) <- struct_construct(v6, v7)
+  (v9: ((core::integer::u64, core::integer::u64), (core::integer::u64, core::integer::u64))) <- struct_construct(v5, v8)
+End:
+  Return(v9)
+
+//! > lowering_diagnostics

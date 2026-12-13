@@ -1,3 +1,4 @@
+mod divisor;
 pub(super) mod guards;
 mod joins;
 
@@ -163,8 +164,29 @@ pub fn const_folding<'db>(
         }
 
         let block = &mut lowered.blocks[block_id];
-        for stmt in block.statements.iter_mut() {
+        let mut insertions = vec![];
+        for (pos, stmt) in block.statements.iter_mut().enumerate() {
             ctx.visit_statement(stmt);
+            if let Statement::Call(call) = stmt
+                && call.outputs.len() == 2
+                && let Some(casts) = ctx.specialize_divisor(call)
+            {
+                insertions.push((pos, casts));
+            }
+        }
+        // Rebuild each changed block once. Keep the casts next to their definitions,
+        // including when the dividend was produced earlier in this same block.
+        if !insertions.is_empty() {
+            let mut expanded = Vec::with_capacity(block.statements.len() + 2 * insertions.len());
+            let mut statements = block.statements.drain(..);
+            let mut start = 0;
+            for (pos, casts) in insertions {
+                expanded.extend(statements.by_ref().take(pos + 1 - start));
+                expanded.extend(casts);
+                start = pos + 1;
+            }
+            expanded.extend(statements);
+            block.statements = expanded;
         }
         ctx.visit_block_end(block_id, block);
     }
