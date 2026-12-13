@@ -35,7 +35,7 @@ fn test_const_folding(
 cairo_lang_test_utils::test_file_test!(
     guard_reuse,
     "src/optimizations/test_data",
-    { guard_reuse: "guard_reuse", },
+    { guard_reuse: "guard_reuse", guard_operands: "guard_operands", },
     test_guard_reuse
 );
 

@@ -9,14 +9,16 @@ use crate::analysis::dominator::Dominators;
 use crate::reorganize_blocks::reorganize_blocks;
 use crate::{BlockEnd, Lowered, MatchExternInfo, MatchInfo, VarRemapping, VarUsage};
 
-pub(crate) fn fold<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>) {
+/// Returns whether any rewritten edge identifies two SSA payloads.
+pub(crate) fn fold<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>) -> bool {
     if lowered.blocks.len() < 3 {
-        return;
+        return false;
     }
     let lib = priv_const_folding_info(db);
     let mut previous = UnorderedHashMap::<_, Vec<&MatchExternInfo<'db>>>::default();
     let mut dominance = None;
     let mut changes = Vec::new();
+    let mut forwarded = false;
     for (id, block) in lowered.blocks.iter() {
         let BlockEnd::Match { info: MatchInfo::Extern(info) } = &block.end else { continue };
         let Some((func, _)) = info.function.get_extern(db) else { continue };
@@ -59,6 +61,7 @@ pub(crate) fn fold<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>) {
             }
         }
         if remap.len() == target.var_ids.len() {
+            forwarded |= !remap.is_empty();
             changes.push((id, BlockEnd::Goto(target.block_id, remap)));
         }
     }
@@ -68,4 +71,5 @@ pub(crate) fn fold<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>) {
         }
         reorganize_blocks(lowered);
     }
+    forwarded
 }

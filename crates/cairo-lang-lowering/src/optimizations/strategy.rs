@@ -116,7 +116,18 @@ impl<'db> ApplyOptimization<'db> for OptimizationPhase<'db> {
                 super::const_folding::relations::fold(db, lowered)
             }
             OptimizationPhase::FuseIndexGuards => super::const_folding::indexing::fold(db, lowered),
-            OptimizationPhase::ReuseGuards => super::const_folding::guards::fold(db, lowered),
+            OptimizationPhase::ReuseGuards => {
+                if super::const_folding::guards::fold(db, lowered) {
+                    // Guard elimination can identify operands that were distinct
+                    // at the first CSE, such as two NonZero proofs of a divisor.
+                    cse_with_calls(
+                        lowered,
+                        Some(db),
+                        reusable_binary(db),
+                        Some(key_derivations(db)),
+                    );
+                }
+            }
             OptimizationPhase::CheckedArithmetic => {
                 super::const_folding::arithmetic::fold(db, function, lowered);
             }

@@ -1,0 +1,199 @@
+//! > Two ordinary uses of a checked runtime divisor.
+
+//! > test_runner_name
+test_guard_reuse
+
+//! > cairo_code
+#[target_function]
+fn parts(x: u32, d: u32) -> (u32, u32) {
+    (x / d, x % d)
+}
+
+//! > semantic_diagnostics
+
+//! > lowering_diagnostics
+
+//! > before
+Parameters: v0: core::integer::u32, v1: core::integer::u32
+blk0 (root):
+Statements:
+End:
+  Match(match core::integer::u32_is_zero(v1) {
+    IsZeroResult::Zero => blk1,
+    IsZeroResult::NonZero(v2) => blk2,
+  })
+
+blk1:
+Statements:
+  (v3: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<5420154128225384396790819266608>()
+  (v4: core::panics::PanicResult::<((core::integer::u32, core::integer::u32),)>) <- PanicResult::Err(v3)
+End:
+  Return(v4)
+
+blk2:
+Statements:
+  (v5: core::integer::u32, v6: core::integer::u32) <- core::integer::u32_safe_divmod(v0, v2)
+End:
+  Match(match core::integer::u32_is_zero(v1) {
+    IsZeroResult::Zero => blk3,
+    IsZeroResult::NonZero(v7) => blk4,
+  })
+
+blk3:
+Statements:
+  (v8: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<5420154128225384396790819266608>()
+  (v9: core::panics::PanicResult::<((core::integer::u32, core::integer::u32),)>) <- PanicResult::Err(v8)
+End:
+  Return(v9)
+
+blk4:
+Statements:
+  (v10: core::integer::u32, v11: core::integer::u32) <- core::integer::u32_safe_divmod(v0, v7)
+  (v12: (core::integer::u32,)) <- struct_construct(v5)
+  (v13: core::integer::u32) <- struct_destructure(v12)
+  (v14: (core::integer::u32,)) <- struct_construct(v11)
+  (v15: core::integer::u32) <- struct_destructure(v14)
+  (v16: (core::integer::u32, core::integer::u32)) <- struct_construct(v13, v15)
+  (v17: ((core::integer::u32, core::integer::u32),)) <- struct_construct(v16)
+  (v18: core::panics::PanicResult::<((core::integer::u32, core::integer::u32),)>) <- PanicResult::Ok(v17)
+End:
+  Return(v18)
+
+//! > after
+Parameters: v0: core::integer::u32, v1: core::integer::u32
+blk0 (root):
+Statements:
+End:
+  Match(match core::integer::u32_is_zero(v1) {
+    IsZeroResult::Zero => blk1,
+    IsZeroResult::NonZero(v2) => blk2,
+  })
+
+blk1:
+Statements:
+  (v3: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<5420154128225384396790819266608>()
+  (v4: core::panics::PanicResult::<((core::integer::u32, core::integer::u32),)>) <- PanicResult::Err(v3)
+End:
+  Return(v4)
+
+blk2:
+Statements:
+  (v5: core::integer::u32, v6: core::integer::u32) <- core::integer::u32_safe_divmod(v0, v2)
+  (v9: (core::integer::u32,)) <- struct_construct(v5)
+  (v10: core::integer::u32) <- struct_destructure(v9)
+  (v11: (core::integer::u32,)) <- struct_construct(v6)
+  (v12: core::integer::u32) <- struct_destructure(v11)
+  (v13: (core::integer::u32, core::integer::u32)) <- struct_construct(v10, v12)
+  (v14: ((core::integer::u32, core::integer::u32),)) <- struct_construct(v13)
+  (v15: core::panics::PanicResult::<((core::integer::u32, core::integer::u32),)>) <- PanicResult::Ok(v14)
+End:
+  Return(v15)
+
+//! > ==========================================================================
+
+//! > Different runtime divisors need distinct guards and arithmetic.
+
+//! > test_runner_name
+test_guard_reuse
+
+//! > cairo_code
+#[target_function]
+fn parts(x: u32, d: u32, e: u32) -> (u32, u32) {
+    (x / d, x % e)
+}
+
+//! > semantic_diagnostics
+
+//! > lowering_diagnostics
+
+//! > before
+Parameters: v0: core::integer::u32, v1: core::integer::u32, v2: core::integer::u32
+blk0 (root):
+Statements:
+End:
+  Match(match core::integer::u32_is_zero(v1) {
+    IsZeroResult::Zero => blk1,
+    IsZeroResult::NonZero(v3) => blk2,
+  })
+
+blk1:
+Statements:
+  (v4: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<5420154128225384396790819266608>()
+  (v5: core::panics::PanicResult::<((core::integer::u32, core::integer::u32),)>) <- PanicResult::Err(v4)
+End:
+  Return(v5)
+
+blk2:
+Statements:
+  (v6: core::integer::u32, v7: core::integer::u32) <- core::integer::u32_safe_divmod(v0, v3)
+End:
+  Match(match core::integer::u32_is_zero(v2) {
+    IsZeroResult::Zero => blk3,
+    IsZeroResult::NonZero(v8) => blk4,
+  })
+
+blk3:
+Statements:
+  (v9: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<5420154128225384396790819266608>()
+  (v10: core::panics::PanicResult::<((core::integer::u32, core::integer::u32),)>) <- PanicResult::Err(v9)
+End:
+  Return(v10)
+
+blk4:
+Statements:
+  (v11: core::integer::u32, v12: core::integer::u32) <- core::integer::u32_safe_divmod(v0, v8)
+  (v13: (core::integer::u32,)) <- struct_construct(v6)
+  (v14: core::integer::u32) <- struct_destructure(v13)
+  (v15: (core::integer::u32,)) <- struct_construct(v12)
+  (v16: core::integer::u32) <- struct_destructure(v15)
+  (v17: (core::integer::u32, core::integer::u32)) <- struct_construct(v14, v16)
+  (v18: ((core::integer::u32, core::integer::u32),)) <- struct_construct(v17)
+  (v19: core::panics::PanicResult::<((core::integer::u32, core::integer::u32),)>) <- PanicResult::Ok(v18)
+End:
+  Return(v19)
+
+//! > after
+Parameters: v0: core::integer::u32, v1: core::integer::u32, v2: core::integer::u32
+blk0 (root):
+Statements:
+End:
+  Match(match core::integer::u32_is_zero(v1) {
+    IsZeroResult::Zero => blk1,
+    IsZeroResult::NonZero(v3) => blk2,
+  })
+
+blk1:
+Statements:
+  (v4: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<5420154128225384396790819266608>()
+  (v5: core::panics::PanicResult::<((core::integer::u32, core::integer::u32),)>) <- PanicResult::Err(v4)
+End:
+  Return(v5)
+
+blk2:
+Statements:
+  (v6: core::integer::u32, v7: core::integer::u32) <- core::integer::u32_safe_divmod(v0, v3)
+End:
+  Match(match core::integer::u32_is_zero(v2) {
+    IsZeroResult::Zero => blk3,
+    IsZeroResult::NonZero(v8) => blk4,
+  })
+
+blk3:
+Statements:
+  (v9: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<5420154128225384396790819266608>()
+  (v10: core::panics::PanicResult::<((core::integer::u32, core::integer::u32),)>) <- PanicResult::Err(v9)
+End:
+  Return(v10)
+
+blk4:
+Statements:
+  (v11: core::integer::u32, v12: core::integer::u32) <- core::integer::u32_safe_divmod(v0, v8)
+  (v13: (core::integer::u32,)) <- struct_construct(v6)
+  (v14: core::integer::u32) <- struct_destructure(v13)
+  (v15: (core::integer::u32,)) <- struct_construct(v12)
+  (v16: core::integer::u32) <- struct_destructure(v15)
+  (v17: (core::integer::u32, core::integer::u32)) <- struct_construct(v14, v16)
+  (v18: ((core::integer::u32, core::integer::u32),)) <- struct_construct(v17)
+  (v19: core::panics::PanicResult::<((core::integer::u32, core::integer::u32),)>) <- PanicResult::Ok(v18)
+End:
+  Return(v19)

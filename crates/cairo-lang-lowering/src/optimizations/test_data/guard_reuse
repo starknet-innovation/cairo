@@ -340,8 +340,7 @@ End:
 blk1:
 Statements:
   (v2: core::option::Option::<core::integer::u32>) <- Option::Some(v1)
-  (v3: core::option::Option::<core::integer::u32>) <- Option::Some(v1)
-  (v4: (core::option::Option::<core::integer::u32>, core::option::Option::<core::integer::u32>)) <- struct_construct(v2, v3)
+  (v4: (core::option::Option::<core::integer::u32>, core::option::Option::<core::integer::u32>)) <- struct_construct(v2, v2)
 End:
   Goto(blk3, {v4 -> v5})
 
