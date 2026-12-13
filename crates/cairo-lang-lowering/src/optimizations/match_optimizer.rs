@@ -6,6 +6,7 @@ use cairo_lang_semantic::{ConcreteVariant, MatchArmSelector};
 use cairo_lang_utils::ordered_hash_map::OrderedHashMap;
 use cairo_lang_utils::ordered_hash_set::OrderedHashSet;
 use cairo_lang_utils::unordered_hash_map::UnorderedHashMap;
+use cairo_lang_utils::unordered_hash_set::UnorderedHashSet;
 use itertools::{Itertools, zip_eq};
 use salsa::Database;
 
@@ -35,6 +36,31 @@ impl<'db> MatchOptimizerDemand<'db> {
     }
 }
 
+/// Both local and equality-based fixes need a known variant. The only
+/// sources are an explicit construction or a previous enum match arm
+/// (see EqualityAnalysis::transfer_edge). Ignore ordering and reachability:
+/// a false positive just runs the ordinary analysis.
+fn may_fold(lowered: &Lowered<'_>) -> bool {
+    // Use the selectors that try_get_fix_info compares. After inlining
+    // the enclosing MatchEnumInfo can retain a different concrete enum ID.
+    let mut variants = UnorderedHashSet::<_>::default();
+    for (_, block) in lowered.blocks.iter() {
+        let BlockEnd::Match { info: MatchInfo::Enum(info) } = &block.end else { continue };
+        for arm in &info.arms {
+            let MatchArmSelector::VariantId(v) = arm.arm_selector else { return true };
+            if !variants.insert(v) {
+                return true;
+            }
+        }
+    }
+    !variants.is_empty()
+        && lowered.blocks.iter().any(|(_, block)| {
+            block.statements.iter().any(
+                |stmt| matches!(stmt, Statement::EnumConstruct(c) if variants.contains(&c.variant)),
+            )
+        })
+}
+
 /// Optimizes Statement::EnumConstruct that is followed by a match to jump to the target of the
 /// relevant match arm.
 ///
@@ -61,9 +87,17 @@ pub fn optimize_matches<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>) 
     if lowered.blocks.is_empty() {
         return;
     }
+    let possible = may_fold(lowered);
+    // Run the ordinary decision procedure in unit tests even for skipped
+    // functions. The screen must never hide a fix.
+    if !possible && !cfg!(test) {
+        return;
+    }
     let ctx = MatchOptimizerContext::new(db, lowered);
     let mut analysis = BackAnalysis::new(&*lowered, ctx);
     analysis.get_root_info();
+    #[cfg(test)]
+    assert!(possible || analysis.analyzer.fixes.is_empty(), "match screen missed a fix");
 
     let mut new_blocks = vec![];
     let mut next_block_id = BlockId(lowered.blocks.len());
@@ -412,11 +446,9 @@ struct OptimizationCandidate<'db, 'a> {
 pub struct MatchOptimizerContext<'db, 'a> {
     fixes: Vec<FixInfo<'db>>,
     equalities: Vec<Option<EqualityState<'db>>>,
-    dominators: Dominators,
-    def_sites: DefSites,
-    /// Borrow of `lowered.variables`, used by the equality-fold gate to check
-    /// droppable/copyable.
-    variables: &'a VariableArena<'db>,
+    /// Only needed to validate a successful equality-based fold.
+    visibility: Option<(Dominators, DefSites)>,
+    lowered: &'a Lowered<'db>,
 }
 
 impl<'db, 'a> MatchOptimizerContext<'db, 'a> {
@@ -424,9 +456,8 @@ impl<'db, 'a> MatchOptimizerContext<'db, 'a> {
         Self {
             fixes: vec![],
             equalities: EqualityAnalysis::analyze(db, lowered),
-            dominators: Dominators::analyze(lowered),
-            def_sites: DefSiteAnalysis::analyze(lowered),
-            variables: &lowered.variables,
+            visibility: None,
+            lowered,
         }
     }
 
@@ -440,12 +471,15 @@ impl<'db, 'a> MatchOptimizerContext<'db, 'a> {
     }
 
     /// Returns true if `var`'s definition is in scope at the end of `block_id`.
-    fn is_visible_at_block_end(&self, var_id: VariableId, at: BlockId) -> bool {
-        let Some(loc) = self.def_sites[var_id.index()] else { return false };
+    fn is_visible_at_block_end(&mut self, var_id: VariableId, at: BlockId) -> bool {
+        let (dominators, sites) = self.visibility.get_or_insert_with(|| {
+            (Dominators::analyze(self.lowered), DefSiteAnalysis::analyze(self.lowered))
+        });
+        let Some(loc) = sites[var_id.index()] else { return false };
         let block_id = match loc {
             DefLocation::Statement((b, _)) | DefLocation::BlockEntry(b) => b,
         };
-        self.dominators.dominates(block_id, at)
+        dominators.dominates(block_id, at)
     }
 }
 
@@ -586,7 +620,7 @@ impl<'db: 'a, 'a> Analyzer<'db, 'a> for MatchOptimizerContext<'db, 'a> {
         let candidate = match match_info {
             MatchInfo::Enum(MatchEnumInfo { input, arms, location, .. })
                 if !demand.vars.contains_key(&input.var_id)
-                    || self.variables[input.var_id].info.droppable.is_ok() =>
+                    || self.lowered.variables[input.var_id].info.droppable.is_ok() =>
             {
                 let candidate = OptimizationCandidate {
                     match_variable: input.var_id,
@@ -608,9 +642,9 @@ impl<'db: 'a, 'a> Analyzer<'db, 'a> for MatchOptimizerContext<'db, 'a> {
                     self.get_enum_variant(block_id, candidate.match_variable)
                     // Without a construct to remove upstream, a non-droppable matched value
                     // would leak (the match was its only consumer on this path).
-                    && self.variables[candidate.match_variable].info.droppable.is_ok()
+                    && self.lowered.variables[candidate.match_variable].info.droppable.is_ok()
                     // Needs to be copy if we are introducing a new use.
-                    && self.variables[payload_var].info.copyable.is_ok()
+                    && self.lowered.variables[payload_var].info.copyable.is_ok()
                 {
                     // Equality analysis only records an enum construct at blocks where the
                     // payload definition dominates, so this must hold.
