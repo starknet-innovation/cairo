@@ -317,7 +317,12 @@ fn region<'db>(
 /// Direct literals are cheaper to fold locally. Mixing unrestricted
 /// inputs with freshly assembled words can also lose after scalarization,
 /// e.g. when all but one high half is zero. This is a cost guard only.
-fn compatible_inputs(lowered: &Lowered<'_>, defs: &DefSites, nodes: &[Node<'_>]) -> bool {
+fn compatible_inputs(
+    lowered: &Lowered<'_>,
+    defs: &DefSites,
+    nodes: &[Node<'_>],
+    kind: Kind,
+) -> bool {
     let definition = |v: VariableId| match defs[v.index()] {
         Some(DefLocation::Statement((b, i))) => Some(&lowered.blocks[b].statements[i]),
         _ => None,
@@ -325,6 +330,11 @@ fn compatible_inputs(lowered: &Lowered<'_>, defs: &DefSites, nodes: &[Node<'_>])
     let literal = |x: &VarUsage<'_>| matches!(definition(x.var_id), Some(Statement::Const(_)));
     let mut local = None;
     for node in nodes {
+        // Do not obscure a cheap self-subtraction. In particular x-x
+        // exposes a constant balance to all later checks.
+        if kind == Kind::Debit && node.inputs[1].var_id == nodes[0].inputs[0].var_id {
+            return false;
+        }
         for (x, dep) in node.inputs.iter().zip(node.deps) {
             if dep.is_some() {
                 continue;
@@ -339,7 +349,9 @@ fn compatible_inputs(lowered: &Lowered<'_>, defs: &DefSites, nodes: &[Node<'_>])
                 return false;
             }
             let formed = args.is_some();
-            if *local.get_or_insert(formed) != formed {
+            // Even homogeneous narrow debits may already have cheap
+            // high limbs after scalarization. Stay with opaque inputs.
+            if (kind == Kind::Debit && formed) || *local.get_or_insert(formed) != formed {
                 return false;
             }
         }
@@ -466,6 +478,29 @@ impl<'db> Emitter<'db, '_> {
         dst
     }
 
+    /// Return the common continuation, the u128 remainder and the
+    /// quotient lifted into the field. On the narrow arm q is zero.
+    fn split_low(
+        &mut self,
+        start: BlockId,
+        low: VarUsage<'db>,
+    ) -> (BlockId, VarUsage<'db>, VarUsage<'db>) {
+        let Branches { narrow: (small, one), wide: (large, q, r) } = self.split(start, low);
+        let core = self.db.core_info();
+        let zero = self.fresh(core.u128);
+        let literal = ConstValue::Int(0.into(), core.u128).intern(self.db);
+        self.lowered.blocks[small]
+            .statements
+            .push(Statement::Const(StatementConst::new_flat(literal, zero.var_id)));
+        let join = self.block();
+        let lo = self.fresh(core.u128);
+        let carry = self.fresh(core.u128);
+        self.jump(small, join, [(lo, one), (carry, zero)]);
+        self.jump(large, join, [(lo, r), (carry, q)]);
+        let inc = self.field(join, self.lift, vec![carry]);
+        (join, lo, inc)
+    }
+
     fn emit(&mut self, nodes: &[Node<'db>], wrapper: &Wrapper<'db>) {
         let start = nodes[0].block;
         let last = nodes[nodes.len() - 1].block;
@@ -492,7 +527,7 @@ impl<'db> Emitter<'db, '_> {
         // of the low and high debit limbs. Each is <= n(R-1).
         // 0 <= a.low + nR - B < (n+1)R < PRIME, so the split
         // gives exactly qR + r with 0 <= q <= n and borrow n-q.
-        let correction = debit.map(|[a, h]| {
+        let (low, high, correction) = if let Some([a, h]) = debit {
             let sub =
                 ModuleHelper::core(self.db).function_id("felt252_sub", vec![]).lowered(self.db);
             let bias = self.offset(start, BigInt::from(nodes.len()) << 128);
@@ -500,25 +535,14 @@ impl<'db> Emitter<'db, '_> {
             let adjusted = self.field(start, sub, vec![shifted, low]);
             let count = self.offset(start, BigInt::from(nodes.len()));
             let cost = self.field(start, self.add, vec![high, count]);
-            (adjusted, h, cost, sub)
-        });
-        let low = correction.map_or(low, |(v, ..)| v);
-        let Branches { narrow: (small, one), wide: (large, q, r) } = self.split(start, low);
+            (adjusted, h, Some((cost, sub)))
+        } else {
+            (low, high, None)
+        };
+        let (join, lo, inc) = self.split_low(start, low);
         let core = self.db.core_info();
-        let zero = self.fresh(core.u128);
-        let literal = ConstValue::Int(0.into(), core.u128).intern(self.db);
-        self.lowered.blocks[small]
-            .statements
-            .push(Statement::Const(StatementConst::new_flat(literal, zero.var_id)));
-        let join = self.block();
-        let lo = self.fresh(core.u128);
-        let carry = self.fresh(core.u128);
-        self.jump(small, join, [(lo, one), (carry, zero)]);
-        self.jump(large, join, [(lo, r), (carry, q)]);
-        let inc = self.field(join, self.lift, vec![carry]);
-        let high = correction.map_or(high, |(_, h, ..)| h);
         let mut total = self.field(join, self.add, vec![high, inc]);
-        if let Some((_, _, cost, sub)) = correction {
+        if let Some((cost, sub)) = correction {
             // T = a.high + q - (C+n) lies in [-nR, R-1]. Negative
             // values encode above R since PRIME - nR > R. Thus the
             // high split accepts iff a covers every debit prefix.
@@ -599,7 +623,7 @@ pub(crate) fn fold<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>) {
         for node in &nodes {
             covered[node.block.0] = true;
         }
-        if !compatible_inputs(lowered, &defs, &nodes) {
+        if !compatible_inputs(lowered, &defs, &nodes, kind) {
             continue;
         }
         let core = ModuleHelper::core(db);
