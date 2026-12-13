@@ -38,7 +38,7 @@ pub enum SpecializationArg<'db> {
         payload: Box<SpecializationArg<'db>>,
     },
     /// Accept a narrower unsigned parameter and reconstruct the base type
-    /// using a lossless upcast. Only supported at top-level argument positions.
+    /// using a lossless upcast. May also appear inside a product layout.
     Widen(TypeId<'db>),
     NotSpecialized,
 }

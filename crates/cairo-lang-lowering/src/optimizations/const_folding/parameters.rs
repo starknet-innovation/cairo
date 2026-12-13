@@ -1,37 +1,130 @@
 //! Transport runtime unsigned witnesses across non-inlined calls. The variant
 //! key depends on core types, never on particular values or caller variable IDs.
+use cairo_lang_semantic::items::structure::StructSemantic;
+use cairo_lang_semantic::{ConcreteTypeId, TypeLongId};
 use cairo_lang_utils::Intern;
-use num_traits::Zero;
+use num_traits::{ToPrimitive, Zero};
 use salsa::Database;
 
 use super::ConstFoldingContext;
 use crate::db::{LoweringGroup, allow_parameter_specialization};
 use crate::ids::{ConcreteFunctionWithBodyId, ConcreteFunctionWithBodyLongId, SpecializedFunction};
 use crate::specialization::SpecializationArg;
-use crate::{LoweringStage, Statement, StatementCall, VarUsage};
+use crate::{LoweringStage, Statement, StatementCall, VarUsage, VariableId};
+
+// Bound work on shared DAGs, where recursively expanding the same value
+// multiple times could otherwise create an exponential parameter list.
+const PRODUCT_BUDGET: usize = 64;
+
+fn carries_witness(arg: &SpecializationArg<'_>) -> bool {
+    match arg {
+        SpecializationArg::Widen(_) => true,
+        SpecializationArg::Struct(fields) => fields.iter().any(carries_witness),
+        _ => false,
+    }
+}
 
 pub(super) fn has_widen<'db>(db: &'db dyn Database, f: ConcreteFunctionWithBodyId<'db>) -> bool {
     matches!(f.long(db), ConcreteFunctionWithBodyLongId::Specialized(id)
-        if id.long(db).args.iter().any(|a| matches!(a, SpecializationArg::Widen(_))))
+        if id.long(db).args.iter().any(carries_witness))
 }
 
 impl<'db> ConstFoldingContext<'db, '_> {
+    fn has_source(&self, arg: &VarUsage<'db>) -> bool {
+        self.widened_from.contains_key(&arg.var_id) || self.products.contains_key(&arg.var_id)
+    }
+
+    /// Only use the original SSA fields, in declaration order. Do not project
+    /// from snapshots, infer a layout from a type name, or duplicate linear data.
+    pub(super) fn record_product(&mut self, out: VariableId, fields: &[VarUsage<'db>]) {
+        if self.widened_from.is_empty()
+            || fields.len() > PRODUCT_BUDGET
+            || !fields.iter().any(|a| self.has_source(a))
+        {
+            return;
+        }
+        let product = &self.variables[out];
+        if product.info.copyable.is_err()
+            || product.info.droppable.is_err()
+            || fields.iter().any(|a| self.variables[a.var_id].info.copyable.is_err())
+        {
+            return;
+        }
+        let mut types = fields.iter().map(|a| self.variables[a.var_id].ty);
+        let aligned = match product.ty.long(self.db) {
+            TypeLongId::Concrete(ConcreteTypeId::Struct(id)) => self
+                .db
+                .concrete_struct_members(*id)
+                .is_ok_and(|members| types.eq(members.values().map(|member| member.ty))),
+            TypeLongId::Tuple(items) => types.eq(items.iter().copied()),
+            TypeLongId::FixedSizeArray { type_id, size } => {
+                size.to_int(self.db).and_then(ToPrimitive::to_usize) == Some(fields.len())
+                    && types.all(|ty| ty == *type_id)
+            }
+            _ => false,
+        };
+        if aligned {
+            self.products.insert(out, fields.to_vec());
+        }
+    }
+
     fn witness(&self, arg: VarUsage<'db>) -> Option<(SpecializationArg<'db>, VarUsage<'db>)> {
         let src = *self.widened_from.get(&arg.var_id)?;
         let var = &self.variables[src.var_id];
         let dst = &self.variables[arg.var_id];
         let narrow = self.type_value_ranges.get(&var.ty)?;
-        let wide = self.type_value_ranges.get(&dst.ty)?;
+        if dst.ty != self.felt252 {
+            let wide = self.type_value_ranges.get(&dst.ty)?;
+            if !wide.min.is_zero() || wide.max.bits() > 128 || narrow.max >= wide.max {
+                return None;
+            }
+        }
         if !narrow.min.is_zero()
-            || !wide.min.is_zero()
-            || wide.max.bits() > 128
-            || narrow.max >= wide.max
+            || narrow.max.bits() > 128
             || var.info.copyable.is_err()
             || dst.info.droppable.is_err()
         {
             return None;
         }
         Some((SpecializationArg::Widen(var.ty), src))
+    }
+
+    /// Use the same depth-first order as the specialized signature and
+    /// reconstruction code. Keep the whole argument if there is no useful
+    /// witness. Re-entry must reproduce every slot of the existing layout.
+    fn layout(
+        &self,
+        arg: VarUsage<'db>,
+        expected: Option<&SpecializationArg<'db>>,
+        inputs: &mut Vec<VarUsage<'db>>,
+        budget: &mut usize,
+    ) -> Option<SpecializationArg<'db>> {
+        use SpecializationArg::{NotSpecialized, Struct};
+        if !matches!(expected, Some(NotSpecialized)) {
+            if let Some((mode, source)) = self.witness(arg) {
+                inputs.push(source);
+                return Some(mode);
+            }
+            if let Some(fields) = self.products.get(&arg.var_id) {
+                *budget = budget.checked_sub(fields.len())?;
+                let slots = match expected {
+                    Some(Struct(slots)) if fields.len() == slots.len() => Some(slots),
+                    Some(_) => return None,
+                    None => None,
+                };
+                let start = inputs.len();
+                let mut modes = Vec::with_capacity(fields.len());
+                for (i, &field) in fields.iter().enumerate() {
+                    modes.push(self.layout(field, slots.map(|s| &s[i]), inputs, budget)?);
+                }
+                if modes.iter().any(|m| !matches!(m, NotSpecialized)) {
+                    return Some(Struct(modes));
+                }
+                inputs.truncate(start);
+            }
+        }
+        inputs.push(arg);
+        Some(NotSpecialized)
     }
 
     pub(super) fn specialize_parameters(
@@ -43,7 +136,7 @@ impl<'db> ConstFoldingContext<'db, '_> {
         let db = self.db;
         if self.widened_from.is_empty()
             || !crate::optimizations::OptimizationTarget::get(db).upcast
-            || !call.inputs.iter().any(|arg| self.widened_from.contains_key(&arg.var_id))
+            || !call.inputs.iter().any(|arg| self.has_source(arg))
         {
             return None;
         }
@@ -62,16 +155,9 @@ impl<'db> ConstFoldingContext<'db, '_> {
         } else {
             None
         };
+        let mut budget = PRODUCT_BUDGET;
         for (i, &arg) in call.inputs.iter().enumerate() {
-            if !matches!(expected.map(|a| &a[i]), Some(SpecializationArg::NotSpecialized))
-                && let Some((mode, src)) = self.witness(arg)
-            {
-                args.push(mode);
-                inputs.push(src);
-            } else {
-                args.push(SpecializationArg::NotSpecialized);
-                inputs.push(arg);
-            }
+            args.push(self.layout(arg, expected.map(|a| &a[i]), &mut inputs, &mut budget)?);
         }
         if args.iter().all(|a| matches!(a, SpecializationArg::NotSpecialized)) {
             return None;

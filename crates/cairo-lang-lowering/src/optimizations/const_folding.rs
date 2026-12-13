@@ -229,6 +229,8 @@ pub struct ConstFoldingContext<'db, 'mt> {
     /// The narrowest known unsigned representation before a sequence of lossless casts.
     /// Retain the SSA operand: a Sierra upcast needs a source type proving the bound.
     widened_from: UnorderedHashMap<VariableId, VarUsage<'db>>,
+    /// Copyable product constructors containing at least one typed witness.
+    products: UnorderedHashMap<VariableId, Vec<VarUsage<'db>>>,
     /// Whether a hash operation is present in the visited blocks.
     has_hash: bool,
     /// The libfunc information.
@@ -255,6 +257,7 @@ impl<'db, 'mt> ConstFoldingContext<'db, 'mt> {
             var_info: UnorderedHashMap::default(),
             widened_from: UnorderedHashMap::default(),
             variables,
+            products: UnorderedHashMap::default(),
             has_hash: false,
             libfunc_info: priv_const_folding_info(db),
             caller_function: function_id,
@@ -341,6 +344,7 @@ impl<'db, 'mt> ConstFoldingContext<'db, 'mt> {
                 }
             }
             Statement::StructConstruct(StatementStructConstruct { inputs, output }) => {
+                self.record_product(*output, inputs);
                 let mut const_args = vec![];
                 let mut all_args = vec![];
                 let mut contains_info = false;

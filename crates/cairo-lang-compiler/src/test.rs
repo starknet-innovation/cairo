@@ -209,3 +209,44 @@ fn recover_field_representations_on_demand() {
         assert!(!code.contains("bounded_int_"), "{src}");
     }
 }
+
+#[test]
+fn transport_nested_argument_ranges() {
+    use cairo_lang_lowering::optimizations::OptimizationTarget;
+
+    use crate::compile_prepared_db_program;
+    let mut db = RootDatabase::builder().detect_corelib().build().unwrap();
+    // The unrestricted helper is still externally callable. Only the narrow
+    // wrapper may lose the implicit range-check parameter.
+    let compile = |db: &RootDatabase, src: &str| {
+        let id = setup_test_crate(db, src);
+        let program = compile_prepared_db_program(db, vec![id], Default::default()).unwrap();
+        (program.funcs[0].params.len(), program.funcs[1].params.len())
+    };
+    let src = indoc! {r#"
+        pub fn packet(a:u8,b:u16,c:u8,d:u16) -> (u32,u32,u32,u32,u32,u32) {
+            sums(Packet { left:(a.into(),b.into()), right:[c.into(),d.into()] })
+        }
+        fn sums(p:Packet) -> (u32,u32,u32,u32,u32,u32) {
+            let Packet { left:(a,b), right:[c,d] } = p;
+            (
+                (a+b).try_into().unwrap(), (a+c).try_into().unwrap(),
+                (a+d).try_into().unwrap(), (b+c).try_into().unwrap(),
+                (b+d).try_into().unwrap(), (c+d).try_into().unwrap(),
+            )
+        }
+        #[derive(Copy, Drop)]
+        struct Packet { left:(u64,u64), right:[u64;2] }
+    "#};
+    for ty in ["u64", "felt252"] {
+        let source = src.replace("u64", ty);
+        assert_eq!(compile(&db, &source), (4, 2));
+        OptimizationTarget { upcast: false, ..OptimizationTarget::SIERRA }.install(&mut db);
+        assert_eq!(compile(&db, &source), (5, 2));
+        OptimizationTarget::SIERRA.install(&mut db);
+        assert_eq!(compile(&db, &source), (4, 2));
+        assert_eq!(compile(&db, &source.replace("Copy, Drop", "Drop")), (5, 2));
+        let mixed = source.replace("a:u8", &format!("a:{ty}")).replace("a.into()", "a");
+        assert_eq!(compile(&db, &mixed), (5, 2));
+    }
+}
