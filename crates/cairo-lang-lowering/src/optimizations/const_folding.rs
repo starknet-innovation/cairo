@@ -36,6 +36,7 @@ use num_traits::cast::ToPrimitive;
 use num_traits::{Num, One, Zero};
 use salsa::Database;
 use starknet_types_core::felt::Felt as Felt252;
+use starknet_types_core::hash::{Pedersen, StarkHash};
 
 use crate::db::LoweringGroup;
 use crate::ids::{
@@ -699,6 +700,15 @@ impl<'db, 'mt> ConstFoldingContext<'db, 'mt> {
             self.additional_stmts
                 .push(Statement::Const(StatementConst::new_flat(r_value, r_output)));
             Some(Statement::Const(StatementConst::new_flat(q_value, q_output)))
+        } else if id == self.pedersen && !stmt.with_coupon && !stmt.is_specialization_base_call {
+            // Both operands must be known. Keep the operand order and convert
+            // signed constant representatives through the field first.
+            let [a, b] = stmt.inputs.as_slice() else { return None };
+            let [out] = stmt.outputs.as_slice() else { return None };
+            let left = Felt252::from(self.as_int(a.var_id)?);
+            let right = Felt252::from(self.as_int(b.var_id)?);
+            let value = Pedersen::hash(&left, &right).to_bigint();
+            Some(self.propagate_const_and_get_statement(canonical_felt252(&value), *out))
         } else if id == self.storage_base_address_from_felt252 {
             let input_var = stmt.inputs[0].var_id;
             if let Some(const_value) = self.as_const(input_var)
@@ -1746,6 +1756,8 @@ pub struct ConstFoldingLibfuncInfo<'db> {
     array_append: ExternFunctionId<'db>,
     /// The `array_pop_front` libfunc.
     array_pop_front: ExternFunctionId<'db>,
+    /// The fixed, ordered core Pedersen builtin.
+    pedersen: ExternFunctionId<'db>,
     /// The `storage_base_address_from_felt252` libfunc.
     storage_base_address_from_felt252: ExternFunctionId<'db>,
     /// The `storage_base_address_const` libfunc.
@@ -1881,6 +1893,7 @@ impl<'db> ConstFoldingLibfuncInfo<'db> {
             array_new: array_module.extern_function_id("array_new"),
             array_append: array_module.extern_function_id("array_append"),
             array_pop_front: array_module.extern_function_id("array_pop_front"),
+            pedersen: core.submodule("pedersen").extern_function_id("pedersen"),
             storage_base_address_from_felt252: storage_access_module
                 .extern_function_id("storage_base_address_from_felt252"),
             storage_base_address_const: storage_access_module

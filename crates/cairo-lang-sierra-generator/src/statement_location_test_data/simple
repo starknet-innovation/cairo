@@ -1053,74 +1053,13 @@ test_sierra_locations
 
 //! > sierra_code
 label_test::test_pedersen::0:
-const_as_immediate<Const<felt252, 1>>() -> ([1])
-const_as_immediate<Const<felt252, 2>>() -> ([2])
-store_temp<felt252>([1]) -> ([1])
-Originating location:
-    pedersen(pedersen(pedersen(1, 2), 3), 4)
-                      ^^^^^^^^^^^^^^
-In function: lib.cairo::test_pedersen
-store_temp<felt252>([2]) -> ([2])
-Originating location:
-    pedersen(pedersen(pedersen(1, 2), 3), 4)
-                      ^^^^^^^^^^^^^^
-In function: lib.cairo::test_pedersen
-pedersen([0], [1], [2]) -> ([3], [4])
-Originating location:
-    pedersen(pedersen(pedersen(1, 2), 3), 4)
-                      ^^^^^^^^^^^^^^
-In function: lib.cairo::test_pedersen
-const_as_immediate<Const<felt252, 3>>() -> ([5])
-Originating location:
-    pedersen(pedersen(pedersen(1, 2), 3), 4)
-                      ^^^^^^^^^^^^^^
-In function: lib.cairo::test_pedersen
-store_temp<felt252>([4]) -> ([4])
-Originating location:
-    pedersen(pedersen(pedersen(1, 2), 3), 4)
-             ^^^^^^^^^^^^^^^^^^^^^^^^^^^
-In function: lib.cairo::test_pedersen
-store_temp<felt252>([5]) -> ([5])
-Originating location:
-    pedersen(pedersen(pedersen(1, 2), 3), 4)
-             ^^^^^^^^^^^^^^^^^^^^^^^^^^^
-In function: lib.cairo::test_pedersen
-pedersen([3], [4], [5]) -> ([6], [7])
-Originating location:
-    pedersen(pedersen(pedersen(1, 2), 3), 4)
-             ^^^^^^^^^^^^^^^^^^^^^^^^^^^
-In function: lib.cairo::test_pedersen
-const_as_immediate<Const<felt252, 4>>() -> ([8])
-Originating location:
-    pedersen(pedersen(pedersen(1, 2), 3), 4)
-             ^^^^^^^^^^^^^^^^^^^^^^^^^^^
-In function: lib.cairo::test_pedersen
-store_temp<felt252>([7]) -> ([7])
+const_as_immediate<Const<felt252, 2151680050850558576753658069693146429350618838199373217695410689374331200218>>() -> ([0])
+store_temp<felt252>([0]) -> ([0])
 Originating location:
     pedersen(pedersen(pedersen(1, 2), 3), 4)
     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 In function: lib.cairo::test_pedersen
-store_temp<felt252>([8]) -> ([8])
-Originating location:
-    pedersen(pedersen(pedersen(1, 2), 3), 4)
-    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-In function: lib.cairo::test_pedersen
-pedersen([6], [7], [8]) -> ([9], [10])
-Originating location:
-    pedersen(pedersen(pedersen(1, 2), 3), 4)
-    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-In function: lib.cairo::test_pedersen
-store_temp<Pedersen>([9]) -> ([9])
-Originating location:
-    pedersen(pedersen(pedersen(1, 2), 3), 4)
-    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-In function: lib.cairo::test_pedersen
-store_temp<felt252>([10]) -> ([10])
-Originating location:
-    pedersen(pedersen(pedersen(1, 2), 3), 4)
-    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-In function: lib.cairo::test_pedersen
-return([9], [10])
+return([0])
 Originating location:
     pedersen(pedersen(pedersen(1, 2), 3), 4)
     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -1128,59 +1067,6 @@ In function: lib.cairo::test_pedersen
 
 //! > var_locations
 [0]:
-Originating location:
-  #[allow_attr(target_function)]
- _^
-| ...
-| }
-|_^
-In function: lib.cairo::test_pedersen
-[1]:
-Originating location:
-    pedersen(pedersen(pedersen(1, 2), 3), 4)
-                               ^
-In function: lib.cairo::test_pedersen
-[2]:
-Originating location:
-    pedersen(pedersen(pedersen(1, 2), 3), 4)
-                                  ^
-In function: lib.cairo::test_pedersen
-[3]:
-Originating location:
-    pedersen(pedersen(pedersen(1, 2), 3), 4)
-                      ^^^^^^^^^^^^^^
-In function: lib.cairo::test_pedersen
-[4]:
-Originating location:
-    pedersen(pedersen(pedersen(1, 2), 3), 4)
-                      ^^^^^^^^^^^^^^
-In function: lib.cairo::test_pedersen
-[5]:
-Originating location:
-    pedersen(pedersen(pedersen(1, 2), 3), 4)
-                                      ^
-In function: lib.cairo::test_pedersen
-[6]:
-Originating location:
-    pedersen(pedersen(pedersen(1, 2), 3), 4)
-             ^^^^^^^^^^^^^^^^^^^^^^^^^^^
-In function: lib.cairo::test_pedersen
-[7]:
-Originating location:
-    pedersen(pedersen(pedersen(1, 2), 3), 4)
-             ^^^^^^^^^^^^^^^^^^^^^^^^^^^
-In function: lib.cairo::test_pedersen
-[8]:
-Originating location:
-    pedersen(pedersen(pedersen(1, 2), 3), 4)
-                                          ^
-In function: lib.cairo::test_pedersen
-[9]:
-Originating location:
-    pedersen(pedersen(pedersen(1, 2), 3), 4)
-    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-In function: lib.cairo::test_pedersen
-[10]:
 Originating location:
     pedersen(pedersen(pedersen(1, 2), 3), 4)
     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -3553,3 +3439,151 @@ Originating location:
 if !(array![1, 2] != array![2, 1]) {
      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 In function: assert_macro::assert_macro
+
+//! > ==========================================================================
+
+//! > Keep the originating locations of dynamic Pedersen calls.
+
+//! > test_runner_name
+test_sierra_locations
+
+//! > cairo_code
+use core::pedersen::pedersen;
+
+#[target_function]
+fn test_pedersen(x: felt252) -> felt252 {
+    pedersen(pedersen(pedersen(x, 2), 3), 4)
+}
+
+//! > semantic_diagnostics
+
+//! > lowering_diagnostics
+
+//! > sierra_code
+label_test::test_pedersen::0:
+const_as_immediate<Const<felt252, 2>>() -> ([2])
+store_temp<felt252>([2]) -> ([2])
+Originating location:
+    pedersen(pedersen(pedersen(x, 2), 3), 4)
+                      ^^^^^^^^^^^^^^
+In function: lib.cairo::test_pedersen
+pedersen([0], [1], [2]) -> ([3], [4])
+Originating location:
+    pedersen(pedersen(pedersen(x, 2), 3), 4)
+                      ^^^^^^^^^^^^^^
+In function: lib.cairo::test_pedersen
+const_as_immediate<Const<felt252, 3>>() -> ([5])
+Originating location:
+    pedersen(pedersen(pedersen(x, 2), 3), 4)
+                      ^^^^^^^^^^^^^^
+In function: lib.cairo::test_pedersen
+store_temp<felt252>([4]) -> ([4])
+Originating location:
+    pedersen(pedersen(pedersen(x, 2), 3), 4)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+In function: lib.cairo::test_pedersen
+store_temp<felt252>([5]) -> ([5])
+Originating location:
+    pedersen(pedersen(pedersen(x, 2), 3), 4)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+In function: lib.cairo::test_pedersen
+pedersen([3], [4], [5]) -> ([6], [7])
+Originating location:
+    pedersen(pedersen(pedersen(x, 2), 3), 4)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+In function: lib.cairo::test_pedersen
+const_as_immediate<Const<felt252, 4>>() -> ([8])
+Originating location:
+    pedersen(pedersen(pedersen(x, 2), 3), 4)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+In function: lib.cairo::test_pedersen
+store_temp<felt252>([7]) -> ([7])
+Originating location:
+    pedersen(pedersen(pedersen(x, 2), 3), 4)
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+In function: lib.cairo::test_pedersen
+store_temp<felt252>([8]) -> ([8])
+Originating location:
+    pedersen(pedersen(pedersen(x, 2), 3), 4)
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+In function: lib.cairo::test_pedersen
+pedersen([6], [7], [8]) -> ([9], [10])
+Originating location:
+    pedersen(pedersen(pedersen(x, 2), 3), 4)
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+In function: lib.cairo::test_pedersen
+store_temp<Pedersen>([9]) -> ([9])
+Originating location:
+    pedersen(pedersen(pedersen(x, 2), 3), 4)
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+In function: lib.cairo::test_pedersen
+store_temp<felt252>([10]) -> ([10])
+Originating location:
+    pedersen(pedersen(pedersen(x, 2), 3), 4)
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+In function: lib.cairo::test_pedersen
+return([9], [10])
+Originating location:
+    pedersen(pedersen(pedersen(x, 2), 3), 4)
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+In function: lib.cairo::test_pedersen
+
+//! > var_locations
+[0]:
+Originating location:
+  #[target_function]
+ _^
+| ...
+| }
+|_^
+In function: lib.cairo::test_pedersen
+[1]:
+Originating location:
+fn test_pedersen(x: felt252) -> felt252 {
+                 ^
+In function: lib.cairo::test_pedersen
+[2]:
+Originating location:
+    pedersen(pedersen(pedersen(x, 2), 3), 4)
+                                  ^
+In function: lib.cairo::test_pedersen
+[3]:
+Originating location:
+    pedersen(pedersen(pedersen(x, 2), 3), 4)
+                      ^^^^^^^^^^^^^^
+In function: lib.cairo::test_pedersen
+[4]:
+Originating location:
+    pedersen(pedersen(pedersen(x, 2), 3), 4)
+                      ^^^^^^^^^^^^^^
+In function: lib.cairo::test_pedersen
+[5]:
+Originating location:
+    pedersen(pedersen(pedersen(x, 2), 3), 4)
+                                      ^
+In function: lib.cairo::test_pedersen
+[6]:
+Originating location:
+    pedersen(pedersen(pedersen(x, 2), 3), 4)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+In function: lib.cairo::test_pedersen
+[7]:
+Originating location:
+    pedersen(pedersen(pedersen(x, 2), 3), 4)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+In function: lib.cairo::test_pedersen
+[8]:
+Originating location:
+    pedersen(pedersen(pedersen(x, 2), 3), 4)
+                                          ^
+In function: lib.cairo::test_pedersen
+[9]:
+Originating location:
+    pedersen(pedersen(pedersen(x, 2), 3), 4)
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+In function: lib.cairo::test_pedersen
+[10]:
+Originating location:
+    pedersen(pedersen(pedersen(x, 2), 3), 4)
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+In function: lib.cairo::test_pedersen

@@ -8596,3 +8596,56 @@ End:
   Return(v13)
 
 //! > lowering_diagnostics
+
+//! > ==========================================================================
+
+//! > Fold constant ordered Pedersen inputs but retain a variable argument.
+
+//! > test_runner_name
+test_const_folding
+
+//! > cairo_code
+#[target_function]
+fn foo(x: felt252) -> (felt252, felt252, felt252) {
+    (
+        core::pedersen::pedersen(-1, 7),
+        core::pedersen::pedersen(7, -1),
+        core::pedersen::pedersen(x, 7),
+    )
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::felt252
+blk0 (root):
+Statements:
+  (v1: core::felt252) <- -1
+  (v2: core::felt252) <- 7
+  (v3: core::felt252) <- core::pedersen::pedersen(v1, v2)
+  (v4: core::felt252) <- 7
+  (v5: core::felt252) <- -1
+  (v6: core::felt252) <- core::pedersen::pedersen(v4, v5)
+  (v7: core::felt252) <- 7
+  (v8: core::felt252) <- core::pedersen::pedersen(v0, v7)
+  (v9: (core::felt252, core::felt252, core::felt252)) <- struct_construct(v3, v6, v8)
+End:
+  Return(v9)
+
+//! > after
+Parameters: v0: core::felt252
+blk0 (root):
+Statements:
+  (v1: core::felt252) <- -1
+  (v2: core::felt252) <- 7
+  (v3: core::felt252) <- 698907203238477682690719155058494638120058316361259312779579009479076633926
+  (v4: core::felt252) <- 7
+  (v5: core::felt252) <- -1
+  (v6: core::felt252) <- 189474668411619490819111087674246378186985952177453534239760459788891226409
+  (v7: core::felt252) <- 7
+  (v8: core::felt252) <- core::pedersen::pedersen(v0, v7)
+  (v9: (core::felt252, core::felt252, core::felt252)) <- struct_construct(v3, v6, v8)
+End:
+  Return(v9)
+
+//! > lowering_diagnostics
