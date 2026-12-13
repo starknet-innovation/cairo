@@ -181,7 +181,7 @@ pub fn rename_libfunc_id(
     })
 }
 
-fn get_libfunc_id_without_generics(
+pub(crate) fn get_libfunc_id_without_generics(
     db: &dyn Database,
     name: impl Into<SmolStr>,
 ) -> cairo_lang_sierra::ids::ConcreteLibfuncId {

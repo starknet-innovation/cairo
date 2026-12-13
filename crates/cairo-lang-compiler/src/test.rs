@@ -673,11 +673,19 @@ fn stack_loop_policy_requires_budget_and_acceptance() {
     assert_eq!(ordinary.0, 0);
     db.set_stack_loop_budget(256);
     let active = compile(&db);
-    assert_eq!(active.0, 1);
+    // The additional checked fallback uses its own backward edge.
+    assert_eq!(active.0, 2);
     let extra = active.1 - ordinary.1;
     assert!(extra > 1 && extra <= 256);
     db.set_stack_loop_budget(extra - 1);
+    let peeled = compile(&db);
+    assert_eq!(peeled.0, 1);
+    let smaller = peeled.1 - ordinary.1;
+    assert!(smaller > 1 && smaller < extra);
+    db.set_stack_loop_budget(smaller - 1);
     assert_eq!(compile(&db), ordinary);
+    db.set_stack_loop_budget(smaller);
+    assert_eq!(compile(&db), peeled);
     db.set_stack_loop_budget(extra);
     assert_eq!(compile(&db), active);
     set_stack_loops(&mut db, extra, |_| false);

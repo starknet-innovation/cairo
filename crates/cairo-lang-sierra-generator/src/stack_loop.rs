@@ -5,6 +5,8 @@
 //! iteration unchanged to establish the stack layout without copying arguments
 //! on entry. Every subsequent tail site supplies that same layout. A clone
 //! needs fresh labels, but all variables are consumed before the renames.
+mod reduction;
+
 use cairo_lang_lowering::ids::{
     ConcreteFunctionWithBodyId, ConcreteFunctionWithBodyLongId, GeneratedFunction,
     GeneratedFunctionKey,
@@ -46,7 +48,7 @@ pub(crate) fn candidate<'db>(
     if growth > budget {
         return None;
     }
-    let replacement = peel(db, id, original, plan)?;
+    let replacement = peel(db, id, original, plan, budget)?;
     check(with_dummy_callees(db, id, &replacement).ok()?).then_some(replacement)
 }
 
@@ -143,6 +145,7 @@ fn peel<'db>(
     id: ConcreteFunctionWithBodyId<'db>,
     original: &Function<'db>,
     Plan { index, max_label }: Plan,
+    budget: usize,
 ) -> Option<Function<'db>> {
     let mut f = original.clone();
     let Statement::Sierra(GenStatement::Invocation(call)) = &f.body[index].statement else {
@@ -179,6 +182,9 @@ fn peel<'db>(
             }
             _ => (),
         }
+    }
+    if let Some(reduced) = reduction::promote(db, original, index, header, &tail, &copy, budget) {
+        return Some(reduced);
     }
     let mut back = tail.clone();
     back.push(StatementWithLocation {

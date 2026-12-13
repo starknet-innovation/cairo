@@ -83,6 +83,8 @@ impl RootDatabase {
     ///
     /// Permits at most this many additional Sierra statements per generated
     /// arithmetic loop. Zero (the default) keeps the ordinary recursive form.
+    /// A larger budget can also select a checked length and headroom
+    /// guard for pure unsigned span sums, with a checked fallback.
     /// Call before creating snapshots. A rewrite can change contract hashes,
     /// available gas and the point at which a gas-limited execution stops.
     pub fn set_stack_loop_budget(&mut self, extra_statements: usize) {
