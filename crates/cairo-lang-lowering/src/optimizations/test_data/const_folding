@@ -8042,3 +8042,318 @@ End:
   Return(v10)
 
 //! > lowering_diagnostics
+
+//! > ==========================================================================
+
+//! > Narrow nested joins including an exact upper endpoint.
+
+//! > test_runner_name
+test_const_folding
+
+//! > cairo_code
+#[target_function]
+fn foo(a: u8, b: u16, take_a: bool, sentinel: bool) -> Option<u16> {
+    let wide: u128 = if sentinel {
+        65535
+    } else if take_a {
+        a.into()
+    } else {
+        b.into()
+    };
+    wide.try_into()
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::integer::u8, v1: core::integer::u16, v2: core::bool, v3: core::bool
+blk0 (root):
+Statements:
+End:
+  Match(match_enum(v3) {
+    bool::False(v4) => blk1,
+    bool::True(v5) => blk5,
+  })
+
+blk1:
+Statements:
+End:
+  Match(match_enum(v2) {
+    bool::False(v6) => blk2,
+    bool::True(v7) => blk3,
+  })
+
+blk2:
+Statements:
+  (v8: core::integer::u128) <- core::internal::bounded_int::upcast::<core::integer::u16, core::integer::u128>(v1)
+End:
+  Goto(blk4, {v8 -> v9})
+
+blk3:
+Statements:
+  (v10: core::integer::u128) <- core::internal::bounded_int::upcast::<core::integer::u8, core::integer::u128>(v0)
+End:
+  Goto(blk4, {v10 -> v9})
+
+blk4:
+Statements:
+End:
+  Goto(blk6, {v9 -> v11})
+
+blk5:
+Statements:
+  (v12: core::integer::u128) <- 65535
+End:
+  Goto(blk6, {v12 -> v11})
+
+blk6:
+Statements:
+End:
+  Match(match core::internal::bounded_int::downcast::<core::integer::u128, core::integer::u16>(v11) {
+    Option::Some(v13) => blk7,
+    Option::None => blk8,
+  })
+
+blk7:
+Statements:
+  (v14: core::option::Option::<core::integer::u16>) <- Option::Some(v13)
+End:
+  Goto(blk9, {v14 -> v15})
+
+blk8:
+Statements:
+  (v16: ()) <- struct_construct()
+  (v17: core::option::Option::<core::integer::u16>) <- Option::None(v16)
+End:
+  Goto(blk9, {v17 -> v15})
+
+blk9:
+Statements:
+End:
+  Return(v15)
+
+//! > after
+Parameters: v0: core::integer::u8, v1: core::integer::u16, v2: core::bool, v3: core::bool
+blk0 (root):
+Statements:
+End:
+  Match(match_enum(v3) {
+    bool::False(v4) => blk1,
+    bool::True(v5) => blk5,
+  })
+
+blk1:
+Statements:
+End:
+  Match(match_enum(v2) {
+    bool::False(v6) => blk2,
+    bool::True(v7) => blk3,
+  })
+
+blk2:
+Statements:
+  (v8: core::integer::u128) <- core::internal::bounded_int::upcast::<core::integer::u16, core::integer::u128>(v1)
+End:
+  Goto(blk4, {v1 -> v18})
+
+blk3:
+Statements:
+  (v10: core::integer::u128) <- core::internal::bounded_int::upcast::<core::integer::u8, core::integer::u128>(v0)
+  (v20: core::integer::u16) <- core::internal::bounded_int::upcast::<core::integer::u8, core::integer::u16>(v0)
+End:
+  Goto(blk4, {v20 -> v18})
+
+blk4:
+Statements:
+End:
+  Goto(blk6, {v18 -> v13})
+
+blk5:
+Statements:
+  (v12: core::integer::u128) <- 65535
+  (v19: core::integer::u16) <- 65535
+End:
+  Goto(blk6, {v19 -> v13})
+
+blk6:
+Statements:
+End:
+  Goto(blk7, {})
+
+blk7:
+Statements:
+  (v14: core::option::Option::<core::integer::u16>) <- Option::Some(v13)
+End:
+  Goto(blk9, {v14 -> v15})
+
+blk8:
+Statements:
+  (v16: ()) <- struct_construct()
+  (v17: core::option::Option::<core::integer::u16>) <- Option::None(v16)
+End:
+  Goto(blk9, {v17 -> v15})
+
+blk9:
+Statements:
+End:
+  Return(v15)
+
+//! > lowering_diagnostics
+
+//! > ==========================================================================
+
+//! > Keep a failing literal edge in a nested join.
+
+//! > test_runner_name
+test_const_folding
+
+//! > cairo_code
+#[target_function]
+fn foo(a: u8, b: u16, take_a: bool, sentinel: bool) -> Option<u16> {
+    let wide: u128 = if sentinel {
+        65536
+    } else if take_a {
+        a.into()
+    } else {
+        b.into()
+    };
+    wide.try_into()
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::integer::u8, v1: core::integer::u16, v2: core::bool, v3: core::bool
+blk0 (root):
+Statements:
+End:
+  Match(match_enum(v3) {
+    bool::False(v4) => blk1,
+    bool::True(v5) => blk5,
+  })
+
+blk1:
+Statements:
+End:
+  Match(match_enum(v2) {
+    bool::False(v6) => blk2,
+    bool::True(v7) => blk3,
+  })
+
+blk2:
+Statements:
+  (v8: core::integer::u128) <- core::internal::bounded_int::upcast::<core::integer::u16, core::integer::u128>(v1)
+End:
+  Goto(blk4, {v8 -> v9})
+
+blk3:
+Statements:
+  (v10: core::integer::u128) <- core::internal::bounded_int::upcast::<core::integer::u8, core::integer::u128>(v0)
+End:
+  Goto(blk4, {v10 -> v9})
+
+blk4:
+Statements:
+End:
+  Goto(blk6, {v9 -> v11})
+
+blk5:
+Statements:
+  (v12: core::integer::u128) <- 65536
+End:
+  Goto(blk6, {v12 -> v11})
+
+blk6:
+Statements:
+End:
+  Match(match core::internal::bounded_int::downcast::<core::integer::u128, core::integer::u16>(v11) {
+    Option::Some(v13) => blk7,
+    Option::None => blk8,
+  })
+
+blk7:
+Statements:
+  (v14: core::option::Option::<core::integer::u16>) <- Option::Some(v13)
+End:
+  Goto(blk9, {v14 -> v15})
+
+blk8:
+Statements:
+  (v16: ()) <- struct_construct()
+  (v17: core::option::Option::<core::integer::u16>) <- Option::None(v16)
+End:
+  Goto(blk9, {v17 -> v15})
+
+blk9:
+Statements:
+End:
+  Return(v15)
+
+//! > after
+Parameters: v0: core::integer::u8, v1: core::integer::u16, v2: core::bool, v3: core::bool
+blk0 (root):
+Statements:
+End:
+  Match(match_enum(v3) {
+    bool::False(v4) => blk1,
+    bool::True(v5) => blk5,
+  })
+
+blk1:
+Statements:
+End:
+  Match(match_enum(v2) {
+    bool::False(v6) => blk2,
+    bool::True(v7) => blk3,
+  })
+
+blk2:
+Statements:
+  (v8: core::integer::u128) <- core::internal::bounded_int::upcast::<core::integer::u16, core::integer::u128>(v1)
+End:
+  Goto(blk4, {v8 -> v9})
+
+blk3:
+Statements:
+  (v10: core::integer::u128) <- core::internal::bounded_int::upcast::<core::integer::u8, core::integer::u128>(v0)
+End:
+  Goto(blk4, {v10 -> v9})
+
+blk4:
+Statements:
+End:
+  Goto(blk6, {v9 -> v11})
+
+blk5:
+Statements:
+  (v12: core::integer::u128) <- 65536
+End:
+  Goto(blk6, {v12 -> v11})
+
+blk6:
+Statements:
+End:
+  Match(match core::internal::bounded_int::downcast::<core::integer::u128, core::integer::u16>(v11) {
+    Option::Some(v13) => blk7,
+    Option::None => blk8,
+  })
+
+blk7:
+Statements:
+  (v14: core::option::Option::<core::integer::u16>) <- Option::Some(v13)
+End:
+  Goto(blk9, {v14 -> v15})
+
+blk8:
+Statements:
+  (v16: ()) <- struct_construct()
+  (v17: core::option::Option::<core::integer::u16>) <- Option::None(v16)
+End:
+  Goto(blk9, {v17 -> v15})
+
+blk9:
+Statements:
+End:
+  Return(v15)
+
+//! > lowering_diagnostics

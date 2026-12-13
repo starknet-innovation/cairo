@@ -1,3 +1,5 @@
+mod joins;
+
 #[cfg(test)]
 #[path = "const_folding_test.rs"]
 mod test;
@@ -164,84 +166,9 @@ pub fn const_folding<'db>(
         }
         ctx.visit_block_end(block_id, block);
     }
-    if !ctx.widened_from.is_empty() {
-        let origins = ctx.widened_from;
-        fold_join_casts(db, lowered, origins);
-    }
-}
-
-/// Push a checked conversion back through a join only if every incoming edge proves
-/// inclusion. Create a typed value on each edge instead of using a branch-local
-/// operand after the join. The original wide parameter must have no other consumer.
-fn fold_join_casts<'db>(
-    db: &'db dyn Database,
-    lowered: &mut Lowered<'db>,
-    origins: UnorderedHashMap<VariableId, VarUsage<'db>>,
-) {
-    let lib = priv_const_folding_info(db);
-    let mut incoming = UnorderedHashMap::<BlockId, Vec<BlockId>>::default();
-    let mut uses = None;
-    for id in (0..lowered.blocks.len()).map(BlockId) {
-        let block = &lowered.blocks[id];
-        if let BlockEnd::Goto(target, _) = &block.end {
-            incoming.entry(*target).or_default().push(id);
-            continue;
-        }
-        let BlockEnd::Match { info: MatchInfo::Extern(info) } = &block.end else { continue };
-        let Some(preds) = incoming.remove(&id) else { continue };
-        let Some((func, _)) = info.function.get_extern(db) else { continue };
-        if lib.downcast_fns.get(&func) != Some(&false) {
-            continue;
-        }
-        let wide = info.inputs[0].var_id;
-        let dst = info.arms[0].var_ids[0];
-        let success = info.arms[0].block_id;
-        let location = info.location;
-        let ty = lowered.variables[dst].ty;
-        let Some(range) = lib.type_value_ranges.get(&ty) else { continue };
-        if !range.min.is_zero() || range.max.bits() > 128 {
-            continue;
-        }
-        // Gather the full plan before changing any predecessor.
-        let plan = preds
-            .iter()
-            .map(|&pred| {
-                let BlockEnd::Goto(_, remap) = &lowered.blocks[pred].end else { return None };
-                let src = *origins.get(&remap.get(&wide)?.var_id)?;
-                let from = lowered.variables[src.var_id].ty;
-                let bound = lib.type_value_ranges.get(&from)?;
-                (bound.min.is_zero() && bound.max <= range.max).then_some((pred, src, from))
-            })
-            .collect::<Option<Vec<_>>>();
-        let Some(edges) = plan else { continue };
-        let uses =
-            uses.get_or_insert_with(|| crate::analysis::use_sites::UseSites::analyze(lowered));
-        if uses.use_count(wide) != 1 {
-            continue;
-        }
-        for (pred, source, from) in edges {
-            let block = &mut lowered.blocks[pred];
-            let BlockEnd::Goto(_, remap) = &mut block.end else { unreachable!() };
-            remap.swap_remove(&wide);
-            let value = if from == ty {
-                source
-            } else {
-                let args = [from, ty].map(GenericArgumentId::Type).to_vec();
-                let function = db.core_info().upcast_fn.concretize(db, args).lowered(db);
-                let var_id = lowered.variables.alloc(lowered.variables[dst].clone());
-                block.statements.push(Statement::Call(StatementCall {
-                    function,
-                    inputs: vec![source],
-                    outputs: vec![var_id],
-                    location,
-                    with_coupon: false,
-                    is_specialization_base_call: false,
-                }));
-                VarUsage { var_id, location }
-            };
-            remap.insert(dst, value);
-        }
-        lowered.blocks[id].end = BlockEnd::Goto(success, Default::default());
+    if !ctx.widened_from.is_empty() || !ctx.var_info.is_empty() {
+        let ConstFoldingContext { widened_from, var_info, .. } = ctx;
+        joins::fold(db, lowered, &widened_from, &var_info);
     }
 }
 
