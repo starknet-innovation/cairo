@@ -217,9 +217,13 @@ pub struct EqualityState<'db> {
     /// unsound). At merge points the maps are rebuilt from scratch.
     forward: OrderedHashMap<Relation<'db>, VariableId>,
 
-    /// Reverse map: output representative -> Relation.
-    /// Records how each class was produced. A class has at most one reverse relationship.
-    reverse: OrderedHashMap<VariableId, Relation<'db>>,
+    /// Output representative -> index of its last relation in `forward`.
+    /// Keys of `forward` are append-only: rehashing or updating a value never
+    /// moves a key's insertion index. A merge starts with two fresh maps.
+    reverse: OrderedHashMap<VariableId, usize>,
+    /// Independent full-payload map for checking index and join semantics.
+    #[cfg(test)]
+    reference_reverse: OrderedHashMap<VariableId, Relation<'db>>,
 }
 
 impl<'db> EqualityState<'db> {
@@ -229,6 +233,13 @@ impl<'db> EqualityState<'db> {
         assert!(self.union_find.iter().eq(expected.union_find.iter()));
         assert!(self.forward.iter().eq(expected.forward.iter()));
         assert!(self.reverse.iter().eq(expected.reverse.iter()));
+        assert_eq!(self.reference_reverse, expected.reference_reverse);
+        assert!(
+            self.reverse
+                .iter()
+                .map(|(v, &i)| (v, self.key_at(i)))
+                .eq(expected.reference_reverse.iter())
+        );
     }
 
     /// Gets the parent of a variable, defaulting to itself (root) if not in the map.
@@ -280,21 +291,45 @@ impl<'db> EqualityState<'db> {
         // Refresh reps — callers may pass stale IDs, and this maximizes forward hits.
         let relation = relation.with_fresh_reps(self);
 
-        // Forward dedup: if this exact relation already maps to an output, union them.
-        let existing_output = if let Some(&existing_output) = self.forward.get(&relation) {
-            self.add_equality(existing_output, output)
+        #[cfg(test)]
+        let reference = (self.forward.get(&relation).copied(), relation.clone());
+
+        // Deduplicate with one lookup. Union touches only the parent map,
+        // so it cannot observe the temporary output or invalidate the slot.
+        let (slot, prior) = self.forward.insert_full(relation, output);
+        let rep = if let Some(existing) = prior {
+            let rep = self.add_equality(existing, output);
+            self.forward[slot] = rep;
+            rep
         } else {
             output
         };
+        self.reverse.insert(rep, slot);
 
-        // Insert with current reps (may be slightly stale after the union above).
-        self.forward.insert(relation.clone(), existing_output);
-        self.reverse.insert(existing_output, relation);
+        #[cfg(test)]
+        {
+            assert_eq!(prior, reference.0);
+            assert_eq!(self.key_at(slot), &reference.1);
+            assert_eq!(self.forward.get(&reference.1), Some(&rep));
+            self.reference_reverse.insert(rep, reference.1);
+            assert_eq!(self.relation_of(rep), self.reference_reverse.get(&rep));
+        }
+    }
+
+    fn key_at(&self, slot: usize) -> &Relation<'db> {
+        self.forward.get_index(slot).expect("relation indices are append-only").0
+    }
+
+    fn relation_of(&self, rep: VariableId) -> Option<&Relation<'db>> {
+        let relation = self.reverse.get(&rep).map(|&i| self.key_at(i));
+        #[cfg(test)]
+        assert_eq!(relation, self.reference_reverse.get(&rep));
+        relation
     }
 
     /// Looks up the struct construct info for a representative (immutable).
     fn get_struct_construct_immut(&self, rep: VariableId) -> Option<(TypeId<'db>, Vec<FieldVar>)> {
-        match self.reverse.get(&rep)? {
+        match self.relation_of(rep)? {
             Relation::StructConstruct(ty, fields) => Some((*ty, fields.clone())),
             _ => None,
         }
@@ -308,7 +343,7 @@ impl<'db> EqualityState<'db> {
 
     /// Looks up the array construct info for a representative (immutable).
     fn get_array_construct_immut(&self, rep: VariableId) -> Option<(TypeId<'db>, ArrayItems)> {
-        match self.reverse.get(&rep)? {
+        match self.relation_of(rep)? {
             Relation::Array(ty, items) => Some((*ty, items.clone())),
             _ => None,
         }
@@ -334,7 +369,7 @@ impl<'db> EqualityState<'db> {
         &self,
         rep: VariableId,
     ) -> Option<(ConcreteVariant<'db>, VariableId)> {
-        match self.reverse.get(&rep)? {
+        match self.relation_of(rep)? {
             Relation::EnumConstruct(variant, input) => Some((*variant, *input)),
             _ => None,
         }
@@ -526,7 +561,7 @@ impl<'a, 'db> EqualityAnalysis<'a, 'db> {
         // Look up the tracked contents: through the snapshotted original array when the input
         // is a snapshot of one, or directly (e.g. the remainder of a previous snapshot pop).
         let input_rep = info.find(input_arr);
-        let original_rep = match info.reverse.get(&input_rep) {
+        let original_rep = match info.relation_of(input_rep) {
             Some(Relation::Snapshot(v)) if is_snapshot => Some(info.find_immut(*v)),
             _ => None,
         };
@@ -580,13 +615,11 @@ fn merge_referenced_vars<'db, 'a>(
             relation.referenced_vars().chain(std::iter::once(output))
         });
 
-    let reverse_vars = info1
-        .reverse
-        .iter()
-        .chain(info2.reverse.iter())
-        .flat_map(|(&rep, relation)| std::iter::once(rep).chain(relation.referenced_vars()));
-
-    union_find_vars.chain(forward_vars).chain(reverse_vars)
+    // Every reverse entry refers to a key already scanned above. Its
+    // output is either still stored there or was replaced by its own
+    // representative, in which case it is already a union-find key.
+    // The old trailing reverse scan thus only repeated seen variables.
+    union_find_vars.chain(forward_vars)
 }
 
 /// Meets two field variables at a merge: kept when both cite the same representative in
@@ -842,7 +875,7 @@ impl<'db, 'a> DataflowAnalyzer<'db, 'a> for EqualityAnalysis<'a, 'db> {
 
             Statement::Desnap(desnap_stmt) => {
                 let input_rep = info.find(desnap_stmt.input.var_id);
-                if let Some(Relation::Snapshot(old_inner)) = info.reverse.get(&input_rep) {
+                if let Some(Relation::Snapshot(old_inner)) = info.relation_of(input_rep) {
                     info.add_equality(*old_inner, desnap_stmt.output);
                 } else {
                     info.set_relation(
@@ -858,7 +891,7 @@ impl<'db, 'a> DataflowAnalyzer<'db, 'a> for EqualityAnalysis<'a, 'db> {
 
             Statement::Unbox(unbox_stmt) => {
                 let input_rep = info.find(unbox_stmt.input.var_id);
-                if let Some(Relation::Box(old_inner)) = info.reverse.get(&input_rep) {
+                if let Some(Relation::Box(old_inner)) = info.relation_of(input_rep) {
                     info.add_equality(*old_inner, unbox_stmt.output);
                 } else {
                     info.set_relation(Relation::Box(unbox_stmt.output), unbox_stmt.input.var_id);
@@ -993,7 +1026,12 @@ fn reference_meet(
         OrderedHashMap::default();
 
     // Group by (rep1, rep2). Duplicates are fine - they'll just be added to the same group.
-    for var in merge_referenced_vars(info1, info2) {
+    let reverse_vars = info1
+        .reference_reverse
+        .iter()
+        .chain(info2.reference_reverse.iter())
+        .flat_map(|(&rep, relation)| std::iter::once(rep).chain(relation.referenced_vars()));
+    for var in merge_referenced_vars(info1, info2).chain(reverse_vars) {
         let key = (info1.find_immut(var), info2.find_immut(var));
         groups.entry(key).or_default().push(var);
     }
@@ -1017,4 +1055,37 @@ fn reference_meet(
     }
 
     (result.union_find, intersections)
+}
+
+#[test]
+fn relation_indices_survive_updates_and_divergent_copies() {
+    use crate::objects::VariableMarker;
+
+    let mut ids = id_arena::Arena::<VariableMarker>::new();
+    let [a, b, c, d, e] = std::array::from_fn(|_| ids.alloc(VariableMarker));
+    let mut state = EqualityState::default();
+    state.set_relation(Relation::Box(a), b);
+    let mut fork = state.clone();
+    // Revisit the same key after changing its recorded output's root.
+    state.add_equality(c, b);
+    state.set_relation(Relation::Box(a), d);
+    assert_eq!(state.forward[&Relation::Box(a)], c);
+    assert_eq!(state.find_immut(d), c);
+    assert_eq!(state.relation_of(b), Some(&Relation::Box(a)));
+    assert_eq!(state.relation_of(c), Some(&Relation::Box(a)));
+    // Keep the old key for b even when a new key replaces c's reverse fact.
+    state.set_relation(Relation::Snapshot(e), c);
+    assert_eq!(state.relation_of(c), Some(&Relation::Snapshot(e)));
+    fork.set_relation(Relation::Box(e), c);
+    assert_eq!(fork.relation_of(c), Some(&Relation::Box(e)));
+    assert_eq!(fork.forward[&Relation::Box(a)], b);
+    // Growth must not invalidate any earlier index.
+    for _ in 0..100 {
+        state.set_relation(Relation::Box(ids.alloc(VariableMarker)), ids.alloc(VariableMarker));
+    }
+    state.assert_same(&state.clone());
+    assert_eq!(state.relation_of(b), Some(&Relation::Box(a)));
+    assert_eq!(state.relation_of(c), Some(&Relation::Snapshot(e)));
+    let vars = merge_referenced_vars(&state, &fork).collect_vec();
+    assert!(state.reference_reverse.keys().all(|v| vars.contains(v)));
 }
