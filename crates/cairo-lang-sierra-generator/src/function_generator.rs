@@ -61,6 +61,12 @@ pub fn priv_function_with_body_sierra_data<'db>(
         Ok(original) if matches!(ap_change, SierraApChange::Known { .. }) => {
             Ok(select_alternative(db, function_id, lowered_function, &original).unwrap_or(original))
         }
+        Ok(mut f) => {
+            if let Some(optimized) = crate::stack_loop::candidate(db, function_id, &f) {
+                f = optimized;
+            }
+            Ok(f)
+        }
         other => other,
     };
     Ok(SierraFunctionWithBodyData { ap_change, function })

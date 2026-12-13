@@ -79,6 +79,18 @@ impl CloneableDatabase for RootDatabase {
 }
 
 impl RootDatabase {
+    /// Opt into stack loops on backends supporting Sierra jumps and renames.
+    ///
+    /// Permits at most this many additional Sierra statements per generated
+    /// arithmetic loop. Zero (the default) keeps the ordinary recursive form.
+    /// Call before creating snapshots. A rewrite can change contract hashes,
+    /// available gas and the point at which a gas-limited execution stops.
+    pub fn set_stack_loop_budget(&mut self, extra_statements: usize) {
+        cairo_lang_sierra_generator::db::set_stack_loops(self, extra_statements, |program| {
+            RunnableBuilder::new(program, Default::default()).is_ok()
+        });
+    }
+
     fn new(default_plugin_suite: PluginSuite, optimizations: Optimizations) -> Self {
         let mut res = Self { storage: Default::default() };
         init_external_files(&mut res);

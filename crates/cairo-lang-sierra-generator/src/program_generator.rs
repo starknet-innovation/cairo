@@ -444,7 +444,16 @@ pub fn get_dummy_program_for_size_estimation(
     function_id: ConcreteFunctionWithBodyId<'_>,
 ) -> Maybe<Program> {
     let function = db.function_with_body_sierra(function_id)?;
+    with_dummy_callees(db, function_id, function)
+}
 
+/// Compile a prospective function without recursively requesting its own Salsa query.
+/// The dummies only model call boundaries. Validate the final linked program as usual.
+pub(crate) fn with_dummy_callees<'db>(
+    db: &'db dyn Database,
+    function_id: ConcreteFunctionWithBodyId<'db>,
+    function: &pre_sierra::Function<'db>,
+) -> Maybe<Program> {
     let mut processed_function_ids =
         UnorderedHashSet::<ConcreteFunctionWithBodyId<'_>>::from_iter([function_id]);
 

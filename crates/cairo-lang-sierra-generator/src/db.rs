@@ -85,6 +85,40 @@ pub(crate) fn cost_comparison(db: &dyn Database) -> Option<CostComparison> {
     *comparison_input(db).compare(db)
 }
 
+/// An optional local CASM check for a stack-loop candidate. The callback must
+/// be deterministic and may not consult the database.
+pub type LoopCheck = fn(cairo_lang_sierra::program::Program) -> bool;
+
+#[salsa::input]
+struct StackLoops {
+    extra_statements: usize,
+    #[returns(ref)]
+    check: Option<LoopCheck>,
+}
+
+#[salsa::tracked(returns(copy))]
+fn stack_loops(db: &dyn Database) -> StackLoops {
+    StackLoops::new(db, 0, None)
+}
+
+/// Enable metered stack loops for targets supporting back jumps, renames
+/// and AP tracking. Zero disables the transformation. The size budget
+/// applies to each generated function separately.
+pub fn set_stack_loops(db: &mut dyn Database, extra_statements: usize, check: LoopCheck) {
+    let policy = stack_loops(db);
+    policy.set_extra_statements(db).to(extra_statements);
+    policy.set_check(db).to(Some(check));
+}
+
+pub(crate) fn stack_loop_policy(db: &dyn Database) -> Option<(usize, LoopCheck)> {
+    let policy = stack_loops(db);
+    let budget = *policy.extra_statements(db);
+    if budget == 0 {
+        return None;
+    }
+    Some((budget, (*policy.check(db))?))
+}
+
 /// The inputs of [`SierraGenGroup`], set through its `set_*` methods.
 #[salsa::input]
 pub struct SierraGenGroupInput {

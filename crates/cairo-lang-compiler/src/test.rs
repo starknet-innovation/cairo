@@ -627,3 +627,61 @@ fn preserve_nested_closed_specializations() {
     assert!(names.iter().any(|n| n.starts_with("core::byte_array::ByteSpanImpl::to_byte_array{")));
     assert!(!names.contains(&"core::byte_array::ByteSpanImpl::to_byte_array"));
 }
+
+#[test]
+fn stack_loop_policy_requires_budget_and_acceptance() {
+    use cairo_lang_sierra::program::{BranchTarget, Statement};
+    use cairo_lang_sierra_generator::db::set_stack_loops;
+
+    use crate::compile_prepared_db_program;
+    let mut db = RootDatabase::builder().detect_corelib().build().unwrap();
+    let src = indoc! {r#"
+        pub fn sum(items: Span<u32>) -> u64 {
+            let mut total = 0_u64;
+            for v in items { total += (*v).into(); };
+            total
+        }
+    "#};
+    let compile = |db: &RootDatabase| {
+        let id = setup_test_crate(db, src);
+        let p = compile_prepared_db_program(db, vec![id], Default::default()).unwrap();
+        let mut edges = 0;
+        for (i, stmt) in p.statements.iter().enumerate() {
+            let Statement::Invocation(inv) = stmt else { continue };
+            for branch in &inv.branches {
+                if let BranchTarget::Statement(dst) = branch.target
+                    && dst.0 < i
+                {
+                    let Statement::Invocation(header) = &p.statements[dst.0] else { panic!() };
+                    let kind = |id| {
+                        &p.libfunc_declarations
+                            .iter()
+                            .find(|d| d.id == id)
+                            .unwrap()
+                            .long_id
+                            .generic_id
+                    };
+                    assert_eq!(*kind(inv.libfunc_id.clone()), "jump".into());
+                    assert_eq!(*kind(header.libfunc_id.clone()), "withdraw_gas".into());
+                    edges += 1;
+                }
+            }
+        }
+        (edges, p.statements.len())
+    };
+    let ordinary = compile(&db);
+    assert_eq!(ordinary.0, 0);
+    db.set_stack_loop_budget(256);
+    let active = compile(&db);
+    assert_eq!(active.0, 1);
+    let extra = active.1 - ordinary.1;
+    assert!(extra > 1 && extra <= 256);
+    db.set_stack_loop_budget(extra - 1);
+    assert_eq!(compile(&db), ordinary);
+    db.set_stack_loop_budget(extra);
+    assert_eq!(compile(&db), active);
+    set_stack_loops(&mut db, extra, |_| false);
+    assert_eq!(compile(&db), ordinary);
+    db.set_stack_loop_budget(0);
+    assert_eq!(compile(&db), ordinary);
+}
