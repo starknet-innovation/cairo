@@ -17,6 +17,8 @@ pub struct OptimizationTarget {
     pub downcast: bool,
     pub upcast: bool,
     pub fold_pedersen: bool,
+    /// All existing libfuncs used for an exact u128 sum in the field.
+    pub field_sum: bool,
     /// Upper bound on extra steps for a deferred operation and its operands.
     pub max_materializations: u32,
 }
@@ -34,6 +36,7 @@ impl OptimizationTarget {
         downcast: true,
         upcast: true,
         fold_pedersen: true,
+        field_sum: true,
         max_materializations: 2,
     };
 
@@ -50,6 +53,9 @@ impl OptimizationTarget {
             downcast: allows("downcast"),
             upcast: allows("upcast"),
             fold_pedersen: allows("pedersen"),
+            field_sum: allows("u128_to_felt252")
+                && allows("felt252_add")
+                && allows("u128s_from_felt252"),
             ..Self::SIERRA
         }
     }
@@ -96,6 +102,17 @@ impl OptimizationTarget {
             && n * u128::from(self.max_materializations) + cast <= n * checked
     }
 
+    /// A checked u128 addition costs 3 steps on success, 5 on failure,
+    /// and one range check either way. The split costs 2 and 1 on success
+    /// or 11 and 3 on failure. Require a strict range-check saving on
+    /// success and no increase in either worst-case local resource.
+    /// Early failure can still take longer after moving the check.
+    pub(crate) fn prefers_field_sum(self, count: usize) -> bool {
+        let n = count as u128;
+        let additions = n * u128::from(self.max_materializations);
+        self.field_sum && n >= 3 && additions + 2 <= 3 * n && additions + 11 <= 3 * n + 2
+    }
+
     /// Limit the witnesses exposed to consumers before they can depend on
     /// virtual SSA values. One downcast can expose only one arm. Break ties
     /// in favor of the low arm. Dead witnesses are pruned after planning.
@@ -126,6 +143,24 @@ fn target_input(db: &dyn Database) -> TargetInput {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn field_sums_require_all_operations_and_cover_the_slow_branch() {
+        for bits in 0..8 {
+            let target = OptimizationTarget::from_allowed(|name| match name {
+                "u128_to_felt252" => bits & 1 != 0,
+                "felt252_add" => bits & 2 != 0,
+                "u128s_from_felt252" => bits & 4 != 0,
+                _ => false,
+            });
+            for n in 0..=16 {
+                assert_eq!(target.prefers_field_sum(n), bits == 7 && n >= 9);
+            }
+        }
+        let expensive =
+            OptimizationTarget { max_materializations: 3, ..OptimizationTarget::SIERRA };
+        assert!(!expensive.prefers_field_sum(usize::MAX));
+    }
 
     #[test]
     fn plan_only_available_witnesses() {

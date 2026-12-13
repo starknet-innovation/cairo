@@ -111,6 +111,24 @@ struct Operand<'db> {
     bounds: Interval,
 }
 
+impl<'db> super::ConstFoldingLibfuncInfo<'db> {
+    fn unsigned_interval(&self, db: &'db dyn salsa::Database, ty: TypeId<'db>) -> Option<Interval> {
+        let bounds = if let Some(range) = self.type_value_ranges.get(&ty) {
+            Interval { lo: range.min.to_u128()?, hi: range.max.to_u128()? }
+        } else {
+            let (lo, hi) = try_extract_bounded_int_type(db, ty)?;
+            let (lo, hi) = (lo.to_int(db)?, hi.to_int(db)?);
+            // The extractor matches a short type name. Require the canonical
+            // core type before treating its generic arguments as a proof.
+            if ty != bounded_int_ty(db, lo.clone(), hi.clone()) {
+                return None;
+            }
+            Interval { lo: lo.to_u128()?, hi: hi.to_u128()? }
+        };
+        Some(bounds)
+    }
+}
+
 impl<'db> ConstFoldingContext<'db, '_> {
     fn operand(&self, input: VarUsage<'db>) -> Option<Operand<'db>> {
         let db = self.db;
@@ -129,20 +147,7 @@ impl<'db> ConstFoldingContext<'db, '_> {
     }
 
     pub(super) fn unsigned_interval(&self, ty: TypeId<'db>) -> Option<Interval> {
-        let db = self.db;
-        let bounds = if let Some(range) = self.type_value_ranges.get(&ty) {
-            Interval { lo: range.min.to_u128()?, hi: range.max.to_u128()? }
-        } else {
-            let (lo, hi) = try_extract_bounded_int_type(db, ty)?;
-            let (lo, hi) = (lo.to_int(db)?, hi.to_int(db)?);
-            // The extractor matches a short type name. Require the canonical
-            // core type before treating its generic arguments as a proof.
-            if ty != bounded_int_ty(db, lo.clone(), hi.clone()) {
-                return None;
-            }
-            Interval { lo: lo.to_u128()?, hi: hi.to_u128()? }
-        };
-        Some(bounds)
+        self.libfunc_info.unsigned_interval(self.db, ty)
     }
 
     pub(super) fn reduce_checked(

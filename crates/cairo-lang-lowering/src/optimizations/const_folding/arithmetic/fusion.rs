@@ -1,6 +1,8 @@
 //! Check a whole monotone arithmetic region at its root.
 //! The failure edge is observable. Only skip a check if the final one
 //! has the very same continuation with the same SSA arguments.
+use std::cell::OnceCell;
+
 use cairo_lang_semantic::corelib::{self, CorelibSemantic, bounded_int_ty};
 use cairo_lang_semantic::{GenericArgumentId, MatchArmSelector};
 use cairo_lang_utils::unordered_hash_map::UnorderedHashMap;
@@ -10,6 +12,7 @@ use salsa::Database;
 
 use super::super::priv_const_folding_info;
 use super::{Operation, Target, bounded_function, names};
+use crate::analysis::def_site::{DefSiteAnalysis, DefSites};
 use crate::analysis::forward::compute_predecessor_counts;
 use crate::analysis::use_sites::UseSites;
 use crate::db::LoweringGroup;
@@ -20,6 +23,9 @@ use crate::{
     BlockEnd, BlockId, Lowered, MatchExternInfo, MatchInfo, Statement, StatementCall, VarUsage,
     Variable, VariableId,
 };
+
+#[path = "wide_region.rs"]
+mod wide;
 
 /// A deduplicated failure handler may have distinct empty entry blocks.
 /// Mapping to the same block is insufficient if any argument differs.
@@ -50,9 +56,11 @@ fn checked<'a, 'db>(lowered: &'a Lowered<'db>, block: BlockId) -> Option<&'a Mat
 
 /// Each node is in execution order. An input either comes from an earlier
 /// node in the region or retains the original narrow SSA operand. The
-/// width is the mathematical upper bound minus the lower bound.
+/// width is the mathematical span, in units of 1 for small unsigned
+/// integers and u128::MAX for a full-width sum.
 struct Node<'db> {
     block: BlockId,
+    location: crate::ids::LocationId<'db>,
     inputs: [VarUsage<'db>; 2],
     deps: [Option<usize>; 2],
     width: u128,
@@ -102,6 +110,7 @@ fn region<'db>(
     // Bound repeated searches in a long run of unrelated additions.
     // Ordinary linear chains close after each operation and are unlimited.
     const MAX_OPEN: usize = 64;
+    let unit = if max == u128::MAX { 1 } else { max };
     let first = checked(lowered, start)?;
     let mut block = start;
     let mut producers = UnorderedHashMap::<VariableId, usize>::default();
@@ -126,13 +135,18 @@ fn region<'db>(
             inputs.swap(0, 1);
             deps.swap(0, 1);
         }
-        let [a, b] = deps.map(|idx| idx.map_or(max, |i| nodes[i].width));
+        let [a, b] = deps.map(|idx| idx.map_or(unit, |i| nodes[i].width));
         let Some(width) = a.checked_add(b) else { break };
+        // Limit repeated unsuccessful searches for a typed subtotal on
+        // full-width chains. A longer chain can be processed in sections.
+        if max == u128::MAX && (width > wide::MAX_LEAVES || nodes.len() == 256) {
+            break;
+        }
         pending = pending.checked_sub(deps.iter().flatten().count())?;
         let ok = &current.arms[0];
         let value = ok.var_ids[0];
         producers.insert(value, nodes.len());
-        nodes.push(Node { block, inputs, deps, width });
+        nodes.push(Node { block, location: current.location, inputs, deps, width });
         if pending == 0 {
             closed = nodes.len();
         }
@@ -173,6 +187,7 @@ fn fuse<'db>(
     start: BlockId,
     uses: &UseSites,
     preds: &[usize],
+    defs: &OnceCell<DefSites>,
     covered: &mut [bool],
 ) -> Option<()> {
     let first = checked(lowered, start)?;
@@ -191,10 +206,17 @@ fn fuse<'db>(
     let ty = lowered.variables[first.inputs[0].var_id].ty;
     let range = lib.type_value_ranges.get(&ty)?;
     let max = range.max.to_u128()?;
-    if !range.min.is_zero() || max == u128::MAX {
+    if !range.min.is_zero() {
         return None;
     }
     let nodes = region(db, lowered, start, uses, preds, op, max)?;
+    if max == u128::MAX {
+        if nodes.len() < 2 || ty != db.core_info().u128 {
+            return None;
+        }
+        let defs = defs.get_or_init(|| DefSiteAnalysis::analyze(lowered));
+        return wide::fuse(db, lowered, &nodes, op, defs, covered);
+    }
     if !Target::get(db).prefers_fusion(op, nodes.len()) {
         return None;
     }
@@ -213,7 +235,7 @@ fn fuse<'db>(
         }
         let args = inputs.map(|v| GenericArgumentId::Type(lowered.variables[v.var_id].ty)).to_vec();
         let function = bounded_function(db, helper, name, args, &[("Result", result)])?;
-        let location = checked(lowered, node.block)?.location;
+        let location = node.location;
         let var_id = lowered.variables.alloc(Variable::with_default_context(db, result, location));
         edits.push(Statement::Call(StatementCall {
             function,
@@ -233,24 +255,30 @@ fn fuse<'db>(
     end.arms[0].arm_selector = MatchArmSelector::VariantId(corelib::option_some_variant(db, ty));
     end.arms[1].arm_selector = MatchArmSelector::VariantId(corelib::option_none_variant(db, ty));
     end.arms[1].var_ids.clear();
-    let mut tail = BlockEnd::Match { info: MatchInfo::Extern(end) };
-    for (node, stmt) in nodes.into_iter().zip(edits).rev() {
-        let block = node.block;
-        covered[block.0] = true;
-        let target = &mut lowered.blocks[block];
-        target.statements.push(stmt);
-        target.end = tail;
-        tail = BlockEnd::Goto(block, Default::default());
+    for (node, stmt) in nodes.iter().zip(edits) {
+        lowered.blocks[node.block].statements.push(stmt);
     }
+    connect(lowered, &nodes, end, covered);
     Some(())
+}
+
+fn connect<'db>(
+    lowered: &mut Lowered<'db>,
+    nodes: &[Node<'db>],
+    end: MatchExternInfo<'db>,
+    covered: &mut [bool],
+) {
+    let mut tail = BlockEnd::Match { info: MatchInfo::Extern(end) };
+    for node in nodes.iter().rev() {
+        covered[node.block.0] = true;
+        lowered.blocks[node.block].end = tail;
+        tail = BlockEnd::Goto(node.block, Default::default());
+    }
 }
 
 /// Run after block deduplication and before implicit range-check arguments.
 pub(crate) fn fold<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>) {
-    if db.optimizations().skip_const_folding()
-        || !Target::get(db).downcast
-        || lowered.blocks.len() < 5
-    {
+    if db.optimizations().skip_const_folding() || lowered.blocks.len() < 5 {
         return;
     }
     let lib = priv_const_folding_info(db);
@@ -271,11 +299,13 @@ pub(crate) fn fold<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>) {
     }
     let uses = UseSites::analyze(lowered);
     let preds = compute_predecessor_counts(lowered);
+    let defs = OnceCell::new();
     let mut covered = vec![false; lowered.blocks.len()];
     let mut proposed = lowered.clone();
     let mut changed = false;
     for b in starts {
-        if !covered[b.0] && fuse(db, &mut proposed, b, &uses, &preds, &mut covered).is_some() {
+        if !covered[b.0] && fuse(db, &mut proposed, b, &uses, &preds, &defs, &mut covered).is_some()
+        {
             changed = true;
         }
     }

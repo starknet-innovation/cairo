@@ -8,7 +8,7 @@ use crate::test_runner::run_lowering_phases_test;
 cairo_lang_test_utils::test_file_test!(
     regions,
     "src/optimizations/test_data",
-    { arithmetic_regions: "arithmetic_regions" },
+    { arithmetic_regions: "arithmetic_regions", wide_regions: "wide_regions" },
     test_regions
 );
 
