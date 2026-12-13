@@ -17,6 +17,7 @@ macro_rules! trace {
 pub mod branch_inversion;
 pub mod config;
 pub mod const_folding;
+pub(crate) use const_folding::arithmetic::fusion::indexed::advance;
 pub(crate) use const_folding::arithmetic::fusion::words::transfers;
 pub mod cse;
 pub mod dedup_blocks;

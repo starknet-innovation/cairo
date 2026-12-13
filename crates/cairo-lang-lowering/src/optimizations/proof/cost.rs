@@ -9,6 +9,8 @@ use super::arithmetic::Operation;
 pub struct OptimizationTarget {
     /// A single range check for a fixed prefix of a span.
     pub multi_pop: bool,
+    /// Advance an immutable array snapshot and reassemble its span.
+    pub cursor_pop: bool,
     pub bounded_add: bool,
     pub bounded_sub: bool,
     pub bounded_mul: bool,
@@ -32,6 +34,7 @@ impl OptimizationTarget {
     /// A deferred binary expression and, at worst, one literal on the left.
     pub const SIERRA: Self = Self {
         multi_pop: true,
+        cursor_pop: true,
         bounded_add: true,
         bounded_sub: true,
         bounded_mul: true,
@@ -54,6 +57,7 @@ impl OptimizationTarget {
             multi_pop: allows("array_snapshot_multi_pop_front")
                 && allows("unbox")
                 && allows("struct_deconstruct"),
+            cursor_pop: allows("array_snapshot_pop_front") && allows("struct_construct"),
             bounded_add: allows("bounded_int_add"),
             bounded_sub: allows("bounded_int_sub"),
             bounded_mul: allows("bounded_int_mul"),
@@ -186,6 +190,18 @@ fn target_input(db: &dyn Database) -> TargetInput {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cursor_conversion_requires_both_operations() {
+        for bits in 0..4 {
+            let target = OptimizationTarget::from_allowed(|name| match name {
+                "array_snapshot_pop_front" => bits & 1 != 0,
+                "struct_construct" => bits & 2 != 0,
+                _ => false,
+            });
+            assert_eq!(target.cursor_pop, bits == 3);
+        }
+    }
 
     #[test]
     fn field_sums_require_all_operations_and_cover_the_slow_branch() {

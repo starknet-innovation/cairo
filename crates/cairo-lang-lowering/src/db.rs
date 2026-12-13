@@ -538,6 +538,7 @@ fn lowered_body<'db>(
             }
             let mut lowered = db.lowered_body(function, LoweringStage::PreOptimizations)?.clone();
             db.baseline_optimization_strategy().apply(db, function, &mut lowered)?;
+            crate::optimizations::advance::fold(db, function, &mut lowered);
             lowered
         }
         LoweringStage::Final => {

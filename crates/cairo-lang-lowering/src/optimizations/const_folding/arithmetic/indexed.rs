@@ -27,6 +27,9 @@ use crate::{
     Variable, VariableArena, VariableId,
 };
 
+#[path = "advance.rs"]
+pub(crate) mod advance;
+
 fn plain(c: &StatementCall<'_>) -> bool {
     !c.with_coupon && !c.is_specialization_base_call
 }
