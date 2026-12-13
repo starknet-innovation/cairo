@@ -168,6 +168,19 @@ pub fn const_folding<'db>(
         }
         ctx.visit_block_end(block_id, block);
     }
+    // Delay fixed hashes until after the specialization decisions. Propagating
+    // unique storage paths to callees can otherwise clone an entire call tree.
+    if ctx.has_hash {
+        for i in 0..lowered.blocks.len() {
+            for stmt in &mut lowered.blocks[BlockId(i)].statements {
+                if let Statement::Call(call) = stmt
+                    && let Some(result) = ctx.fold_hash_path(call)
+                {
+                    *stmt = result;
+                }
+            }
+        }
+    }
     if !ctx.widened_from.is_empty() || !ctx.var_info.is_empty() {
         let ConstFoldingContext { widened_from, var_info, .. } = ctx;
         joins::fold(db, lowered, &widened_from, &var_info);
@@ -184,6 +197,8 @@ pub struct ConstFoldingContext<'db, 'mt> {
     /// The narrowest known unsigned representation before a sequence of lossless casts.
     /// Retain the SSA operand: a Sierra upcast needs a source type proving the bound.
     widened_from: UnorderedHashMap<VariableId, VarUsage<'db>>,
+    /// Whether a hash operation is present in the visited blocks.
+    has_hash: bool,
     /// The libfunc information.
     libfunc_info: &'db ConstFoldingLibfuncInfo<'db>,
     /// The specialization base of the caller function (or the caller if the function is not
@@ -208,6 +223,7 @@ impl<'db, 'mt> ConstFoldingContext<'db, 'mt> {
             var_info: UnorderedHashMap::default(),
             widened_from: UnorderedHashMap::default(),
             variables,
+            has_hash: false,
             libfunc_info: priv_const_folding_info(db),
             caller_function: function_id,
             reachability: UnorderedHashMap::from_iter([(BlockId::root(), Reachability::Any)]),
@@ -700,15 +716,9 @@ impl<'db, 'mt> ConstFoldingContext<'db, 'mt> {
             self.additional_stmts
                 .push(Statement::Const(StatementConst::new_flat(r_value, r_output)));
             Some(Statement::Const(StatementConst::new_flat(q_value, q_output)))
-        } else if id == self.pedersen && !stmt.with_coupon && !stmt.is_specialization_base_call {
-            // Both operands must be known. Keep the operand order and convert
-            // signed constant representatives through the field first.
-            let [a, b] = stmt.inputs.as_slice() else { return None };
-            let [out] = stmt.outputs.as_slice() else { return None };
-            let left = Felt252::from(self.as_int(a.var_id)?);
-            let right = Felt252::from(self.as_int(b.var_id)?);
-            let value = Pedersen::hash(&left, &right).to_bigint();
-            Some(self.propagate_const_and_get_statement(canonical_felt252(&value), *out))
+        } else if id == self.pedersen {
+            self.has_hash = true;
+            None
         } else if id == self.storage_base_address_from_felt252 {
             let input_var = stmt.inputs[0].var_id;
             if let Some(const_value) = self.as_const(input_var)
@@ -768,6 +778,28 @@ impl<'db, 'mt> ConstFoldingContext<'db, 'mt> {
             let desnapped = try_extract_matches!(info.as_ref(), VarInfo::Snapshot)?;
             let length = try_extract_matches!(desnapped.as_ref(), VarInfo::Array)?.len();
             Some(self.propagate_const_and_get_statement(length.into(), stmt.outputs[0]))
+        } else {
+            None
+        }
+    }
+
+    /// Consume newly constant hashes only in other hashes and address reductions.
+    fn fold_hash_path(&mut self, stmt: &mut StatementCall<'db>) -> Option<Statement<'db>> {
+        if stmt.with_coupon || stmt.is_specialization_base_call {
+            return None;
+        }
+        let (id, _) = stmt.function.get_extern(self.db)?;
+        if id == self.pedersen {
+            // Both operands must be known. Keep the operand order and convert
+            // signed constant representatives through the field first.
+            let [a, b] = stmt.inputs.as_slice() else { return None };
+            let [out] = stmt.outputs.as_slice() else { return None };
+            let left = Felt252::from(self.as_int(a.var_id)?);
+            let right = Felt252::from(self.as_int(b.var_id)?);
+            let value = Pedersen::hash(&left, &right).to_bigint();
+            Some(self.propagate_const_and_get_statement(canonical_felt252(&value), *out))
+        } else if id == self.storage_base_address_from_felt252 {
+            self.handle_statement_call(stmt)
         } else {
             None
         }
