@@ -47,3 +47,64 @@ fn test_compile_path_from_contracts_crate(example_contract_path: &str) {
         extracted.program.to_string(),
     );
 }
+
+#[test]
+fn optimization_target_roundtrip() {
+    use cairo_lang_compiler::CompilerConfig;
+    use cairo_lang_compiler::db::RootDatabase;
+    use cairo_lang_compiler::diagnostics::DiagnosticsReporter;
+    use cairo_lang_compiler::project::setup_project;
+    use cairo_lang_filesystem::ids::CrateInput;
+    use cairo_lang_lowering::optimizations::OptimizationTarget;
+    use cairo_lang_starknet_classes::allowed_libfuncs::LibfuncPolicy;
+
+    use super::{compile_contract_in_prepared_db, optimization_target};
+    use crate::starknet_plugin_suite;
+
+    let policy = LibfuncPolicy::resolve(ListSelector::DefaultList).unwrap();
+    let full = optimization_target(&policy);
+    assert_eq!(full, OptimizationTarget::SIERRA);
+    let path = get_example_file_path("optimization_target.cairo");
+    let mut builder = RootDatabase::builder();
+    builder.detect_corelib().with_default_plugin_suite(starknet_plugin_suite());
+    let mut db = builder.build().unwrap();
+    let inputs = setup_project(&mut db, &path).unwrap();
+    let compile = |db: &RootDatabase| {
+        let ids = CrateInput::into_crate_ids(db, inputs.clone());
+        let config = CompilerConfig {
+            diagnostics_reporter: DiagnosticsReporter::stderr().with_crates(&inputs),
+            ..Default::default()
+        };
+        compile_contract_in_prepared_db(db, None, ids, config).unwrap()
+    };
+    let original = compile(&db);
+    for denied in [
+        "bounded_int_constrain",
+        "bounded_int_mul",
+        "bounded_int_div_rem",
+        "bounded_int_add",
+        "bounded_int_sub",
+    ] {
+        let target = OptimizationTarget::from_allowed(|id| id != denied);
+        let mut cold = builder.build().unwrap();
+        target.install(&mut cold);
+        setup_project(&mut cold, &path).unwrap();
+        let reference = compile(&cold);
+        assert_ne!(reference.sierra_program, original.sierra_program);
+        assert_eq!(reference.abi, original.abi);
+        let extracted = reference.extract_sierra_program(false).unwrap();
+        assert!(
+            extracted
+                .program
+                .libfunc_declarations
+                .iter()
+                .all(|decl| decl.long_id.generic_id.0 != denied)
+        );
+        for _ in 0..2 {
+            target.install(&mut db);
+            assert_eq!(compile(&db), reference);
+        }
+        full.install(&mut db);
+        assert_eq!(compile(&db), original);
+    }
+}

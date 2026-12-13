@@ -8,6 +8,7 @@ use cairo_lang_defs::ids::TopLevelLanguageElementId;
 use cairo_lang_diagnostics::ToOption;
 use cairo_lang_filesystem::ids::{CrateId, CrateInput};
 use cairo_lang_lowering::ids::ConcreteFunctionWithBodyId;
+use cairo_lang_lowering::optimizations::OptimizationTarget;
 use cairo_lang_lowering::optimizations::config::Optimizations;
 use cairo_lang_lowering::utils::InliningStrategy;
 use cairo_lang_sierra::debug_info::Annotations;
@@ -16,7 +17,8 @@ use cairo_lang_sierra_generator::db::SierraGenGroup;
 use cairo_lang_sierra_generator::debug_info::SerializableTypeNamesDebugInfo;
 use cairo_lang_sierra_generator::program_generator::SierraProgramWithDebug;
 use cairo_lang_sierra_generator::replace_ids::{SierraIdReplacer, replace_sierra_ids_in_program};
-use cairo_lang_starknet_classes::allowed_libfuncs::ListSelector;
+use cairo_lang_starknet_classes::allowed_libfuncs::{LibfuncPolicy, ListSelector};
+use cairo_lang_starknet_classes::compiler_version::current_sierra_version_id;
 use cairo_lang_starknet_classes::contract_class::{
     ContractClass, ContractEntryPoint, ContractEntryPoints,
 };
@@ -46,8 +48,31 @@ mod test;
 pub fn compile_path(
     path: &Path,
     contract_path: Option<&str>,
+    compiler_config: CompilerConfig<'_>,
+    inlining_strategy: InliningStrategy,
+) -> Result<ContractClass> {
+    compile_path_for_target(
+        path,
+        contract_path,
+        compiler_config,
+        inlining_strategy,
+        OptimizationTarget::SIERRA,
+    )
+}
+
+/// Use the emitter's Sierra version for planning. Admission independently
+/// checks the version and every libfunc in the serialized class.
+fn optimization_target(policy: &LibfuncPolicy) -> OptimizationTarget {
+    let version = current_sierra_version_id();
+    OptimizationTarget::from_allowed(|name| policy.validate(&name.into(), version).is_ok())
+}
+
+fn compile_path_for_target(
+    path: &Path,
+    contract_path: Option<&str>,
     mut compiler_config: CompilerConfig<'_>,
     inlining_strategy: InliningStrategy,
+    target: OptimizationTarget,
 ) -> Result<ContractClass> {
     let mut db = RootDatabase::builder()
         .with_optimizations(Optimizations::enabled_with_default_movable_functions(
@@ -57,6 +82,7 @@ pub fn compile_path(
         .with_default_plugin_suite(starknet_plugin_suite())
         .build()?;
 
+    target.install(&mut db);
     let main_crate_inputs = setup_project(&mut db, path)?;
     compiler_config.diagnostics_reporter =
         compiler_config.diagnostics_reporter.with_crates(&main_crate_inputs);
@@ -315,8 +341,15 @@ pub fn starknet_compile_with_limits(
             limit,
         )?
     } else {
-        let class = compile_path(&crate_path, contract_path.as_deref(), config, inlining_strategy)?;
-        class.extract_sierra_program(false)?.validate_version_compatible(allowed)?;
+        let policy = LibfuncPolicy::resolve(allowed)?;
+        let class = compile_path_for_target(
+            &crate_path,
+            contract_path.as_deref(),
+            config,
+            inlining_strategy,
+            optimization_target(&policy),
+        )?;
+        class.extract_sierra_program(false)?.validate_with_policy(&policy)?;
         class
     };
     serde_json::to_string_pretty(&contract).with_context(|| "Serialization failed.")

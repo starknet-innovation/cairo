@@ -220,7 +220,7 @@ impl<'db> ConstFoldingContext<'db, '_> {
         if (a.source.is_none() && b.source.is_none()) || (b.source.is_none() && b.bounds.hi == 0) {
             return None;
         }
-        let result = select(Target::SIERRA, op, a.bounds, b.bounds, limit)?;
+        let result = select(Target::get(db), op, a.bounds, b.bounds, limit)?;
         let narrow = bounded_int_ty(db, result.lo.into(), result.hi.into());
         let function = bounded_function(
             db,
@@ -280,6 +280,9 @@ pub(crate) fn fold<'db>(
                 || lib.downcast_fns.get(&id) == Some(&false)
         })
     }) {
+        return;
+    }
+    if !Target::get(db).upcast {
         return;
     }
     let mut demand = Demand::default();

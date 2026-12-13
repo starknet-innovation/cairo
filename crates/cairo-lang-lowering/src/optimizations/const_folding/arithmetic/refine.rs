@@ -107,12 +107,19 @@ impl<'db> Guards<'db> {
                 }
             }
         }
-        if sites.iter().all(Vec::is_empty) {
+        let target = super::Target::get(ctx.db);
+        let enabled = target.witnesses(sites.each_ref().map(Vec::len));
+        for (side, allowed) in sites.iter_mut().zip(enabled) {
+            if !allowed {
+                side.clear();
+            }
+        }
+        if !enabled.contains(&true) {
             return None;
         }
         let db = ctx.db;
         let types = ranges.map(|r| bounded_int_ty(db, r.lo.into(), r.hi.into()));
-        let constrain = if sites.iter().all(|s| !s.is_empty()) {
+        let constrain = if !target.downcast || enabled == [true, true] {
             let value = ConstValue::Int(boundary.into(), ctx.felt252).intern(db);
             let args = vec![GenericArgumentId::Type(input), GenericArgumentId::Constant(value)];
             Some(super::bounded_function(
@@ -178,8 +185,8 @@ impl<'db> Guards<'db> {
             };
             match outputs.map(|out| needed[out.index()]) {
                 [false, false] => continue,
-                [true, true] => {
-                    info.function = constrain.expect("both outputs have scoped consumers");
+                live if live == [true, true] || !super::Target::get(db).downcast => {
+                    info.function = constrain.expect("two-way witness was planned");
                     info.arms = vec![
                         arm(0, corelib::result_ok_variant(db, low, high), true),
                         arm(1, corelib::result_err_variant(db, low, high), true),

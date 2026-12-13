@@ -125,6 +125,33 @@ impl AllowedVersions {
     }
 }
 
+/// An immutable snapshot shared by optimization planning and class validation.
+/// A file-backed policy is read exactly once, even during a multi-class search.
+pub struct LibfuncPolicy {
+    name: String,
+    list: AllowedLibfuncs,
+}
+
+impl LibfuncPolicy {
+    pub fn resolve(selector: ListSelector) -> Result<Self, AllowedLibfuncsError> {
+        Ok(Self { name: selector.to_string(), list: lookup_allowed_libfuncs_list(selector)? })
+    }
+
+    pub fn validate(
+        &self,
+        id: &GenericLibfuncId,
+        version: VersionId,
+    ) -> Result<(), AllowedLibfuncsError> {
+        let Some(versions) = self.list.allowed_libfuncs.get(id) else {
+            return Err(AllowedLibfuncsError::UnsupportedLibfunc {
+                invalid_libfunc: id.to_string(),
+                allowed_libfuncs_list_name: self.name.clone(),
+            });
+        };
+        versions.validate(id, version)
+    }
+}
+
 /// Represents a list of allowed Sierra libfuncs.
 #[derive(Debug, PartialEq, Eq, Deserialize)]
 pub struct AllowedLibfuncs {

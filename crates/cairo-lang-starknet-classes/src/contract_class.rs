@@ -8,7 +8,7 @@ use starknet_types_core::felt::Felt as Felt252;
 use thiserror::Error;
 
 use crate::abi::Contract;
-use crate::allowed_libfuncs::{AllowedLibfuncsError, ListSelector, lookup_allowed_libfuncs_list};
+use crate::allowed_libfuncs::{AllowedLibfuncsError, LibfuncPolicy, ListSelector};
 use crate::compiler_version::{VersionId, current_compiler_version_id, current_sierra_version_id};
 use crate::felt252_serde::{
     Felt252SerdeError, sierra_from_felt252s, sierra_to_felt252s, version_id_from_felt252s,
@@ -108,17 +108,13 @@ impl ExtractedSierraProgram {
         &self,
         list_selector: ListSelector,
     ) -> Result<(), AllowedLibfuncsError> {
-        let list_name = list_selector.to_string();
-        let allowed_libfuncs = lookup_allowed_libfuncs_list(list_selector)?;
+        self.validate_with_policy(&LibfuncPolicy::resolve(list_selector)?)
+    }
+
+    /// Validate all emitted operations at the version extracted from the class.
+    pub fn validate_with_policy(&self, policy: &LibfuncPolicy) -> Result<(), AllowedLibfuncsError> {
         for libfunc in &self.program.libfunc_declarations {
-            let libfunc = &libfunc.long_id.generic_id;
-            let Some(versions) = allowed_libfuncs.allowed_libfuncs.get(libfunc) else {
-                return Err(AllowedLibfuncsError::UnsupportedLibfunc {
-                    invalid_libfunc: libfunc.to_string(),
-                    allowed_libfuncs_list_name: list_name,
-                });
-            };
-            versions.validate(libfunc, self.sierra_version)?;
+            policy.validate(&libfunc.long_id.generic_id, self.sierra_version)?;
         }
         Ok(())
     }

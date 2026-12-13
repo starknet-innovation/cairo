@@ -42,6 +42,7 @@ impl<'db> ConstFoldingContext<'db, '_> {
     ) -> Option<Statement<'db>> {
         let db = self.db;
         if self.widened_from.is_empty()
+            || !crate::optimizations::OptimizationTarget::get(db).upcast
             || !call.inputs.iter().any(|arg| self.widened_from.contains_key(&arg.var_id))
         {
             return None;

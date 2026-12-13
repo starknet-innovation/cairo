@@ -4,4 +4,5 @@ mod arithmetic;
 mod cost;
 
 pub(super) use arithmetic::{Interval, Operation, select};
-pub(super) use cost::Target;
+pub use cost::OptimizationTarget;
+pub(super) use cost::OptimizationTarget as Target;

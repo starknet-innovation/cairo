@@ -31,6 +31,10 @@ impl<'db> ConstFoldingContext<'db, '_> {
         if !args.is_empty() || !self.div_rem_fns.contains(&id) {
             return None;
         }
+        let target = crate::optimizations::OptimizationTarget::get(db);
+        if !target.upcast || !target.bounded_div_rem {
+            return None;
+        }
         let ty = self.variables[call.inputs[0].var_id].ty;
         let range = self.type_value_ranges.get(&ty)?;
         let divisor = self.as_int(call.inputs[1].var_id)?;

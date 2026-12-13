@@ -99,7 +99,7 @@ mod tests {
         assert!(!valid(Operation::Sub, b, a, sub, 10));
         assert!(!valid(Operation::Add, a, b, Interval { lo: 8, hi: 17 }, 18));
         assert!(!valid(Operation::Add, a, b, Interval { lo: 8, hi: 18 }, 17));
-        let unavailable = Target { bounded_arithmetic: false, ..Target::SIERRA };
+        let unavailable = Target { bounded_sub: false, ..Target::SIERRA };
         assert_eq!(select(unavailable, Operation::Sub, a, b, 10), None);
         let expensive = Target { max_materializations: 3, ..Target::SIERRA };
         assert_eq!(select(expensive, Operation::Sub, a, b, 10), None);

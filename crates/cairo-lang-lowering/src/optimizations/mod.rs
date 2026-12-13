@@ -24,6 +24,7 @@ pub mod gas_redeposit;
 mod loop_invariant;
 pub mod match_optimizer;
 mod proof;
+pub use proof::OptimizationTarget;
 pub mod reboxing;
 pub mod remappings;
 pub mod reorder_statements;

@@ -8,7 +8,7 @@ use cairo_lang_compiler::project::setup_project;
 use cairo_lang_compiler::{CompilerConfig, ensure_diagnostics};
 use cairo_lang_filesystem::ids::CrateInput;
 use cairo_lang_lowering::db::set_parameter_specialization;
-use cairo_lang_starknet_classes::allowed_libfuncs::ListSelector;
+use cairo_lang_starknet_classes::allowed_libfuncs::{LibfuncPolicy, ListSelector};
 use cairo_lang_starknet_classes::casm_contract_class::CasmContractClass;
 use cairo_lang_starknet_classes::contract_class::{ContractClass, ContractEntryPoint};
 
@@ -29,9 +29,9 @@ impl ClassSize {
         self.sierra <= limit.sierra && self.casm <= limit.casm
     }
 
-    fn measure(class: &ContractClass, allowed: ListSelector) -> Result<Self> {
+    fn measure(class: &ContractClass, policy: &LibfuncPolicy) -> Result<Self> {
         let extracted = class.extract_sierra_program(false)?;
-        extracted.validate_version_compatible(allowed)?;
+        extracted.validate_with_policy(policy)?;
         let casm =
             CasmContractClass::from_contract_class(class.clone(), extracted, false, usize::MAX)?;
         Ok(Self { sierra: class.sierra_program.len(), casm: casm.bytecode.len() })
@@ -76,7 +76,9 @@ pub fn compile_for_size(
     allowed: ListSelector,
     limit: ClassSize,
 ) -> Result<ContractClass> {
+    let policy = LibfuncPolicy::resolve(allowed)?;
     let mut db = builder.build()?;
+    super::optimization_target(&policy).install(&mut db);
     let inputs = setup_project(&mut db, path)?;
     config.diagnostics_reporter = config.diagnostics_reporter.with_crates(&inputs);
     let ids = CrateInput::into_crate_ids(&db, inputs.clone());
@@ -94,13 +96,13 @@ pub fn compile_for_size(
         same_interface(&wide, &specialized),
         "Parameter specialization changed the contract interface"
     );
-    let wide_size = ClassSize::measure(&wide, allowed.clone())?;
+    let wide_size = ClassSize::measure(&wide, &policy)?;
     let specialized_size = if wide.sierra_program == specialized.sierra_program
         && wide.entry_points_by_type == specialized.entry_points_by_type
     {
         wide_size
     } else {
-        ClassSize::measure(&specialized, allowed)?
+        ClassSize::measure(&specialized, &policy)?
     };
     Ok(if prefer_specialized(wide_size, specialized_size, limit)? { specialized } else { wide })
 }
@@ -132,8 +134,9 @@ mod tests {
         let normal = compile_path(&path, None, Default::default(), Default::default()).unwrap();
         let compact = compile(ClassSize::UNBOUNDED).unwrap();
         assert!(same_interface(&normal, &compact));
-        let cost = ClassSize::measure(&compact, Default::default()).unwrap();
-        let original = ClassSize::measure(&normal, Default::default()).unwrap();
+        let policy = super::LibfuncPolicy::resolve(Default::default()).unwrap();
+        let cost = ClassSize::measure(&compact, &policy).unwrap();
+        let original = ClassSize::measure(&normal, &policy).unwrap();
         assert!(cost.fits(original));
         assert!(cost.casm < original.casm);
         assert_eq!(compile(cost).unwrap(), compact);

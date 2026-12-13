@@ -197,6 +197,7 @@ pub fn const_folding<'db>(
     // Specializing the inputs can make a different hash constant for every
     // call site. Do not reward those clones in the specialization cost model.
     if ctx.has_hash
+        && super::OptimizationTarget::get(db).fold_pedersen
         && !matches!(function_id.long(db), ConcreteFunctionWithBodyLongId::Specialized(_))
     {
         for i in 0..lowered.blocks.len() {
@@ -209,7 +210,9 @@ pub fn const_folding<'db>(
             }
         }
     }
-    if !ctx.widened_from.is_empty() || !ctx.var_info.is_empty() {
+    if (!ctx.widened_from.is_empty() || !ctx.var_info.is_empty())
+        && super::OptimizationTarget::get(db).upcast
+    {
         let ConstFoldingContext { widened_from, var_info, .. } = ctx;
         joins::fold(db, lowered, &widened_from, &var_info);
     }
@@ -1348,7 +1351,10 @@ impl<'db, 'mt> ConstFoldingContext<'db, 'mt> {
                 };
                 let in_ty = self.variables[source.var_id].ty;
                 let in_range = range(in_ty)?;
-                return if in_range.min < out_range.min || in_range.max > out_range.max {
+                return if in_range.min < out_range.min
+                    || in_range.max > out_range.max
+                    || !super::OptimizationTarget::get(db).upcast
+                {
                     None
                 } else {
                     let generic_args = [in_ty, out_ty].map(GenericArgumentId::Type).to_vec();
