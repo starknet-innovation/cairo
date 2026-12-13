@@ -24,6 +24,8 @@ pub struct OptimizationConfig {
     pub(crate) inlining_strategy: InliningStrategy,
     /// Should const folding be skipped.
     pub(crate) skip_const_folding: bool,
+    /// Keep a single wide representation when comparing whole-program sizes.
+    pub(crate) skip_parameter_ranges: bool,
 }
 
 impl OptimizationConfig {
@@ -34,6 +36,19 @@ impl OptimizationConfig {
 }
 
 impl Optimizations {
+    /// Disable only unsigned runtime parameter specialization. Constant
+    /// specialization, inlining and the local arithmetic passes are unchanged.
+    pub fn without_parameter_ranges(mut self) -> Self {
+        if let Self::Enabled(config) = &mut self {
+            config.skip_parameter_ranges = true;
+        }
+        self
+    }
+
+    pub(crate) fn parameter_ranges(&self) -> bool {
+        matches!(self, Self::Enabled(c) if !c.skip_parameter_ranges)
+    }
+
     /// Returns enabled optimization with the list of moveable functions set to a default set and
     /// `inlining_strategy` set to the passed value.
     pub fn enabled_with_default_movable_functions(inlining_strategy: InliningStrategy) -> Self {
@@ -41,6 +56,7 @@ impl Optimizations {
             moveable_functions: default_moveable_functions(),
             inlining_strategy,
             skip_const_folding: false,
+            skip_parameter_ranges: false,
         })
     }
 
@@ -51,6 +67,7 @@ impl Optimizations {
             moveable_functions: vec!["felt252_sub".to_string()],
             inlining_strategy: Default::default(),
             skip_const_folding: false,
+            skip_parameter_ranges: false,
         })
     }
 

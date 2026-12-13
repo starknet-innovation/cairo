@@ -42,6 +42,7 @@ fn test_trim_unused_params(
             moveable_functions: vec![],
             inlining_strategy: InliningStrategy::InlineSmallFunctions(0),
             skip_const_folding: false,
+            skip_parameter_ranges: false,
         }),
         Some(|db, function_id| {
             Ok(match function_id.long(db) {

@@ -904,7 +904,11 @@ impl<'db, 'mt> ConstFoldingContext<'db, 'mt> {
         {
             return Some(stmt);
         }
-        if scc.len() != 1 || called_function != called_base || (recursive && !typed_caller) {
+        if scc.len() != 1
+            || called_function != called_base
+            || (recursive && !typed_caller)
+            || !self.db.optimizations().parameter_ranges()
+        {
             return None;
         }
         self.specialize_parameters(call_stmt, called_base, recursive)

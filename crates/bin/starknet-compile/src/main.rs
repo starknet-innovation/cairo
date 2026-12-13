@@ -5,7 +5,8 @@ use anyhow::Context;
 use cairo_lang_compiler::CompilerConfig;
 use cairo_lang_compiler::diagnostics::DiagnosticsReporter;
 use cairo_lang_compiler::project::check_compiler_path;
-use cairo_lang_starknet::compile::starknet_compile;
+use cairo_lang_starknet::compile::size::ClassSize;
+use cairo_lang_starknet::compile::starknet_compile_with_limits;
 use cairo_lang_starknet_classes::allowed_libfuncs::ListSelector;
 use clap::Parser;
 // `dhat` overrides the allocator when both features are enabled.
@@ -47,6 +48,15 @@ struct Args {
     /// A file of the allowed libfuncs list to use.
     #[arg(long)]
     allowed_libfuncs_list_file: Option<String>,
+    /// Compare two parameter representations, preferring smaller Sierra and CASM output.
+    #[arg(long)]
+    optimize_class_size: bool,
+    /// Maximum serialized Sierra program length in field elements (enables size comparison).
+    #[arg(long)]
+    max_sierra_words: Option<usize>,
+    /// Maximum CASM bytecode length in field elements (enables size comparison).
+    #[arg(long)]
+    max_casm_words: Option<usize>,
 }
 
 fn main() -> anyhow::Result<()> {
@@ -66,7 +76,14 @@ fn main() -> anyhow::Result<()> {
     if args.allow_warnings {
         diagnostics_reporter = diagnostics_reporter.allow_warnings();
     }
-    let res = starknet_compile(
+    let limits = (args.optimize_class_size
+        || args.max_sierra_words.is_some()
+        || args.max_casm_words.is_some())
+    .then_some(ClassSize {
+        sierra: args.max_sierra_words.unwrap_or(usize::MAX),
+        casm: args.max_casm_words.unwrap_or(usize::MAX),
+    });
+    let res = starknet_compile_with_limits(
         args.path,
         args.contract_path,
         Some(CompilerConfig {
@@ -76,6 +93,7 @@ fn main() -> anyhow::Result<()> {
         }),
         Default::default(),
         Some(list_selector),
+        limits,
     )?;
     match args.output {
         Some(path) => fs::write(path, res).with_context(|| "Failed to write output.")?,

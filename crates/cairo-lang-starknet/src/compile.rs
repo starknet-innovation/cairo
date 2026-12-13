@@ -35,6 +35,8 @@ use crate::contract::{
 use crate::plugin::consts::{CONSTRUCTOR_MODULE, EXTERNAL_MODULE, L1_HANDLER_MODULE};
 use crate::starknet_plugin_suite;
 
+pub mod size;
+
 #[cfg(test)]
 #[path = "compile_test.rs"]
 mod test;
@@ -71,6 +73,16 @@ pub fn compile_contract_in_prepared_db<'db>(
     main_crate_ids: Vec<CrateId<'db>>,
     mut compiler_config: CompilerConfig<'_>,
 ) -> Result<ContractClass> {
+    let contract = select_contract(db, contract_path, main_crate_ids, &mut compiler_config)?;
+    Ok(compile_prepared_db(db, &[&contract], compiler_config)?.into_iter().exactly_one()?)
+}
+
+fn select_contract<'db>(
+    db: &'db dyn CloneableDatabase,
+    contract_path: Option<&str>,
+    main_crate_ids: Vec<CrateId<'db>>,
+    compiler_config: &mut CompilerConfig<'_>,
+) -> Result<ContractDeclaration<'db>> {
     let contracts = find_contracts(db, &main_crate_ids);
     if contracts.is_empty() {
         // Report diagnostics as they might reveal the reason why no contract was found.
@@ -100,7 +112,7 @@ pub fn compile_contract_in_prepared_db<'db>(
         );
     };
 
-    Ok(compile_prepared_db(db, &[contract], compiler_config)?.into_iter().exactly_one()?)
+    Ok(contract.clone())
 }
 
 /// Runs Starknet contract compiler.
@@ -266,10 +278,46 @@ pub fn starknet_compile(
     inlining_strategy: InliningStrategy,
     allowed_libfuncs_list: Option<ListSelector>,
 ) -> Result<String> {
+    starknet_compile_with_limits(
+        crate_path,
+        contract_path,
+        config,
+        inlining_strategy,
+        allowed_libfuncs_list,
+        None,
+    )
+}
+
+/// Like [starknet_compile], optionally comparing representation policies
+/// under exact Sierra and CASM size limits.
+pub fn starknet_compile_with_limits(
+    crate_path: PathBuf,
+    contract_path: Option<String>,
+    config: Option<CompilerConfig<'_>>,
+    inlining_strategy: InliningStrategy,
+    allowed_libfuncs_list: Option<ListSelector>,
+    limits: Option<size::ClassSize>,
+) -> Result<String> {
     let config = config.unwrap_or_default();
-    let contract = compile_path(&crate_path, contract_path.as_deref(), config, inlining_strategy)?;
-    contract
-        .extract_sierra_program(false)?
-        .validate_version_compatible(allowed_libfuncs_list.unwrap_or_default())?;
+    let allowed = allowed_libfuncs_list.unwrap_or_default();
+    let contract = if let Some(limit) = limits {
+        size::compile_for_size(
+            RootDatabase::builder()
+                .with_optimizations(Optimizations::enabled_with_default_movable_functions(
+                    inlining_strategy,
+                ))
+                .detect_corelib()
+                .with_default_plugin_suite(starknet_plugin_suite()),
+            &crate_path,
+            contract_path.as_deref(),
+            config,
+            allowed,
+            limit,
+        )?
+    } else {
+        let class = compile_path(&crate_path, contract_path.as_deref(), config, inlining_strategy)?;
+        class.extract_sierra_program(false)?.validate_version_compatible(allowed)?;
+        class
+    };
     serde_json::to_string_pretty(&contract).with_context(|| "Serialization failed.")
 }
