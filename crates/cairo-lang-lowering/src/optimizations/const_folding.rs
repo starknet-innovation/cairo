@@ -6,6 +6,7 @@ pub(super) mod guards;
 pub(super) mod indexing;
 mod joins;
 mod parameters;
+pub(super) mod relations;
 
 #[cfg(test)]
 #[path = "const_folding_test.rs"]

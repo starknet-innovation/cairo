@@ -48,6 +48,8 @@ pub enum OptimizationPhase<'db> {
     ReuseGuards,
     /// Reuse the bounds check already performed by an indexed array access.
     FuseIndexGuards,
+    /// Reuse typed linear witnesses from successful checked arithmetic.
+    ReuseLinearWitnesses,
     DedupBlocks,
     EarlyUnsafePanic,
     OptimizeMatches,
@@ -110,6 +112,9 @@ impl<'db> ApplyOptimization<'db> for OptimizationPhase<'db> {
             }
             OptimizationPhase::BranchInversion => branch_inversion(db, lowered),
             OptimizationPhase::ConstFolding => const_folding(db, function, lowered),
+            OptimizationPhase::ReuseLinearWitnesses => {
+                super::const_folding::relations::fold(db, lowered)
+            }
             OptimizationPhase::FuseIndexGuards => super::const_folding::indexing::fold(db, lowered),
             OptimizationPhase::ReuseGuards => super::const_folding::guards::fold(db, lowered),
             OptimizationPhase::CheckedArithmetic => {
@@ -255,6 +260,7 @@ pub fn baseline_optimization_strategy<'db>(db: &'db dyn Database) -> Optimizatio
                 OptimizationPhase::ReturnOptimization,
                 OptimizationPhase::ReorderStatements,
                 OptimizationPhase::ReorganizeBlocks,
+                OptimizationPhase::ReuseLinearWitnesses,
                 OptimizationPhase::FuseConstraints,
                 OptimizationPhase::ThreadEnumContinuations,
             ])
