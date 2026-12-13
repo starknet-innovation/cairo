@@ -156,3 +156,59 @@ fn stable_snapshot_demotion_and_replacement() {
     set_file_override(&mut db, dependency, None);
     assert_eq!(read(&db, "lib.cairo"), None);
 }
+
+#[test]
+fn snapshot_refresh_checks_text_order_and_membership() {
+    use super::files_group_input;
+    use crate::ids::FileInput;
+
+    let mut db = FilesDatabaseForTesting::default();
+    let group = files_group_input(&db);
+    let a = FileInput::OnDisk("absent/a.cairo".into());
+    let b = FileInput::OnDisk("absent/b.cairo".into());
+    let snapshot = |v: &str| [(a.clone(), v.into()), (b.clone(), "b".into())].into_iter().collect();
+    let dir = Directory::Real("absent".into());
+    let read =
+        |db: &FilesDatabaseForTesting, path| db.file_content(dir.file(db, path)).map(str::to_owned);
+    group.refresh_file_overrides(&mut db, snapshot("aa"));
+    let handles = group.override_slots(&db).clone();
+    assert_eq!(read(&db, "a.cairo").as_deref(), Some("aa"));
+    assert_eq!(read(&db, "b.cairo").as_deref(), Some("b"));
+    for value in ["ab", "ab", "ba", "aa"] {
+        group.refresh_file_overrides(&mut db, snapshot(value));
+        assert!(group.override_slots(&db) == &handles);
+        assert_eq!(read(&db, "a.cairo").as_deref(), Some(value));
+        assert_eq!(read(&db, "b.cairo").as_deref(), Some("b"));
+        assert_eq!(group.file_overrides(&db).as_ref().unwrap()[&a].as_ref(), value);
+    }
+    group.refresh_file_overrides(
+        &mut db,
+        [(b.clone(), "c".into()), (a.clone(), "ab".into())].into_iter().collect(),
+    );
+    assert_eq!(group.file_overrides(&db).as_ref().unwrap().keys().next(), Some(&b));
+    group.refresh_file_overrides(&mut db, [(b, "d".into())].into_iter().collect());
+    assert_eq!(read(&db, "a.cairo"), None);
+    assert_eq!(read(&db, "b.cairo").as_deref(), Some("d"));
+}
+
+#[test]
+fn identical_snapshot_still_validates_disk_dependencies() {
+    use super::files_group_input;
+    use crate::ids::{FileInput, FileLongId};
+
+    let mut db = FilesDatabaseForTesting::default();
+    let group = files_group_input(&db);
+    let path = std::env::temp_dir().join(format!("cairo-refresh-{}.cairo", std::process::id()));
+    std::fs::File::create_new(&path).unwrap();
+    let file = || FileLongId::OnDisk(path.clone());
+    let buffers =
+        || [(FileInput::OnDisk("buffer.cairo".into()), "v1".into())].into_iter().collect();
+    group.refresh_file_overrides(&mut db, buffers());
+    assert_eq!(db.file_content(file().intern(&db)), Some(""));
+    std::fs::write(&path, "disk").unwrap();
+    group.refresh_file_overrides(&mut db, buffers());
+    assert_eq!(db.file_content(file().intern(&db)), Some("disk"));
+    std::fs::remove_file(&path).unwrap();
+    group.refresh_file_overrides(&mut db, buffers());
+    assert_eq!(db.file_content(file().intern(&db)), None);
+}

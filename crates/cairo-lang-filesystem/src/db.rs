@@ -300,6 +300,37 @@ impl FilesGroupInput {
         )
     }
 
+    /// Replace a client-managed snapshot of source buffers. The caller must
+    /// supply the complete set of overrides each time, including any unsaved
+    /// edits. Files outside the set continue to come from disk.
+    ///
+    /// When membership and iteration order are unchanged, preserve the handles
+    /// of every file and lower the durability of edited buffers only. Compare
+    /// actual contents, never timestamps or hashes. Rebuild on a structural
+    /// change so readers of the override map see insertions, removals and moves.
+    pub fn refresh_file_overrides(self, db: &mut dyn Database, snapshot: OverrideMap) {
+        let Some(current) =
+            self.override_slots(db).as_ref().filter(|map| map.keys().eq(snapshot.keys()))
+        else {
+            self.set_file_overrides(db)
+                .with_durability(salsa::Durability::MEDIUM)
+                .to(Some(snapshot));
+            return;
+        };
+        let changes: Vec<_> = current
+            .values()
+            .zip(snapshot)
+            .filter_map(|(&slot, (_, text))| (slot.text(db) != &text).then_some((slot, text)))
+            .collect();
+        if changes.is_empty() {
+            // Untracked files may still have changed since the last snapshot.
+            db.synthetic_write(salsa::Durability::LOW);
+        }
+        for (slot, text) in changes {
+            slot.set_text(db).with_durability(salsa::Durability::LOW).to(text);
+        }
+    }
+
     /// Bulk durability applies both to membership and each supplied buffer.
     /// A client managing dependency snapshots can use MEDIUM and must explicitly
     /// update changed files. Individual edits demote only that file to LOW.
