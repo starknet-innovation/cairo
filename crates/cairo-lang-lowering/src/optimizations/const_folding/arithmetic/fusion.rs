@@ -332,6 +332,7 @@ pub(crate) fn fold<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>) {
     if db.optimizations().skip_const_folding() || lowered.blocks.len() < 5 {
         return;
     }
+    envelope::mixed::fold(db, lowered);
     let lib = priv_const_folding_info(db);
     let starts = lowered
         .blocks

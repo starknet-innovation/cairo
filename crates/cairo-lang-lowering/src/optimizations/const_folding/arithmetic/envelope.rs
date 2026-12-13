@@ -19,6 +19,9 @@ use crate::analysis::def_site::DefSites;
 use crate::ids::{FunctionId, SemanticFunctionIdEx};
 use crate::{Lowered, Statement, StatementConst, VarUsage, Variable};
 
+#[path = "mixed_updates.rs"]
+pub(super) mod mixed;
+
 /// Nonnegative prefixes and suffixes suffice. In the reverse
 /// direction both must be nonpositive. Unknown signs may be
 /// correlated, but no independence assumption is needed here.
