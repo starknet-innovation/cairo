@@ -39,6 +39,8 @@ pub enum OptimizationPhase<'db> {
     ConstFolding,
     /// Recover type bounds after scalarization and forwarding.
     CheckedArithmetic,
+    /// Share one range check across a monotone chain with a common failure edge.
+    FuseConstraints,
     Cse,
     /// Reuse deterministic branch outcomes on the reachable graph after CSE.
     ReuseGuards,
@@ -105,6 +107,9 @@ impl<'db> ApplyOptimization<'db> for OptimizationPhase<'db> {
             OptimizationPhase::ReuseGuards => super::const_folding::guards::fold(db, lowered),
             OptimizationPhase::CheckedArithmetic => {
                 super::const_folding::arithmetic::fold(db, function, lowered);
+            }
+            OptimizationPhase::FuseConstraints => {
+                super::const_folding::arithmetic::fusion::fold(db, lowered);
             }
             OptimizationPhase::Cse => {
                 cse_with_calls(lowered, reusable_binary(db), Some(key_derivations(db)))
@@ -238,6 +243,7 @@ pub fn baseline_optimization_strategy<'db>(db: &'db dyn Database) -> Optimizatio
                 OptimizationPhase::ReturnOptimization,
                 OptimizationPhase::ReorderStatements,
                 OptimizationPhase::ReorganizeBlocks,
+                OptimizationPhase::FuseConstraints,
             ])
         }
         Optimizations::Disabled => OptimizationStrategy(vec![OptimizationPhase::ApplyInlining {

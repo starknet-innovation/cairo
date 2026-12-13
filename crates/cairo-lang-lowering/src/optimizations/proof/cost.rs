@@ -74,6 +74,22 @@ impl OptimizationTarget {
         self.upcast && supported && self.max_materializations < checked_steps
     }
 
+    /// Successful path of a monotone chain, including one directional
+    /// downcast. Require no extra steps and strictly fewer range checks.
+    /// This does not price branch padding or an early failure.
+    pub(crate) fn prefers_fusion(self, op: Operation, count: usize) -> bool {
+        let (enabled, checked, cast) = match op {
+            Operation::Add => (self.bounded_add, 4, 3),
+            Operation::Sub => (self.bounded_sub, 3, 2),
+            Operation::Mul => return false,
+        };
+        let n = count as u128;
+        self.downcast
+            && enabled
+            && n >= 2
+            && n * u128::from(self.max_materializations) + cast <= n * checked
+    }
+
     /// Limit the witnesses exposed to consumers before they can depend on
     /// virtual SSA values. One downcast can expose only one arm. Break ties
     /// in favor of the low arm. Dead witnesses are pruned after planning.

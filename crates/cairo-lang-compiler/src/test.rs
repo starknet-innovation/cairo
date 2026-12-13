@@ -115,3 +115,52 @@ fn compare_closed_function_representations() {
     set_cost_comparison(&mut db, Some(prefer_candidate));
     assert_eq!(compile(&db), chosen);
 }
+
+#[test]
+fn fuse_only_monotone_unobserved_checks() {
+    use cairo_lang_lowering::optimizations::OptimizationTarget;
+
+    use crate::compile_prepared_db_program;
+    let mut db = RootDatabase::builder().detect_corelib().build().unwrap();
+    let compile = |db: &RootDatabase, text: &str| {
+        let id = setup_test_crate(db, text);
+        compile_prepared_db_program(db, vec![id], Default::default()).unwrap().to_string()
+    };
+    let sum = "pub fn sum(a:u32,b:u32,c:u32,d:u32)->u32 { a+b+c+d }";
+    let chosen = compile(&db, sum);
+    assert!(!chosen.contains("u32_overflowing_add"));
+    assert!(chosen.contains("downcast<"));
+    assert!(chosen.contains("bounded_int_add<"));
+    OptimizationTarget { downcast: false, ..OptimizationTarget::SIERRA }.install(&mut db);
+    let old = compile(&db, sum);
+    assert!(old.contains("u32_overflowing_add"));
+    assert!(!old.contains("bounded_int_add<"));
+    OptimizationTarget::SIERRA.install(&mut db);
+    assert_eq!(compile(&db, sum), chosen);
+    let diff = compile(&db, "pub fn diff(a:u32,b:u32,c:u32)->u32 {a-b-c}");
+    assert!(diff.contains("bounded_int_sub<"));
+    for source in [
+        "pub fn f(a:u32,b:u32,c:u32)->u32 { c-(a-b) }",
+        "pub fn f(a:u32,b:u32,c:u32)->u32 { a+b-c }",
+        "pub fn f(a:u128,b:u128,c:u128)->u128 { a+b+c }",
+        "pub fn f(a:u32,b:u32,c:u32)->(u32,u32) { let x=a+b; (x,x+c) }",
+        // Return the array even on failure, so the append cannot sink below both checks.
+        indoc! {r#"
+            use core::num::traits::OverflowingAdd;
+            pub fn f(a:u32,b:u32,c:u32,ref buf:Array<u32>)->u32 {
+                let (x,fail)=a.overflowing_add(b);
+                if fail { return 77; }
+                buf.append(a);
+                let (y,fail)=x.overflowing_add(c);
+                if fail { return 77; }
+                y
+            }
+        "#},
+    ] {
+        let result = compile(&db, source);
+        assert!(
+            !result.contains("bounded_int_add<") && !result.contains("bounded_int_sub<"),
+            "{source}"
+        );
+    }
+}
