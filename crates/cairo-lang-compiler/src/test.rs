@@ -418,3 +418,30 @@ fn choose_single_word_division_only_when_supported() {
     OptimizationTarget::SIERRA.install(&mut db);
     assert_eq!(compile(&db), chosen);
 }
+
+#[test]
+fn narrow_runtime_division_only_with_both_capabilities() {
+    use cairo_lang_lowering::optimizations::OptimizationTarget;
+
+    use crate::compile_prepared_db_program;
+
+    let mut db = RootDatabase::builder().detect_corelib().build().unwrap();
+    let compile = |db: &RootDatabase| {
+        let id = setup_test_crate(
+            db,
+            "pub fn rate(x:u128,y:u128)->u256 { let a:u256=x.into(); let b:u256=y.into(); a / b }",
+        );
+        compile_prepared_db_program(db, vec![id], Default::default()).unwrap().to_string()
+    };
+    let chosen = compile(&db);
+    assert!(chosen.contains("u128_safe_divmod") && chosen.contains("u128_is_zero"));
+    assert!(!chosen.contains("u256_safe_divmod") && !chosen.contains("u128_mul_guarantee_verify"));
+    for disabled in ["u128_is_zero", "u128_safe_divmod"] {
+        OptimizationTarget::from_allowed(|name| name != disabled).install(&mut db);
+        let wide = compile(&db);
+        assert!(wide.contains("u256_safe_divmod") && wide.contains("u128_mul_guarantee_verify"));
+        assert!(wide.contains("u256_is_zero") && !wide.contains("u128_safe_divmod"));
+    }
+    OptimizationTarget::SIERRA.install(&mut db);
+    assert_eq!(compile(&db), chosen);
+}

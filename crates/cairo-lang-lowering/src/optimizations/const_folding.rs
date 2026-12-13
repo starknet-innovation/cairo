@@ -212,6 +212,12 @@ pub fn const_folding<'db>(
         }
         assert!(guarantees.as_ref().is_none_or(|pairs| pairs.complete()));
         ctx.visit_block_end(block_id, block);
+        if let Some(pairs) = &mut guarantees {
+            pairs.guards.observe(&ctx, block_id, &block.end);
+        }
+    }
+    if let Some(pairs) = guarantees {
+        pairs.guards.apply(db, &mut lowered.blocks);
     }
     // Delay fixed hashes until after the specialization decisions. Propagating
     // unique storage paths to callees can otherwise clone an entire call tree.

@@ -7,6 +7,7 @@ use cairo_lang_utils::unordered_hash_map::UnorderedHashMap;
 use num_traits::Zero;
 use salsa::Database;
 
+use super::division::Guards;
 use super::{ConstFoldingContext, Operation, Target};
 use crate::analysis::use_sites::UseSites;
 use crate::ids::{FunctionId, SemanticFunctionIdEx};
@@ -20,6 +21,7 @@ fn operations<'db>(db: &'db dyn Database) -> [FunctionId<'db>; 3] {
 }
 
 pub(in crate::optimizations::const_folding) struct Pairs<'db> {
+    pub(in crate::optimizations::const_folding) guards: Guards<'db>,
     product: FunctionId<'db>,
     division: FunctionId<'db>,
     verify: FunctionId<'db>,
@@ -39,10 +41,17 @@ impl<'db> Pairs<'db> {
             return None;
         }
         let uses = UseSites::analyze(lowered);
+        let mut guards = Guards::default();
         let mut consumers = UnorderedHashMap::default();
         for (block, b) in lowered.blocks.iter() {
             for (i, stmt) in b.statements.iter().enumerate() {
                 let Statement::Call(c) = stmt else { continue };
+                if c.function == division
+                    && let [_, y] = c.inputs.as_slice()
+                    && uses.use_count(y.var_id) == 1
+                {
+                    guards.single_use.insert(y.var_id, block);
+                }
                 if c.function != verify
                     || !c.outputs.is_empty()
                     || c.with_coupon
@@ -56,7 +65,7 @@ impl<'db> Pairs<'db> {
                 }
             }
         }
-        Some(Self { product, division, verify, consumers, removed: Default::default() })
+        Some(Self { product, division, verify, guards, consumers, removed: Default::default() })
     }
 
     pub(in crate::optimizations::const_folding) fn complete(&self) -> bool {
@@ -88,7 +97,7 @@ impl<'db> Pairs<'db> {
             return None;
         }
         let code = if c.function == self.division {
-            ctx.narrow_division(c)?
+            ctx.narrow_division(c, &mut self.guards)?
         } else {
             Self::product(ctx, c)?
         };
