@@ -343,22 +343,36 @@ impl FilesGroupInput {
     /// are deliberately shared, so only clear the ones absent from `next`.
     fn reconcile_membership(self, db: &mut dyn Database, snapshot: OverrideMap) {
         let current = self.override_slots(db).as_ref().unwrap();
-        let retain = self.base_slots(db).as_ref().is_some_and(|base| {
-            // Reconciliation reuses every continuing slot. Keep all
-            // non-disk entries in order even if two virtual inputs
-            // intern to one file. New disk entries use the slow path.
+        let base = self.base_slots(db).as_ref();
+        let mut retain = base.is_some_and(|base| {
+            // Preserve precedence even if two virtual inputs intern to
+            // one file. The base already covers every non-disk entry.
             let non_disk = |file: &&FileInput| !matches!(file, FileInput::OnDisk(_));
-            !base.is_empty()
-                && base.keys().all(|k| snapshot.contains_key(k))
-                && base.keys().filter(non_disk).eq(snapshot.keys().filter(non_disk))
+            !base.is_empty() && base.keys().filter(non_disk).eq(snapshot.keys().filter(non_disk))
         });
+        // Look up each old key once. Map keys are unique, so two
+        // continuing file handles can never occupy the same index.
+        // Only a closed file can remove a member of the stable base.
+        let mut by_index = vec![None; snapshot.len()];
+        let mut closed = Vec::new();
+        for (file, &slot) in current.iter() {
+            if let Some(index) = snapshot.get_index_of(file) {
+                by_index[index] = Some(slot);
+            } else {
+                closed.push(slot);
+                if retain && base.is_some_and(|b| b.contains_key(file)) {
+                    retain = false
+                }
+            }
+        }
         let durability = if retain { salsa::Durability::LOW } else { salsa::Durability::MEDIUM };
         let mut edits = vec![];
         // Iterate the supplied map, preserving its exact key order.
         let next: OverrideSlots = snapshot
             .into_iter()
-            .map(|(file, text)| {
-                let handle = match current.get(&file).copied() {
+            .zip(by_index)
+            .map(|((file, text), previous)| {
+                let handle = match previous {
                     Some(slot) => {
                         if slot.text(db) != &text {
                             edits.push((slot, text));
@@ -369,10 +383,6 @@ impl FilesGroupInput {
                 };
                 (file, handle)
             })
-            .collect();
-        let closed: Vec<_> = current
-            .iter()
-            .filter_map(|(file, &slot)| (!next.contains_key(file)).then_some(slot))
             .collect();
         if !retain {
             self.set_base_slots(db)
