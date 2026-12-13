@@ -1,12 +1,14 @@
 //! Retain a real typed witness across an internal return. The private
 //! variant has exactly the base's effects, inputs and extra returns.
 //! Only its last result and the immediately following upcast differ.
+use cairo_lang_semantic::TypeId;
 use cairo_lang_semantic::corelib::bounded_int_ty;
 use cairo_lang_semantic::items::constant::ConstValue;
 use cairo_lang_utils::Intern;
+use num_bigint::BigInt;
 use salsa::Database;
 
-use super::{ConstFoldingContext, Demand, Interval, Target, field, merge, observe};
+use super::{ConstFoldingContext, Demand, Target, field, merge, observe, signed};
 use crate::db::{LoweringGroup, allow_parameter_specialization};
 use crate::ids::{ConcreteFunctionWithBodyId, ConcreteFunctionWithBodyLongId, SpecializedFunction};
 use crate::optimizations::reorder_statements::reorder_statements;
@@ -22,6 +24,7 @@ use crate::{
 pub(super) fn plan<'db>(
     ctx: &mut ConstFoldingContext<'db, '_>,
     call: &StatementCall<'db>,
+    signed: Option<&mut signed::Witnesses<'db>>,
 ) -> Option<(VariableId, VariableId, Vec<Statement<'db>>)> {
     let db = ctx.db;
     if call.with_coupon || call.is_specialization_base_call {
@@ -30,9 +33,11 @@ pub(super) fn plan<'db>(
     let base = call.function.body(db).ok()??;
     let &out = call.outputs.last()?;
     let wide = ctx.variables[out].ty;
+    let is_signed = signed::primitive(ctx, wide).is_some_and(|r| r.lo < 0);
     if base == ctx.caller_function
         || !matches!(base.long(db), ConcreteFunctionWithBodyLongId::Semantic(_))
-        || (wide != ctx.felt252 && ctx.unsigned_interval(wide).is_none())
+        || (!is_signed && wide != ctx.felt252 && ctx.unsigned_interval(wide).is_none())
+        || (is_signed && signed.is_none())
         || !db.optimizations().parameter_ranges()
     {
         return None;
@@ -75,8 +80,77 @@ pub(super) fn plan<'db>(
         ctx.variables.alloc(Variable::with_default_context(db, signature.return_type, location));
     *replacement.outputs.last_mut()? = var_id;
     let source = VarUsage { var_id, location };
-    ctx.widened_from.insert(out, source);
+    if is_signed {
+        let bounds = ctx.libfunc_info.signed_interval(db, signature.return_type)?;
+        signed?.record(out, source, bounds);
+    } else {
+        ctx.widened_from.insert(out, source);
+    }
     Some((out, var_id, vec![Statement::Call(replacement), merge::upcast(ctx, source, wide, out)]))
+}
+
+struct Exit<'db> {
+    id: BlockId,
+    source: Option<VarUsage<'db>>,
+    ty: TypeId<'db>,
+    lo: &'db BigInt,
+    hi: &'db BigInt,
+}
+
+impl<'db> Exit<'db> {
+    fn from_value(
+        ctx: &ConstFoldingContext<'db, '_>,
+        id: BlockId,
+        value: VarUsage<'db>,
+        facts: Option<&signed::Witnesses<'db>>,
+    ) -> Option<Self> {
+        let (source, ty) = if let Some(facts) = facts {
+            let (source, bounds) = facts.edge(ctx, value)?;
+            let ty = source.map_or_else(
+                || bounded_int_ty(ctx.db, bounds.lo.into(), bounds.hi.into()),
+                |v| ctx.variables[v.var_id].ty,
+            );
+            (source, ty)
+        } else {
+            let op = ctx.operand(value)?;
+            (op.source, op.ty)
+        };
+        // Read the actual type again. No interval inferred by the analysis
+        // can substitute for a valid source type at a function boundary.
+        let (lo, hi) = ctx.libfunc_info.integer_endpoints(ctx.db, ty)?;
+        if source.is_none() && lo != hi {
+            return None;
+        }
+        Some(Self { id, source, ty, lo, hi })
+    }
+
+    /// A private return type is legitimate only for a strict refinement
+    /// of the original, with every input justified by its actual type.
+    fn common_type(
+        ctx: &ConstFoldingContext<'db, '_>,
+        wide: TypeId<'db>,
+        exits: &[Self],
+    ) -> Option<TypeId<'db>> {
+        let db = ctx.db;
+        let first = exits.first()?.ty;
+        let lo = exits.iter().map(|x| x.lo).min()?;
+        let hi = exits.iter().map(|x| x.hi).max()?;
+        if exits.iter().any(|x| x.lo > x.hi || x.lo < lo || x.hi > hi || x.ty == wide) {
+            return None;
+        }
+        if wide != ctx.felt252 {
+            let (min, max) = ctx.libfunc_info.integer_endpoints(db, wide)?;
+            if lo < min || hi > max || (lo == min && hi == max) {
+                return None;
+            }
+        }
+        let ty = if exits.iter().all(|x| x.ty == first) {
+            first
+        } else {
+            bounded_int_ty(db, lo.clone(), hi.clone())
+        };
+        (ctx.libfunc_info.integer_endpoints(db, ty)? == (lo, hi)).then_some(ty)
+    }
 }
 
 /// Analyze the original, optimized body once per revision. No facts about
@@ -104,12 +178,14 @@ pub(crate) fn narrowed_body<'db>(
     let mut demand = Demand::default();
     let mut fields = field::Fields::default();
     let mut merges = merge::Merges::new(&body.blocks);
+    let mut signed =
+        signed::primitive(&ctx, wide).filter(|r| r.lo < 0).map(|_| signed::Witnesses::default());
     let mut exits = Vec::new();
     for i in 0..body.blocks.len() {
         let id = BlockId(i);
-        merges.analyze(&mut ctx, &body.blocks, id, &mut demand, None);
+        merges.analyze(&mut ctx, &body.blocks, id, &mut demand, signed.as_mut());
         let block = &body.blocks[id];
-        observe(&mut ctx, &block.statements, &mut fields, None, &mut demand);
+        observe(&mut ctx, &block.statements, &mut fields, signed.as_mut(), &mut demand);
         match &block.end {
             BlockEnd::Return(values, _) => {
                 let &last = values.last()?;
@@ -118,33 +194,15 @@ pub(crate) fn narrowed_body<'db>(
                 {
                     return None;
                 }
-                let operand = ctx.operand(last)?;
-                if operand.ty == wide {
-                    return None;
-                }
-                exits.push((id, operand));
+                exits.push(Exit::from_value(&ctx, id, last, signed.as_ref())?);
             }
             BlockEnd::Goto(..) | BlockEnd::Match { .. } => {}
             BlockEnd::Panic(_) | BlockEnd::NotSet => return None,
         }
     }
-    let ranges = exits.iter().map(|(_, x)| x.bounds);
-    // Even the entire u128 interval strictly refines a field element.
-    let bounds = if wide == ctx.felt252 {
-        Interval::hull(ranges)?
-    } else {
-        Interval::merge(ranges, ctx.unsigned_interval(wide)?)?
-    };
-    let first = exits.first()?.1.ty;
-    let ty = if exits.iter().all(|(_, x)| x.ty == first) {
-        first
-    } else {
-        bounded_int_ty(db, bounds.lo.into(), bounds.hi.into())
-    };
-    if ctx.unsigned_interval(ty)? != bounds {
-        return None;
-    }
-    for (id, operand) in exits {
+    let ty = Exit::common_type(&ctx, wide, &exits)?;
+    for operand in exits {
+        let id = operand.id;
         let block = &mut body.blocks[id];
         let BlockEnd::Return(values, location) = &mut block.end else { return None };
         let location = *location;
@@ -155,7 +213,7 @@ pub(crate) fn narrowed_body<'db>(
                 let stmt = if let Some(src) = source {
                     merge::upcast(&ctx, src, ty, var_id)
                 } else {
-                    let value = ConstValue::Int(operand.bounds.lo.into(), ty).intern(db);
+                    let value = ConstValue::Int(operand.lo.clone(), ty).intern(db);
                     Statement::Const(StatementConst::new_flat(value, var_id))
                 };
                 block.statements.push(stmt);

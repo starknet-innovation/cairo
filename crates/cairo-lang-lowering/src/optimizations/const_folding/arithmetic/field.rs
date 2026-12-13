@@ -21,8 +21,9 @@ impl<'db> Fields<'db> {
         ctx: &mut ConstFoldingContext<'db, '_>,
         call: &StatementCall<'db>,
         demand: &mut Demand,
+        signed: Option<&mut super::signed::Witnesses<'db>>,
     ) -> Option<()> {
-        if let Some((out, narrow, code)) = super::returns::plan(ctx, call) {
+        if let Some((out, narrow, code)) = super::returns::plan(ctx, call, signed) {
             self.plans.insert(out, (narrow, code));
             return Some(());
         }

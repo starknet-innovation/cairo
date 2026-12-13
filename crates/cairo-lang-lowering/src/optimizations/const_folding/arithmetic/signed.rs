@@ -43,12 +43,12 @@ impl<'db> Witnesses<'db> {
             return;
         }
         let source = call.inputs[0];
-        let Some((arg, range)) = self
-            .0
-            .get(&source.var_id)
-            .copied()
-            .or_else(|| Some((source, primitive(ctx, ctx.variables[source.var_id].ty)?)))
-        else {
+        let Some((arg, range)) = self.0.get(&source.var_id).copied().or_else(|| {
+            Some((
+                source,
+                ctx.libfunc_info.signed_interval(ctx.db, ctx.variables[source.var_id].ty)?,
+            ))
+        }) else {
             return;
         };
         if dest.includes(range) {

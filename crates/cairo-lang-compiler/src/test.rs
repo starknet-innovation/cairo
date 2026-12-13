@@ -1181,3 +1181,36 @@ fn forward_decoder_exits_with_separate_success_and_failure_cursors() {
     "};
     assert!(compile(pinned).contains("::read@"));
 }
+
+#[test]
+fn signed_return_bounds_require_every_exit_and_demand() {
+    use cairo_lang_lowering::db::set_parameter_specialization;
+    use cairo_lang_lowering::optimizations::OptimizationTarget;
+
+    use crate::compile_prepared_db_program;
+    let mut db = RootDatabase::builder().detect_corelib().build().unwrap();
+    let src = "pub fn both(a:i16,b:i32,x:i16,p:bool)->(i128,i128) {
+        let v=pick(a,b,p); let y:i128=x.into(); (v,v*y+y)
+    }
+    #[inline(never)]
+    fn pick(a:i16,b:i32,p:bool)->i128 {
+        if p {return a.into();} b.into()
+    }";
+    let arity = |db: &RootDatabase, src: &str| {
+        let id = setup_test_crate(db, src);
+        let p = compile_prepared_db_program(db, vec![id], Default::default()).unwrap();
+        (p.funcs[0].params.len(), p.funcs[1].params.len())
+    };
+    assert_eq!(arity(&db, src), (4, 3));
+    let wide = src.replace("b:i32", "b:i128").replace("b.into()", "b");
+    assert_eq!(arity(&db, &wide), (5, 3));
+    set_parameter_specialization(&mut db, false);
+    assert_eq!(arity(&db, src), (5, 3));
+    set_parameter_specialization(&mut db, true);
+    for op in ["upcast", "bounded_int_mul", "bounded_int_add"] {
+        OptimizationTarget::from_allowed(|n| n != op).install(&mut db);
+        assert_eq!(arity(&db, src), (5, 3));
+    }
+    OptimizationTarget::SIERRA.install(&mut db);
+    assert_eq!(arity(&db, src), (4, 3));
+}

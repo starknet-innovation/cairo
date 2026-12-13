@@ -453,7 +453,7 @@ fn observe<'db>(
                 }
             }
             Statement::Call(c) => {
-                fields.plan(ctx, c, demand);
+                fields.plan(ctx, c, demand, signed.as_deref_mut());
             }
             _ => {}
         }
