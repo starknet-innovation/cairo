@@ -1,6 +1,8 @@
 //! Accumulate two unsigned limbs independently. The low split supplies
-//! the entire carry (possibly greater than one). A single high split
-//! then decides whether the mathematical sum fits the original u256.
+//! the entire carry (or the complement of the borrow). A single high
+//! split then decides whether the mathematical result fits a u256.
+use std::cell::OnceCell;
+
 use cairo_lang_defs::ids::{ModuleItemId, NamedLanguageElementId};
 use cairo_lang_filesystem::ids::SmolStrId;
 use cairo_lang_semantic::corelib::{self, CorelibSemantic};
@@ -15,6 +17,7 @@ use cairo_lang_semantic::{
 };
 use cairo_lang_utils::Intern;
 use cairo_lang_utils::unordered_hash_map::UnorderedHashMap;
+use num_bigint::BigInt;
 use salsa::Database;
 
 use super::{Node, Target, wide};
@@ -32,31 +35,45 @@ use crate::{
     StatementStructDestructure, VarRemapping, VarUsage, Variable, VariableId,
 };
 
-/// Bind to the actual core implementation. A user Add<u256> is not
-/// required to calculate a sum, to be pure, or to panic on overflow.
-fn canonical<'db>(db: &'db dyn Database, f: FunctionId<'db>) -> bool {
-    let FunctionLongId::Semantic(id) = f.long(db) else { return false };
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Sum,
+    Debit,
+}
+
+/// Bind to the actual core implementation. User operators need not
+/// calculate the corresponding result, be pure or panic on overflow.
+fn canonical<'db>(db: &'db dyn Database, f: FunctionId<'db>) -> Option<Kind> {
+    let FunctionLongId::Semantic(id) = f.long(db) else { return None };
     let concrete = id.get_concrete(db);
     let GenericFunctionId::Impl(ImplGenericFunctionId { impl_id, function }) =
         concrete.generic_function
     else {
-        return false;
+        return None;
     };
-    if function != db.core_info().add_fn || !concrete.generic_args.is_empty() {
-        return false;
+    if !concrete.generic_args.is_empty() {
+        return None;
     }
-    let ImplLongId::Concrete(imp) = impl_id.long(db) else { return false };
-    let module = ModuleHelper::core(db).submodule("integer");
-    let Ok(Some(ModuleItemId::Impl(expected))) =
-        db.module_item_by_name(module.id, SmolStrId::from(db, "U256Add"))
-    else {
-        return false;
+    let (kind, name) = if function == db.core_info().add_fn {
+        (Kind::Sum, "U256Add")
+    } else if function == db.core_info().sub_fn {
+        (Kind::Debit, "U256Sub")
+    } else {
+        return None;
     };
-    imp.impl_def_id(db) == expected && imp.long(db).generic_args.is_empty()
+    let ImplLongId::Concrete(imp) = impl_id.long(db) else { return None };
+    let module = ModuleHelper::core(db).submodule("integer");
+    let Some(ModuleItemId::Impl(expected)) =
+        db.module_item_by_name(module.id, SmolStrId::from(db, name)).ok()?
+    else {
+        return None;
+    };
+    (imp.impl_def_id(db) == expected && imp.long(db).generic_args.is_empty()).then_some(kind)
 }
 
 struct Wrapper<'db> {
-    add: FunctionId<'db>,
+    kind: Kind,
+    function: FunctionId<'db>,
     expect: FunctionId<'db>,
     message: ConstValueId<'db>,
     option: TypeId<'db>,
@@ -110,7 +127,7 @@ fn forwarded<'db>(
 
 /// Preserve the installed corelib's exact expect specialization and
 /// message. Fail closed when the wrapper no longer has this shape.
-fn wrapper<'db>(db: &'db dyn Database, f: FunctionId<'db>) -> Option<Wrapper<'db>> {
+fn wrapper<'db>(db: &'db dyn Database, f: FunctionId<'db>, kind: Kind) -> Option<Wrapper<'db>> {
     let info = db.core_info();
     let TypeLongId::Concrete(ConcreteTypeId::Struct(word)) = info.u256.long(db) else {
         return None;
@@ -151,12 +168,16 @@ fn wrapper<'db>(db: &'db dyn Database, f: FunctionId<'db>) -> Option<Wrapper<'db
     }
     let core = ModuleHelper::core(db);
     let integer = core.submodule("integer");
-    let Some(ModuleItemId::FreeFunction(add)) =
-        db.module_item_by_name(integer.id, SmolStrId::from(db, "u256_checked_add")).ok()?
+    let name = match kind {
+        Kind::Sum => "u256_checked_add",
+        Kind::Debit => "u256_checked_sub",
+    };
+    let Some(ModuleItemId::FreeFunction(operation)) =
+        db.module_item_by_name(integer.id, SmolStrId::from(db, name)).ok()?
     else {
         return None;
     };
-    if checked.function != GenericFunctionId::Free(add).concretize(db, vec![]).lowered(db) {
+    if checked.function != GenericFunctionId::Free(operation).concretize(db, vec![]).lowered(db) {
         return None;
     }
     let FunctionLongId::Semantic(id) = expect.function.long(db) else { return None };
@@ -184,7 +205,8 @@ fn wrapper<'db>(db: &'db dyn Database, f: FunctionId<'db>) -> Option<Wrapper<'db
     Some(Wrapper {
         success: forwarded(body, ok, true)?,
         failure: forwarded(body, err, false)?,
-        add: f,
+        kind,
+        function: f,
         expect: expect.function,
         message: msg.value,
         option: body.variables[*opt].ty,
@@ -217,7 +239,7 @@ fn region<'db>(
     let mut closed = 0;
     let mut error = None;
     while let Some(call) = call_at(lowered, block) {
-        if call.function != wrapper.add || uses.use_count(call.outputs[0]) != 1 {
+        if call.function != wrapper.function || uses.use_count(call.outputs[0]) != 1 {
             break;
         }
         let BlockEnd::Match { info: MatchInfo::Enum(end) } = &lowered.blocks[block].end else {
@@ -257,6 +279,11 @@ fn region<'db>(
         }
         let inputs = [call.inputs[0], call.inputs[1]];
         let deps = inputs.map(|i| producers.get(&i.var_id).copied());
+        // Only a left spine has monotone debit semantics. A debit on
+        // the right can underflow even when the final result fits.
+        if wrapper.kind == Kind::Debit && deps != [nodes.len().checked_sub(1), None] {
+            break;
+        }
         let [left, right] = deps.map(|d| d.map_or(1, |i| nodes[i].width));
         // Each limb sum is bounded by w * (2^128 - 1) for w leaves.
         // The carry is strictly below w, so even the adjusted high sum
@@ -429,22 +456,53 @@ impl<'db> Emitter<'db, '_> {
         output
     }
 
+    fn offset(&mut self, b: BlockId, value: BigInt) -> VarUsage<'db> {
+        let ty = self.db.core_info().felt252;
+        let dst = self.fresh(ty);
+        let literal = ConstValue::Int(value, ty).intern(self.db);
+        self.lowered.blocks[b]
+            .statements
+            .push(Statement::Const(StatementConst::new_flat(literal, dst.var_id)));
+        dst
+    }
+
     fn emit(&mut self, nodes: &[Node<'db>], wrapper: &Wrapper<'db>) {
         let start = nodes[0].block;
         let last = nodes[nodes.len() - 1].block;
         self.lowered.blocks[start].statements.pop();
         let mut values = Vec::<[VarUsage<'db>; 2]>::with_capacity(nodes.len());
         let mut seen = UnorderedHashMap::<_, _>::default();
-        for node in nodes {
+        let mut limbs = |this: &mut Self, x: VarUsage<'db>| {
+            *seen.entry(x.var_id).or_insert_with(|| this.limbs(start, x))
+        };
+        let debit = (wrapper.kind == Kind::Debit).then(|| limbs(self, nodes[0].inputs[0]));
+        if debit.is_some() {
+            // Sum the subtrahends alone, using the first as the initial debt.
+            values.push(limbs(self, nodes[0].inputs[1]));
+        }
+        for node in &nodes[values.len()..] {
             let [a, b] = [0, 1].map(|i| match node.deps[i] {
                 Some(k) => values[k],
-                None => *seen
-                    .entry(node.inputs[i].var_id)
-                    .or_insert_with(|| self.limbs(start, node.inputs[i])),
+                None => limbs(self, node.inputs[i]),
             });
             values.push([0, 1].map(|i| self.field(start, self.add, vec![a[i], b[i]])));
         }
         let [low, high] = values[nodes.len() - 1];
+        // For n <= 256 debits and R = 2^128, B and C are the sums
+        // of the low and high debit limbs. Each is <= n(R-1).
+        // 0 <= a.low + nR - B < (n+1)R < PRIME, so the split
+        // gives exactly qR + r with 0 <= q <= n and borrow n-q.
+        let correction = debit.map(|[a, h]| {
+            let sub =
+                ModuleHelper::core(self.db).function_id("felt252_sub", vec![]).lowered(self.db);
+            let bias = self.offset(start, BigInt::from(nodes.len()) << 128);
+            let shifted = self.field(start, self.add, vec![a, bias]);
+            let adjusted = self.field(start, sub, vec![shifted, low]);
+            let count = self.offset(start, BigInt::from(nodes.len()));
+            let cost = self.field(start, self.add, vec![high, count]);
+            (adjusted, h, cost, sub)
+        });
+        let low = correction.map_or(low, |(v, ..)| v);
         let Branches { narrow: (small, one), wide: (large, q, r) } = self.split(start, low);
         let core = self.db.core_info();
         let zero = self.fresh(core.u128);
@@ -458,7 +516,14 @@ impl<'db> Emitter<'db, '_> {
         self.jump(small, join, [(lo, one), (carry, zero)]);
         self.jump(large, join, [(lo, r), (carry, q)]);
         let inc = self.field(join, self.lift, vec![carry]);
-        let total = self.field(join, self.add, vec![high, inc]);
+        let high = correction.map_or(high, |(_, h, ..)| h);
+        let mut total = self.field(join, self.add, vec![high, inc]);
+        if let Some((_, _, cost, sub)) = correction {
+            // T = a.high + q - (C+n) lies in [-nR, R-1]. Negative
+            // values encode above R since PRIME - nR > R. Thus the
+            // high split accepts iff a covers every debit prefix.
+            total = self.field(join, sub, vec![total, cost]);
+        }
         let Branches { narrow: (ok, hi), wide: (err, _, _) } = self.split(join, total);
         let some = self.option(
             ok,
@@ -497,27 +562,38 @@ pub(crate) fn fold<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>) {
         .iter()
         .filter_map(|(b, _)| {
             let call = call_at(lowered, b)?;
-            (lowered.variables[call.inputs[0].var_id].ty == db.core_info().u256
-                && canonical(db, call.function))
-            .then_some((b, call.function))
+            if lowered.variables[call.inputs[0].var_id].ty != db.core_info().u256 {
+                return None;
+            }
+            Some((b, call.function, canonical(db, call.function)?))
         })
         .collect::<Vec<_>>();
     if starts.len() < 3 {
         return;
     }
-    let Some(wrapper) = wrapper(db, starts[0].1) else { return };
+    let (sum, debit) = (OnceCell::new(), OnceCell::new());
     let uses = UseSites::analyze(lowered);
     let preds = compute_predecessor_counts(lowered);
     let defs = DefSiteAnalysis::analyze(lowered);
     let mut covered = vec![false; lowered.blocks.len()];
     let mut proposed = lowered.clone();
     let mut changed = false;
-    for (start, _) in starts {
+    for (start, f, kind) in starts {
         if covered[start.0] {
             continue;
         }
-        let nodes = region(lowered, start, &wrapper, &preds, &uses);
-        if !Target::get(db).prefers_word_sum(nodes.len()) {
+        let cache = match kind {
+            Kind::Sum => &sum,
+            Kind::Debit => &debit,
+        };
+        let Some(wrapper) = cache.get_or_init(|| wrapper(db, f, kind)) else { continue };
+        let nodes = region(lowered, start, wrapper, &preds, &uses);
+        let target = Target::get(db);
+        let profitable = match kind {
+            Kind::Sum => target.prefers_word_sum(nodes.len()),
+            Kind::Debit => target.prefers_word_debit(nodes.len()),
+        };
+        if !profitable {
             continue;
         }
         for node in &nodes {
@@ -530,7 +606,7 @@ pub(crate) fn fold<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>) {
         let lift = core.submodule("integer").function_id("u128_to_felt252", vec![]).lowered(db);
         let add = core.function_id("felt252_add", vec![]).lowered(db);
         Emitter { db, lowered: &mut proposed, location: nodes[0].location, lift, add }
-            .emit(&nodes, &wrapper);
+            .emit(&nodes, wrapper);
         changed = true;
     }
     if changed {

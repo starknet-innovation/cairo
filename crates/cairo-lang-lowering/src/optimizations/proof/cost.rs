@@ -19,6 +19,8 @@ pub struct OptimizationTarget {
     pub fold_pedersen: bool,
     /// All existing libfuncs used for an exact u128 sum in the field.
     pub field_sum: bool,
+    /// Additional operations for the shifted low limb and signed high difference.
+    pub field_debit: bool,
     /// Upper bound on extra steps for a deferred operation and its operands.
     pub max_materializations: u32,
 }
@@ -37,6 +39,7 @@ impl OptimizationTarget {
         upcast: true,
         fold_pedersen: true,
         field_sum: true,
+        field_debit: true,
         max_materializations: 2,
     };
 
@@ -56,6 +59,7 @@ impl OptimizationTarget {
             field_sum: allows("u128_to_felt252")
                 && allows("felt252_add")
                 && allows("u128s_from_felt252"),
+            field_debit: allows("felt252_sub") && allows("const_as_immediate"),
             ..Self::SIERRA
         }
     }
@@ -124,6 +128,13 @@ impl OptimizationTarget {
             && (2 * n + 1) * u128::from(self.max_materializations) + 4 <= 6 * n
     }
 
+    /// The debit plan uses up to four checks on success vs at least
+    /// two per subtraction. Restrict it to Sierra-like materialization
+    /// costs. This resource guard does not price early failures.
+    pub(crate) fn prefers_word_debit(self, count: usize) -> bool {
+        self.field_sum && self.field_debit && self.max_materializations <= 2 && count >= 3
+    }
+
     /// Limit the witnesses exposed to consumers before they can depend on
     /// virtual SSA values. One downcast can expose only one arm. Break ties
     /// in favor of the low arm. Dead witnesses are pruned after planning.
@@ -157,22 +168,26 @@ mod tests {
 
     #[test]
     fn field_sums_require_all_operations_and_cover_the_slow_branch() {
-        for bits in 0..8 {
+        for bits in 0..32 {
             let target = OptimizationTarget::from_allowed(|name| match name {
                 "u128_to_felt252" => bits & 1 != 0,
                 "felt252_add" => bits & 2 != 0,
                 "u128s_from_felt252" => bits & 4 != 0,
+                "felt252_sub" => bits & 8 != 0,
+                "const_as_immediate" => bits & 16 != 0,
                 _ => false,
             });
             for n in 0..=16 {
-                assert_eq!(target.prefers_field_sum(n), bits == 7 && n >= 9);
-                assert_eq!(target.prefers_word_sum(n), bits == 7 && n >= 3);
+                assert_eq!(target.prefers_field_sum(n), bits & 7 == 7 && n >= 9);
+                assert_eq!(target.prefers_word_sum(n), bits & 7 == 7 && n >= 3);
+                assert_eq!(target.prefers_word_debit(n), bits == 31 && n >= 3);
             }
         }
         let expensive =
             OptimizationTarget { max_materializations: 3, ..OptimizationTarget::SIERRA };
         assert!(!expensive.prefers_field_sum(usize::MAX));
         assert!(!expensive.prefers_word_sum(usize::MAX));
+        assert!(!expensive.prefers_word_debit(usize::MAX));
     }
 
     #[test]

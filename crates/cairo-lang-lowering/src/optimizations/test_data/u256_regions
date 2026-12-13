@@ -466,3 +466,299 @@ Statements:
   (v20: core::panics::PanicResult::<(core::integer::u256,)>) <- PanicResult::Err(v6)
 End:
   Return(v20)
+
+//! > ==========================================================================
+
+//! > Three sequential u256 debits.
+
+//! > test_runner_name
+test_multiword
+
+//! > cairo_code
+#[target_function]
+fn debit(a: u256, b: u256, c: u256, d: u256) -> u256 {
+    a - b - c - d
+}
+
+//! > semantic_diagnostics
+
+//! > lowering_diagnostics
+
+//! > before
+Parameters: v0: core::integer::u256, v1: core::integer::u256, v2: core::integer::u256, v3: core::integer::u256
+blk0 (root):
+Statements:
+  (v4: core::panics::PanicResult::<(core::integer::u256,)>) <- core::integer::U256Sub::sub(v0, v1)
+End:
+  Match(match_enum(v4) {
+    PanicResult::Ok(v5) => blk1,
+    PanicResult::Err(v6) => blk6,
+  })
+
+blk1:
+Statements:
+  (v7: core::integer::u256) <- struct_destructure(v5)
+  (v8: core::panics::PanicResult::<(core::integer::u256,)>) <- core::integer::U256Sub::sub(v7, v2)
+End:
+  Match(match_enum(v8) {
+    PanicResult::Ok(v9) => blk2,
+    PanicResult::Err(v10) => blk5,
+  })
+
+blk2:
+Statements:
+  (v11: core::integer::u256) <- struct_destructure(v9)
+  (v12: core::panics::PanicResult::<(core::integer::u256,)>) <- core::integer::U256Sub::sub(v11, v3)
+End:
+  Match(match_enum(v12) {
+    PanicResult::Ok(v13) => blk3,
+    PanicResult::Err(v14) => blk4,
+  })
+
+blk3:
+Statements:
+  (v15: core::integer::u256) <- struct_destructure(v13)
+  (v16: (core::integer::u256,)) <- struct_construct(v15)
+  (v17: core::panics::PanicResult::<(core::integer::u256,)>) <- PanicResult::Ok(v16)
+End:
+  Return(v17)
+
+blk4:
+Statements:
+  (v18: core::panics::PanicResult::<(core::integer::u256,)>) <- PanicResult::Err(v14)
+End:
+  Return(v18)
+
+blk5:
+Statements:
+  (v19: core::panics::PanicResult::<(core::integer::u256,)>) <- PanicResult::Err(v10)
+End:
+  Return(v19)
+
+blk6:
+Statements:
+  (v20: core::panics::PanicResult::<(core::integer::u256,)>) <- PanicResult::Err(v6)
+End:
+  Return(v20)
+
+//! > after
+Parameters: v0: core::integer::u256, v1: core::integer::u256, v2: core::integer::u256, v3: core::integer::u256
+blk0 (root):
+Statements:
+  (v4: core::integer::u128, v5: core::integer::u128) <- struct_destructure(v0)
+  (v6: core::felt252) <- core::integer::u128_to_felt252(v4)
+  (v7: core::felt252) <- core::integer::u128_to_felt252(v5)
+  (v8: core::integer::u128, v9: core::integer::u128) <- struct_destructure(v1)
+  (v10: core::felt252) <- core::integer::u128_to_felt252(v8)
+  (v11: core::felt252) <- core::integer::u128_to_felt252(v9)
+  (v12: core::integer::u128, v13: core::integer::u128) <- struct_destructure(v2)
+  (v14: core::felt252) <- core::integer::u128_to_felt252(v12)
+  (v15: core::felt252) <- core::integer::u128_to_felt252(v13)
+  (v16: core::felt252) <- core::felt252_add(v10, v14)
+  (v17: core::felt252) <- core::felt252_add(v11, v15)
+  (v18: core::integer::u128, v19: core::integer::u128) <- struct_destructure(v3)
+  (v20: core::felt252) <- core::integer::u128_to_felt252(v18)
+  (v21: core::felt252) <- core::integer::u128_to_felt252(v19)
+  (v22: core::felt252) <- core::felt252_add(v16, v20)
+  (v23: core::felt252) <- core::felt252_add(v17, v21)
+  (v24: core::felt252) <- 1020847100762815390390123822295304634368
+  (v25: core::felt252) <- core::felt252_add(v6, v24)
+  (v26: core::felt252) <- core::felt252_sub(v25, v22)
+  (v27: core::felt252) <- 3
+  (v28: core::felt252) <- core::felt252_add(v23, v27)
+End:
+  Match(match core::integer::u128s_from_felt252(v26) {
+    U128sFromFelt252Result::Narrow(v29) => blk1,
+    U128sFromFelt252Result::Wide(v30, v31) => blk2,
+  })
+
+blk1:
+Statements:
+  (v32: core::integer::u128) <- 0
+End:
+  Goto(blk3, {v29 -> v33, v32 -> v34})
+
+blk2:
+Statements:
+End:
+  Goto(blk3, {v31 -> v33, v30 -> v34})
+
+blk3:
+Statements:
+  (v35: core::felt252) <- core::integer::u128_to_felt252(v34)
+  (v36: core::felt252) <- core::felt252_add(v7, v35)
+  (v37: core::felt252) <- core::felt252_sub(v36, v28)
+End:
+  Match(match core::integer::u128s_from_felt252(v37) {
+    U128sFromFelt252Result::Narrow(v38) => blk4,
+    U128sFromFelt252Result::Wide(v39, v40) => blk5,
+  })
+
+blk4:
+Statements:
+  (v41: core::integer::u256) <- struct_construct(v33, v38)
+  (v42: core::option::Option::<core::integer::u256>) <- Option::Some(v41)
+End:
+  Goto(blk6, {v42 -> v43})
+
+blk5:
+Statements:
+  (v44: ()) <- struct_construct()
+  (v45: core::option::Option::<core::integer::u256>) <- Option::None(v44)
+End:
+  Goto(blk6, {v45 -> v43})
+
+blk6:
+Statements:
+  (v46: core::felt252) <- 39879774624085075084607933104993585622903
+  (v47: core::panics::PanicResult::<(core::integer::u256,)>) <- core::option::OptionTraitImpl::<core::integer::u256>::expect(v43, v46)
+End:
+  Match(match_enum(v47) {
+    PanicResult::Ok(v48) => blk7,
+    PanicResult::Err(v49) => blk8,
+  })
+
+blk7:
+Statements:
+  (v50: core::integer::u256) <- struct_destructure(v48)
+  (v51: (core::integer::u256,)) <- struct_construct(v50)
+  (v52: core::panics::PanicResult::<(core::integer::u256,)>) <- PanicResult::Ok(v51)
+End:
+  Return(v52)
+
+blk8:
+Statements:
+  (v53: core::panics::PanicResult::<(core::integer::u256,)>) <- PanicResult::Err(v49)
+End:
+  Return(v53)
+
+//! > ==========================================================================
+
+//! > Do not flatten nested subtraction.
+
+//! > test_runner_name
+test_multiword
+
+//! > cairo_code
+#[target_function]
+fn debit(a: u256, b: u256, c: u256, d: u256) -> u256 {
+    a - (b - c) - d
+}
+
+//! > semantic_diagnostics
+
+//! > lowering_diagnostics
+
+//! > before
+Parameters: v0: core::integer::u256, v1: core::integer::u256, v2: core::integer::u256, v3: core::integer::u256
+blk0 (root):
+Statements:
+  (v4: core::panics::PanicResult::<(core::integer::u256,)>) <- core::integer::U256Sub::sub(v1, v2)
+End:
+  Match(match_enum(v4) {
+    PanicResult::Ok(v5) => blk1,
+    PanicResult::Err(v6) => blk6,
+  })
+
+blk1:
+Statements:
+  (v7: core::integer::u256) <- struct_destructure(v5)
+  (v8: core::panics::PanicResult::<(core::integer::u256,)>) <- core::integer::U256Sub::sub(v0, v7)
+End:
+  Match(match_enum(v8) {
+    PanicResult::Ok(v9) => blk2,
+    PanicResult::Err(v10) => blk5,
+  })
+
+blk2:
+Statements:
+  (v11: core::integer::u256) <- struct_destructure(v9)
+  (v12: core::panics::PanicResult::<(core::integer::u256,)>) <- core::integer::U256Sub::sub(v11, v3)
+End:
+  Match(match_enum(v12) {
+    PanicResult::Ok(v13) => blk3,
+    PanicResult::Err(v14) => blk4,
+  })
+
+blk3:
+Statements:
+  (v15: core::integer::u256) <- struct_destructure(v13)
+  (v16: (core::integer::u256,)) <- struct_construct(v15)
+  (v17: core::panics::PanicResult::<(core::integer::u256,)>) <- PanicResult::Ok(v16)
+End:
+  Return(v17)
+
+blk4:
+Statements:
+  (v18: core::panics::PanicResult::<(core::integer::u256,)>) <- PanicResult::Err(v14)
+End:
+  Return(v18)
+
+blk5:
+Statements:
+  (v19: core::panics::PanicResult::<(core::integer::u256,)>) <- PanicResult::Err(v10)
+End:
+  Return(v19)
+
+blk6:
+Statements:
+  (v20: core::panics::PanicResult::<(core::integer::u256,)>) <- PanicResult::Err(v6)
+End:
+  Return(v20)
+
+//! > after
+Parameters: v0: core::integer::u256, v1: core::integer::u256, v2: core::integer::u256, v3: core::integer::u256
+blk0 (root):
+Statements:
+  (v4: core::panics::PanicResult::<(core::integer::u256,)>) <- core::integer::U256Sub::sub(v1, v2)
+End:
+  Match(match_enum(v4) {
+    PanicResult::Ok(v5) => blk1,
+    PanicResult::Err(v6) => blk6,
+  })
+
+blk1:
+Statements:
+  (v7: core::integer::u256) <- struct_destructure(v5)
+  (v8: core::panics::PanicResult::<(core::integer::u256,)>) <- core::integer::U256Sub::sub(v0, v7)
+End:
+  Match(match_enum(v8) {
+    PanicResult::Ok(v9) => blk2,
+    PanicResult::Err(v10) => blk5,
+  })
+
+blk2:
+Statements:
+  (v11: core::integer::u256) <- struct_destructure(v9)
+  (v12: core::panics::PanicResult::<(core::integer::u256,)>) <- core::integer::U256Sub::sub(v11, v3)
+End:
+  Match(match_enum(v12) {
+    PanicResult::Ok(v13) => blk3,
+    PanicResult::Err(v14) => blk4,
+  })
+
+blk3:
+Statements:
+  (v15: core::integer::u256) <- struct_destructure(v13)
+  (v16: (core::integer::u256,)) <- struct_construct(v15)
+  (v17: core::panics::PanicResult::<(core::integer::u256,)>) <- PanicResult::Ok(v16)
+End:
+  Return(v17)
+
+blk4:
+Statements:
+  (v18: core::panics::PanicResult::<(core::integer::u256,)>) <- PanicResult::Err(v14)
+End:
+  Return(v18)
+
+blk5:
+Statements:
+  (v19: core::panics::PanicResult::<(core::integer::u256,)>) <- PanicResult::Err(v10)
+End:
+  Return(v19)
+
+blk6:
+Statements:
+  (v20: core::panics::PanicResult::<(core::integer::u256,)>) <- PanicResult::Err(v6)
+End:
+  Return(v20)
