@@ -1819,6 +1819,36 @@ fn var_info_if_copy<'db>(
     variables[input.var_id].info.copyable.is_ok().then(|| VarInfo::Var(input).into())
 }
 
+/// Effects of a total operation with multiple reusable outputs. Only an
+/// already executed call can be shared. Both families consume builtins,
+/// so this says nothing about moving or speculating a call.
+pub(super) enum ReusableOutputs {
+    QuotientRemainder,
+    Bitwise,
+}
+
+pub(super) fn reusable_outputs<'db>(
+    db: &'db dyn Database,
+    call: &crate::StatementCall<'db>,
+) -> Option<ReusableOutputs> {
+    if call.with_coupon
+        || call.is_specialization_base_call
+        || call.inputs.len() != 2
+        || !matches!(call.outputs.len(), 2 | 3)
+    {
+        return None;
+    }
+    let (func, _) = call.function.get_extern(db)?;
+    let lib = priv_const_folding_info(db);
+    match call.outputs.len() {
+        // A NonZero divisor is already established. Wide division with
+        // linear multiplication guarantees is deliberately excluded.
+        2 if lib.div_rem_fns.contains(&func) => Some(ReusableOutputs::QuotientRemainder),
+        3 if lib.bitwise_fns.contains(&func) => Some(ReusableOutputs::Bitwise),
+        _ => None,
+    }
+}
+
 /// Internal query for the libfuncs information required for const folding.
 #[salsa::tracked(returns(ref))]
 fn priv_const_folding_info<'db>(
@@ -1856,6 +1886,8 @@ pub struct ConstFoldingLibfuncInfo<'db> {
     wide_mul_fns: OrderedHashSet<ExternFunctionId<'db>>,
     /// The set of functions to divide and get the remainder of integers.
     div_rem_fns: OrderedHashSet<ExternFunctionId<'db>>,
+    /// Total operations producing the ordered (AND, XOR, OR) triple.
+    bitwise_fns: OrderedHashSet<ExternFunctionId<'db>>,
     /// The `bounded_int_add` libfunc.
     bounded_int_add: ExternFunctionId<'db>,
     /// The `bounded_int_mul` libfunc.
@@ -2007,6 +2039,10 @@ impl<'db> ConstFoldingLibfuncInfo<'db> {
             isub_fns,
             wide_mul_fns,
             div_rem_fns,
+            bitwise_fns: ["u8_bitwise", "u16_bitwise", "u32_bitwise", "u64_bitwise", "bitwise"]
+                .map(|name| integer_module.extern_function_id(name))
+                .into_iter()
+                .collect(),
             bounded_int_mul: bounded_int_module.extern_function_id("bounded_int_mul"),
             bounded_int_add: bounded_int_module.extern_function_id("bounded_int_add"),
             bounded_int_sub: bounded_int_module.extern_function_id("bounded_int_sub"),

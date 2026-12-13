@@ -1,0 +1,109 @@
+//! > Reuse quotient and remainder with an established nonzero divisor.
+
+//! > test_runner_name
+test_scalar_reuse
+
+//! > cairo_code
+#[target_function]
+fn evaluate(x: u32, y: NonZero<u32>) -> (u32, u32) {
+    let (q, _) = core::integer::u32_safe_divmod(x, y);
+    let (_, r) = core::integer::u32_safe_divmod(x, y);
+    (q, r)
+}
+
+//! > semantic_diagnostics
+
+//! > lowering_diagnostics
+
+//! > before
+Parameters: v0: core::integer::u32, v1: core::zeroable::NonZero::<core::integer::u32>
+blk0 (root):
+Statements:
+  (v2: core::integer::u32, v3: core::integer::u32) <- core::integer::u32_safe_divmod(v0, v1)
+  (v4: core::integer::u32, v5: core::integer::u32) <- core::integer::u32_safe_divmod(v0, v1)
+  (v6: (core::integer::u32, core::integer::u32)) <- struct_construct(v2, v5)
+End:
+  Return(v6)
+
+//! > after
+Parameters: v0: core::integer::u32, v1: core::zeroable::NonZero::<core::integer::u32>
+blk0 (root):
+Statements:
+  (v2: core::integer::u32, v3: core::integer::u32) <- core::integer::u32_safe_divmod(v0, v1)
+  (v6: (core::integer::u32, core::integer::u32)) <- struct_construct(v2, v3)
+End:
+  Return(v6)
+
+//! > ==========================================================================
+
+//! > Reuse commuted AND, XOR and OR in their original positions.
+
+//! > test_runner_name
+test_scalar_reuse
+
+//! > cairo_code
+#[target_function]
+fn evaluate(x: u32, y: u32) -> (u32, u32, u32) {
+    (x & y, y ^ x, x | y)
+}
+
+//! > semantic_diagnostics
+
+//! > lowering_diagnostics
+
+//! > before
+Parameters: v0: core::integer::u32, v1: core::integer::u32
+blk0 (root):
+Statements:
+  (v2: core::integer::u32, v3: core::integer::u32, v4: core::integer::u32) <- core::integer::u32_bitwise(v0, v1)
+  (v5: core::integer::u32, v6: core::integer::u32, v7: core::integer::u32) <- core::integer::u32_bitwise(v1, v0)
+  (v8: core::integer::u32, v9: core::integer::u32, v10: core::integer::u32) <- core::integer::u32_bitwise(v0, v1)
+  (v11: (core::integer::u32, core::integer::u32, core::integer::u32)) <- struct_construct(v2, v6, v10)
+End:
+  Return(v11)
+
+//! > after
+Parameters: v0: core::integer::u32, v1: core::integer::u32
+blk0 (root):
+Statements:
+  (v2: core::integer::u32, v3: core::integer::u32, v4: core::integer::u32) <- core::integer::u32_bitwise(v0, v1)
+  (v11: (core::integer::u32, core::integer::u32, core::integer::u32)) <- struct_construct(v2, v3, v4)
+End:
+  Return(v11)
+
+//! > ==========================================================================
+
+//! > Keep distinct operands.
+
+//! > test_runner_name
+test_scalar_reuse
+
+//! > cairo_code
+#[target_function]
+fn evaluate(x: u64, y: u64, z: u64) -> (u64, u64) {
+    (x & y, z ^ x)
+}
+
+//! > semantic_diagnostics
+
+//! > lowering_diagnostics
+
+//! > before
+Parameters: v0: core::integer::u64, v1: core::integer::u64, v2: core::integer::u64
+blk0 (root):
+Statements:
+  (v3: core::integer::u64, v4: core::integer::u64, v5: core::integer::u64) <- core::integer::u64_bitwise(v0, v1)
+  (v6: core::integer::u64, v7: core::integer::u64, v8: core::integer::u64) <- core::integer::u64_bitwise(v2, v0)
+  (v9: (core::integer::u64, core::integer::u64)) <- struct_construct(v3, v7)
+End:
+  Return(v9)
+
+//! > after
+Parameters: v0: core::integer::u64, v1: core::integer::u64, v2: core::integer::u64
+blk0 (root):
+Statements:
+  (v3: core::integer::u64, v4: core::integer::u64, v5: core::integer::u64) <- core::integer::u64_bitwise(v0, v1)
+  (v6: core::integer::u64, v7: core::integer::u64, v8: core::integer::u64) <- core::integer::u64_bitwise(v2, v0)
+  (v9: (core::integer::u64, core::integer::u64)) <- struct_construct(v3, v7)
+End:
+  Return(v9)

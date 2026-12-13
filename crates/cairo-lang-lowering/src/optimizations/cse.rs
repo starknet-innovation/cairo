@@ -9,8 +9,10 @@ use cairo_lang_semantic::{ConcreteVariant, TypeId};
 use cairo_lang_utils::unordered_hash_map::{Entry, UnorderedHashMap};
 use cairo_lang_utils::unordered_hash_set::UnorderedHashSet;
 use itertools::Itertools;
+use salsa::Database;
 
 use super::config::{KeyDerivations, Scalar};
+use super::const_folding::{ReusableOutputs, reusable_outputs};
 use crate::ids::FunctionId;
 use crate::optimizations::var_renamer::VarRenamer;
 use crate::utils::RebuilderEx;
@@ -33,6 +35,8 @@ enum ExpressionKey<'db> {
     Desnap(VariableId),
     /// Ordered key derivation before implicit builtin threading.
     Derivation(FunctionId<'db>, VariableId, Option<VariableId>),
+    /// Include the full concrete identity, including bounded integer types.
+    MultiResult(FunctionId<'db>, [VariableId; 2]),
     /// A pure function call with given function and inputs.
     PureCall(Scalar<'db>, [VariableId; 2]),
 }
@@ -83,6 +87,7 @@ impl<'db> CseContext<'db> {
     fn process_statement(
         &mut self,
         stmt: &Statement<'db>,
+        db: Option<&'db dyn Database>,
         reusable: &[Scalar<'db>],
         derivations: Option<&KeyDerivations<'db>>,
     ) -> bool {
@@ -146,6 +151,13 @@ impl<'db> CseContext<'db> {
                     _ => return false,
                 }
             }
+            Statement::Call(s) if let Some(op) = db.and_then(|db| reusable_outputs(db, s)) => {
+                let mut args = [0, 1].map(|i| self.resolve_var(s.inputs[i].var_id));
+                if matches!(op, ReusableOutputs::Bitwise) && args[0].index() > args[1].index() {
+                    args.swap(0, 1);
+                }
+                ExpressionKey::MultiResult(s.function, args)
+            }
             Statement::Call(s) => {
                 let Some(op) = Scalar::classify(s, reusable) else { return false };
                 let args = [0, 1].map(|i| self.resolve_var(s.inputs[i].var_id));
@@ -201,11 +213,12 @@ impl<'db> CseContext<'db> {
 ///
 /// Blocks must be ordered topologically for the execution to be valid.
 pub fn cse<'db>(lowered: &mut Lowered<'db>) {
-    cse_with_calls(lowered, &[], None);
+    cse_with_calls(lowered, None, &[], None);
 }
 
 pub(super) fn cse_with_calls<'db>(
     lowered: &mut Lowered<'db>,
+    db: Option<&'db dyn Database>,
     reusable: &[Scalar<'db>],
     derivations: Option<&KeyDerivations<'db>>,
 ) {
@@ -220,7 +233,7 @@ pub(super) fn cse_with_calls<'db>(
         ctx.expression_map = block_expression_map
             .remove(&block_id)
             .unwrap_or_else(|| panic!("{block_id:?} expressions were not prepared"));
-        block.statements.retain(|stmt| !ctx.process_statement(stmt, reusable, derivations));
+        block.statements.retain(|stmt| !ctx.process_statement(stmt, db, reusable, derivations));
         match &block.end {
             // No following blocks, no need to propagate expressions.
             BlockEnd::NotSet | BlockEnd::Return(..) | BlockEnd::Panic(..) => {}

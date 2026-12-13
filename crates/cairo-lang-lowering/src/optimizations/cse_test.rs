@@ -24,7 +24,7 @@ fn test_cse(
 cairo_lang_test_utils::test_file_test!(
     scalar_reuse,
     "src/optimizations/test_data",
-    { scalar_reuse: "scalar_reuse", },
+    { scalar_reuse: "scalar_reuse", vector_reuse: "vector_reuse", },
     test_scalar_reuse
 );
 

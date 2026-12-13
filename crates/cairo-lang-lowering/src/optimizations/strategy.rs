@@ -122,7 +122,7 @@ impl<'db> ApplyOptimization<'db> for OptimizationPhase<'db> {
                 super::const_folding::arithmetic::lanes::fold(db, function, lowered);
             }
             OptimizationPhase::Cse => {
-                cse_with_calls(lowered, reusable_binary(db), Some(key_derivations(db)))
+                cse_with_calls(lowered, Some(db), reusable_binary(db), Some(key_derivations(db)))
             }
             OptimizationPhase::EarlyUnsafePanic => early_unsafe_panic(db, lowered),
             OptimizationPhase::DedupBlocks => dedup_blocks(lowered),
