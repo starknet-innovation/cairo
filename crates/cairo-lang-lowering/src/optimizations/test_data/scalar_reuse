@@ -42,3 +42,86 @@ End:
   Return(v7)
 
 //! > lowering_diagnostics
+
+//! > ==========================================================================
+
+//! > Remap scalar results at a join and keep subtraction ordered.
+
+//! > test_runner_name
+test_scalar_reuse
+
+//! > cairo_code
+#[target_function]
+fn foo(x: felt252, y: felt252, z: felt252, flag: bool) -> (felt252, felt252, felt252, felt252) {
+    let (a, product) = if flag {
+        (x, x * z)
+    } else {
+        (y, z * y)
+    };
+    (product, z * a, a - z, z - a)
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::felt252, v1: core::felt252, v2: core::felt252, v3: core::bool
+blk0 (root):
+Statements:
+End:
+  Match(match_enum(v3) {
+    bool::False(v4) => blk1,
+    bool::True(v5) => blk2,
+  })
+
+blk1:
+Statements:
+  (v6: core::felt252) <- core::felt252_mul(v2, v1)
+End:
+  Goto(blk3, {v1 -> v7, v6 -> v8})
+
+blk2:
+Statements:
+  (v9: core::felt252) <- core::felt252_mul(v0, v2)
+End:
+  Goto(blk3, {v0 -> v7, v9 -> v8})
+
+blk3:
+Statements:
+  (v10: core::felt252) <- core::felt252_mul(v2, v7)
+  (v11: core::felt252) <- core::felt252_sub(v7, v2)
+  (v12: core::felt252) <- core::felt252_sub(v2, v7)
+  (v13: (core::felt252, core::felt252, core::felt252, core::felt252)) <- struct_construct(v8, v10, v11, v12)
+End:
+  Return(v13)
+
+//! > after
+Parameters: v0: core::felt252, v1: core::felt252, v2: core::felt252, v3: core::bool
+blk0 (root):
+Statements:
+End:
+  Match(match_enum(v3) {
+    bool::False(v4) => blk1,
+    bool::True(v5) => blk2,
+  })
+
+blk1:
+Statements:
+  (v6: core::felt252) <- core::felt252_mul(v2, v1)
+End:
+  Goto(blk3, {v1 -> v7, v6 -> v8})
+
+blk2:
+Statements:
+  (v9: core::felt252) <- core::felt252_mul(v0, v2)
+End:
+  Goto(blk3, {v0 -> v7, v9 -> v8})
+
+blk3:
+Statements:
+  (v11: core::felt252) <- core::felt252_sub(v7, v2)
+  (v12: core::felt252) <- core::felt252_sub(v2, v7)
+  (v13: (core::felt252, core::felt252, core::felt252, core::felt252)) <- struct_construct(v8, v8, v11, v12)
+End:
+  Return(v13)
+
+//! > lowering_diagnostics

@@ -9,7 +9,7 @@ use cairo_lang_semantic::{ConcreteVariant, TypeId};
 use cairo_lang_utils::unordered_hash_map::{Entry, UnorderedHashMap};
 use itertools::Itertools;
 
-use crate::ids::FunctionId;
+use super::config::Scalar;
 use crate::optimizations::var_renamer::VarRenamer;
 use crate::utils::RebuilderEx;
 use crate::{BlockEnd, BlockId, Lowered, Statement, VariableArena, VariableId};
@@ -30,7 +30,14 @@ enum ExpressionKey<'db> {
     /// A desnap operation with given input.
     Desnap(VariableId),
     /// A pure function call with given function and inputs.
-    PureCall(FunctionId<'db>, Vec<VariableId>),
+    PureCall(Scalar<'db>, [VariableId; 2]),
+}
+
+fn scalar_key(op: Scalar<'_>, mut args: [VariableId; 2]) -> ExpressionKey<'_> {
+    if op.commutative && args[0].index() > args[1].index() {
+        args.swap(0, 1);
+    }
+    ExpressionKey::PureCall(op, args)
 }
 
 /// Context for the CSE optimization pass.
@@ -45,6 +52,8 @@ struct CseContext<'db> {
     /// Separate from `var_replacements` to avoid breaking SSA, as this is added for non-removed
     /// statements as well.
     snapshot_remappings: UnorderedHashMap<VariableId, VariableId>,
+    /// Reverse index for transporting the value of an expression along a goto.
+    scalars: UnorderedHashMap<VariableId, (Scalar<'db>, [VariableId; 2])>,
     /// Arena.
     variables: &'db VariableArena<'db>,
 }
@@ -55,12 +64,13 @@ impl<'db> CseContext<'db> {
             expression_map: UnorderedHashMap::default(),
             var_replacements: UnorderedHashMap::default(),
             snapshot_remappings: UnorderedHashMap::default(),
+            scalars: Default::default(),
             variables,
         }
     }
 
     /// Processes a statement and returns if it should be eliminated.
-    fn process_statement(&mut self, stmt: &Statement<'db>, reusable: &[FunctionId<'db>]) -> bool {
+    fn process_statement(&mut self, stmt: &Statement<'db>, reusable: &[Scalar<'db>]) -> bool {
         let outputs = stmt.outputs();
         if outputs.iter().any(|output| self.variables[*output].info.copyable.is_err())
             || stmt
@@ -88,15 +98,11 @@ impl<'db> CseContext<'db> {
                 ExpressionKey::Snapshot(self.resolve_var(s.input.var_id))
             }
             Statement::Desnap(s) => ExpressionKey::Desnap(self.resolve_var(s.input.var_id)),
-            Statement::Call(s)
-                if !s.with_coupon
-                    && !s.is_specialization_base_call
-                    && reusable.contains(&s.function) =>
-            {
-                ExpressionKey::PureCall(
-                    s.function,
-                    s.inputs.iter().map(|usage| self.resolve_var(usage.var_id)).collect(),
-                )
+            Statement::Call(s) => {
+                let Some(op) = Scalar::classify(s, reusable) else { return false };
+                let args = [0, 1].map(|i| self.resolve_var(s.inputs[i].var_id));
+                self.scalars.insert(s.outputs[0], (op, args));
+                scalar_key(op, args)
             }
             _ => return false, // Not optimizable
         };
@@ -110,6 +116,25 @@ impl<'db> CseContext<'db> {
                     .extend(zip(outputs.iter().copied(), entry.get().iter().copied()));
                 true
             }
+        }
+    }
+
+    /// Express branch-local scalar results in the destination's SSA names.
+    /// Intersection at the join below retains only facts true on every edge.
+    fn translate_edge(&mut self, edge: &crate::VarRemapping<'db>) {
+        if edge.is_empty() || self.scalars.is_empty() {
+            return;
+        }
+        let mut names = UnorderedHashMap::<VariableId, VariableId>::default();
+        for (dst, src) in edge.iter() {
+            names.insert(self.resolve_var(src.var_id), *dst);
+        }
+        for (dst, src) in edge.iter() {
+            let Some(&(op, args)) = self.scalars.get(&self.resolve_var(src.var_id)) else {
+                continue;
+            };
+            let mapped = args.map(|v| names.get(&v).copied().unwrap_or(v));
+            self.expression_map.insert(scalar_key(op, mapped), vec![*dst]);
         }
     }
 
@@ -131,7 +156,7 @@ pub fn cse<'db>(lowered: &mut Lowered<'db>) {
     cse_with_calls(lowered, &[]);
 }
 
-pub(super) fn cse_with_calls<'db>(lowered: &mut Lowered<'db>, reusable: &[FunctionId<'db>]) {
+pub(super) fn cse_with_calls<'db>(lowered: &mut Lowered<'db>, reusable: &[Scalar<'db>]) {
     if lowered.blocks.is_empty() {
         return;
     }
@@ -157,25 +182,27 @@ pub(super) fn cse_with_calls<'db>(lowered: &mut Lowered<'db>, reusable: &[Functi
                     );
                 }
             }
-            // TODO(orizi): Use the remapping on the propagated expressions.
-            BlockEnd::Goto(block_id, _remapping) => match block_expression_map.entry(*block_id) {
-                Entry::Vacant(entry) => {
-                    // First time meeting this block, propagate expressions.
-                    entry.insert(std::mem::take(&mut ctx.expression_map));
+            BlockEnd::Goto(block_id, remapping) => {
+                ctx.translate_edge(remapping);
+                match block_expression_map.entry(*block_id) {
+                    Entry::Vacant(entry) => {
+                        // First time meeting this block, propagate expressions.
+                        entry.insert(std::mem::take(&mut ctx.expression_map));
+                    }
+                    Entry::Occupied(mut entry) => {
+                        let e = std::mem::take(entry.get_mut());
+                        // Merge expressions from different `BlockEnd::Goto`s to assure we only
+                        // leave values known by all leading blocks.
+                        entry.insert(e.filter(|k, v| {
+                            if let Some(new_val) = ctx.expression_map.remove(k) {
+                                new_val == *v
+                            } else {
+                                false
+                            }
+                        }));
+                    }
                 }
-                Entry::Occupied(mut entry) => {
-                    let e = std::mem::take(entry.get_mut());
-                    // Merge expressions from different `BlockEnd::Goto`s to assure we only leave
-                    // values known by all leading blocks.
-                    entry.insert(e.filter(|k, v| {
-                        if let Some(new_val) = ctx.expression_map.remove(k) {
-                            new_val == *v
-                        } else {
-                            false
-                        }
-                    }));
-                }
-            },
+            }
         }
     }
     assert!(

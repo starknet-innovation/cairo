@@ -120,16 +120,40 @@ fn default_moveable_functions() -> Vec<String> {
     moveable_functions
 }
 
+/// The only eligible operations are binary, total and free of observable effects.
+/// Operand order is significant unless commutativity is separately established.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, salsa::SalsaValue)]
+pub(super) struct Scalar<'db> {
+    pub function: FunctionId<'db>,
+    pub commutative: bool,
+}
+
+impl<'db> Scalar<'db> {
+    pub fn classify(call: &crate::StatementCall<'db>, policy: &[Self]) -> Option<Self> {
+        if call.with_coupon
+            || call.is_specialization_base_call
+            || call.inputs.len() != 2
+            || call.outputs.len() != 1
+        {
+            return None;
+        }
+        policy.iter().find(|op| op.function == call.function).copied()
+    }
+}
+
 /// Reuse requires a stronger guarantee than motion: a total deterministic scalar
 /// result with no resource, memory or syscall effects. Resolve core functions by
 /// identity and respect the same motion policy used by statement reordering.
 #[salsa::tracked(returns(ref))]
-pub(super) fn reusable_scalars<'db>(db: &'db dyn Database) -> Vec<FunctionId<'db>> {
+pub(super) fn reusable_scalars<'db>(db: &'db dyn Database) -> Vec<Scalar<'db>> {
     let core = ModuleHelper::core(db);
     let movable = db.priv_movable_function_ids();
-    ["felt252_add", "felt252_mul"]
+    ["felt252_add", "felt252_mul", "felt252_sub"]
         .into_iter()
         .filter(|name| movable.contains(&core.extern_function_id(name)))
-        .map(|name| core.function_id(name, vec![]).lowered(db))
+        .map(|name| Scalar {
+            function: core.function_id(name, vec![]).lowered(db),
+            commutative: name != "felt252_sub",
+        })
         .collect()
 }

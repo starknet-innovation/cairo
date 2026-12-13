@@ -38,6 +38,9 @@ fn test_scalar_reuse(
         &[
             OptimizationPhase::ApplyInlining { enable_const_folding: false },
             OptimizationPhase::ReorganizeBlocks,
+            OptimizationPhase::SplitStructs,
+            OptimizationPhase::VariableForwarding,
+            OptimizationPhase::ReorganizeBlocks,
         ],
         &[OptimizationPhase::Cse, OptimizationPhase::Validate],
     )
