@@ -109,7 +109,7 @@ pub(crate) fn narrowed_body<'db>(
         let id = BlockId(i);
         merges.analyze(&mut ctx, &body.blocks, id, &mut demand);
         let block = &body.blocks[id];
-        observe(&mut ctx, &block.statements, &mut fields, &mut demand);
+        observe(&mut ctx, &block.statements, &mut fields, None, &mut demand);
         match &block.end {
             BlockEnd::Return(values, _) => {
                 let &last = values.last()?;

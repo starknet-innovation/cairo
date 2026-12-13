@@ -953,3 +953,36 @@ fn fuse_only_the_same_guarded_cursor_and_keep_field_checks() {
     assert_eq!(pops(&compile(&shared)), 4);
     assert_eq!(compile(src), fused);
 }
+
+#[test]
+fn signed_deltas_require_typed_operands_and_available_operations() {
+    use cairo_lang_lowering::optimizations::OptimizationTarget;
+
+    use crate::compile_prepared_db_program;
+
+    let mut db = RootDatabase::builder().detect_corelib().build().unwrap();
+    let checks = |db: &RootDatabase, src: &str| {
+        let id = setup_test_crate(db, src);
+        let p = compile_prepared_db_program(db, vec![id], Default::default()).unwrap();
+        ["i64_overflowing_add_impl", "i64_overflowing_sub_impl"]
+            .map(|op| p.libfunc_declarations.iter().any(|d| d.long_id.generic_id.0.as_str() == op))
+    };
+    let src = "pub fn delta(a:i16,b:i16,c:i16)->i64 {
+        let x:i64=a.into(); let y:i64=b.into(); let z:i64=c.into(); x+y-z
+    }";
+    assert_eq!(checks(&db, src), [false, false]);
+    for (op, expected) in [
+        ("upcast", [true, true]),
+        ("bounded_int_add", [true, true]),
+        ("bounded_int_sub", [false, true]),
+    ] {
+        OptimizationTarget::from_allowed(|name| name != op).install(&mut db);
+        assert_eq!(checks(&db, src), expected);
+    }
+    OptimizationTarget::SIERRA.install(&mut db);
+    assert_eq!(checks(&db, src), [false, false]);
+    let wide = src.replace("a:i16", "a:i64").replace("a.into()", "a");
+    assert_eq!(checks(&db, &wide), [true, true]);
+    let tail = src.replace("c:i16", "c:i64").replace("c.into()", "c");
+    assert_eq!(checks(&db, &tail), [false, true]);
+}

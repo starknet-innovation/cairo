@@ -6,3 +6,5 @@ mod cost;
 pub(super) use arithmetic::{Interval, Operation, select, valid};
 pub use cost::OptimizationTarget;
 pub(super) use cost::OptimizationTarget as Target;
+mod signed;
+pub(super) use signed::Signed;

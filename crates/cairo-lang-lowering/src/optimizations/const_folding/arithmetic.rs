@@ -9,6 +9,7 @@ pub(crate) mod lanes;
 mod merge;
 mod refine;
 pub(crate) mod returns;
+mod signed;
 
 use cairo_lang_filesystem::ids::SmolStrId;
 use cairo_lang_semantic::corelib::{bounded_int_ty, try_extract_bounded_int_type};
@@ -305,6 +306,8 @@ pub(crate) fn fold<'db>(
         info.function.get_extern(db).is_some_and(|(id, _)| {
             lib.uadd_fns.contains(&id)
                 || lib.usub_fns.contains(&id)
+                || lib.iadd_fns.contains(&id)
+                || lib.isub_fns.contains(&id)
                 || id == lib.u128s_from_felt252
                 || lib.downcast_fns.get(&id) == Some(&false)
         })
@@ -316,6 +319,7 @@ pub(crate) fn fold<'db>(
     }
     let mut demand = Demand::default();
     let mut fields = field::Fields::default();
+    let mut signed = signed::Witnesses::default();
     let mut guards = refine::Guards::analyze(db, lowered);
     let mut ctx = ConstFoldingContext::new(db, function, &mut lowered.variables);
     let mut merges = merge::Merges::new(&lowered.blocks);
@@ -325,7 +329,7 @@ pub(crate) fn fold<'db>(
         merges.analyze(&mut ctx, &lowered.blocks, BlockId(i), &mut demand);
         guards.enter(&mut ctx, BlockId(i));
         let block = &mut lowered.blocks[BlockId(i)];
-        observe(&mut ctx, &block.statements, &mut fields, &mut demand);
+        observe(&mut ctx, &block.statements, &mut fields, Some(&mut signed), &mut demand);
         let BlockEnd::Match { info: MatchInfo::Extern(info) } = &mut block.end else { continue };
         let Some((id, _)) = info.function.get_extern(db) else { continue };
         let replacement = if id == lib.bounded_int_trim_min || id == lib.bounded_int_trim_max {
@@ -360,6 +364,9 @@ pub(crate) fn fold<'db>(
                 ctx.widened_from.insert(info.arms[0].var_ids[0], source);
             }
             end
+        } else if lib.iadd_fns.contains(&id) || lib.isub_fns.contains(&id) {
+            let op = if lib.iadd_fns.contains(&id) { Operation::Add } else { Operation::Sub };
+            signed.reduce(&mut ctx, info, op, &mut block.statements)
         } else if lib.uadd_fns.contains(&id) || lib.usub_fns.contains(&id) {
             let replacement = ctx.reduce_checked(info, &mut block.statements);
             if replacement.is_none() && lib.usub_fns.contains(&id) {
@@ -387,6 +394,7 @@ fn observe<'db>(
     ctx: &mut ConstFoldingContext<'db, '_>,
     statements: &[Statement<'db>],
     fields: &mut field::Fields<'db>,
+    mut signed: Option<&mut signed::Witnesses<'db>>,
     demand: &mut Demand,
 ) {
     let db = ctx.db;
@@ -403,6 +411,9 @@ fn observe<'db>(
                         .get_extern(db)
                         .is_some_and(|(id, _)| lib.upcast_fns.contains(&id)) =>
             {
+                if let Some(facts) = signed.as_mut() {
+                    facts.widen(ctx, c);
+                }
                 let src = ctx.widened_from.get(&c.inputs[0].var_id).copied().unwrap_or(c.inputs[0]);
                 if ctx.unsigned_interval(ctx.variables[src.var_id].ty).is_some() {
                     ctx.widened_from.insert(c.outputs[0], src);
