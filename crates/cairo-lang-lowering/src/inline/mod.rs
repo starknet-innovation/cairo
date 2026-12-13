@@ -52,6 +52,9 @@ pub fn get_inline_diagnostics<'db>(
     Ok(diagnostics.build())
 }
 
+/// Default weight budget for inlining small functions, based on profiling sample contracts.
+const DEFAULT_INLINE_SMALL_FUNCTIONS_THRESHOLD: usize = 120;
+
 /// Query implementation of [LoweringGroup::priv_should_inline].
 #[salsa::tracked(returns(copy))]
 pub fn priv_should_inline<'db>(
@@ -81,9 +84,6 @@ pub fn priv_should_inline<'db>(
         (InliningStrategy::Avoid, _) | (_, InlineConfiguration::Never(_)) => Ok(false),
         (_, InlineConfiguration::Should(_)) => Ok(true),
         (InliningStrategy::Default, InlineConfiguration::None) => {
-            /// The default threshold for inlining small functions. Decided according to sample
-            /// contracts profiling.
-            const DEFAULT_INLINE_SMALL_FUNCTIONS_THRESHOLD: usize = 120;
             should_inline_lowered(db, function_id, DEFAULT_INLINE_SMALL_FUNCTIONS_THRESHOLD)
         }
         (InliningStrategy::InlineSmallFunctions(threshold), InlineConfiguration::None) => {
@@ -354,6 +354,29 @@ where
             }
 
             if called_func != calling_function_id && db.priv_should_inline(called_func)? {
+                // A fully specialized callee has no remaining arguments to simplify.
+                // Reserve half the default budget for its specialized caller: inlining
+                // both bodies can push the caller past its own profitability limit.
+                // Respect explicit inline requests and custom budgets.
+                if stmt.inputs.is_empty()
+                    && matches!(db.optimizations().inlining_strategy(), InliningStrategy::Default)
+                    && matches!(
+                        calling_function_id.long(db),
+                        ConcreteFunctionWithBodyLongId::Specialized(_)
+                    )
+                    && matches!(
+                        called_func.long(db),
+                        ConcreteFunctionWithBodyLongId::Specialized(_)
+                    )
+                    && matches!(function_inline_config(db, called_func)?, InlineConfiguration::None)
+                    && !should_inline_lowered(
+                        db,
+                        called_func,
+                        DEFAULT_INLINE_SMALL_FUNCTIONS_THRESHOLD / 2,
+                    )?
+                {
+                    return Ok(None);
+                }
                 return Ok(Some((stmt, called_func)));
             }
         }

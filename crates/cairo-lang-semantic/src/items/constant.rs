@@ -182,6 +182,15 @@ pub fn canonical_felt252(value: &BigInt) -> BigInt {
     value % &*CAIRO_PRIME_BIGINT
 }
 
+/// Returns the canonical high and low words in the order used by the
+/// wide variant of `u128s_from_felt252`. Both semantic evaluation and
+/// lowering must normalize negative representatives before splitting.
+pub fn split_felt252(value: &BigInt) -> (BigInt, BigInt) {
+    let value = Felt252::from(value).to_bigint();
+    let low = &value & BigInt::from(u128::MAX);
+    (value >> 128, low)
+}
+
 /// A constant value.
 #[derive(Clone, Debug, Hash, PartialEq, Eq, SemanticObject, HeapSize, salsa::SalsaValue)]
 pub enum ConstValue<'db> {
@@ -1076,10 +1085,7 @@ impl<'a, 'r, 'mt> ConstantEvaluateContext<'a, 'r, 'mt> {
                 };
                 let (narrow, wide) =
                     db.concrete_enum_variants(*enm).ok()?.into_iter().collect_tuple()?;
-                let value = Felt252::from(arg.to_int(db)?).to_bigint();
-                let mask128 = BigInt::from(u128::MAX);
-                let low = (&value) & mask128;
-                let high: BigInt = (&value) >> 128;
+                let (high, low) = split_felt252(arg.to_int(db)?);
                 return Some(if high.is_zero() {
                     ConstValue::Enum(narrow, ConstValue::Int(low, narrow.ty).intern(db)).intern(db)
                 } else {
@@ -1426,7 +1432,7 @@ pub struct ConstCalcInfo<'db> {
     /// The `felt252` into `u128` words libfunc.
     pub u128s_from_felt252: ExternFunctionId<'db>,
     /// The `unwrap_non_zero` function.
-    unwrap_non_zero: ExternFunctionId<'db>,
+    pub unwrap_non_zero: ExternFunctionId<'db>,
     /// The `is_zero` style functions.
     pub nz_fns: UnorderedHashSet<ExternFunctionId<'db>>,
     /// The range of values of a numeric type.

@@ -555,3 +555,75 @@ fn split_small_loop_tail_preserves_recursive_arguments() {
     }
     assert!(found);
 }
+
+#[test]
+fn split_only_constant_field_elements() {
+    use crate::compile_prepared_db_program;
+    let db = RootDatabase::builder().detect_corelib().build().unwrap();
+    let compile = |src: &str| {
+        let id = setup_test_crate(&db, src);
+        compile_prepared_db_program(&db, vec![id], Default::default()).unwrap().to_string()
+    };
+    let constants = compile(indoc! {"
+        pub fn project() -> (u256, u256, u256) {
+            let first: felt252 = 0xffffffffffffffffffffffffffffffff;
+            let next: felt252 = 0x100000000000000000000000000000005;
+            let last: felt252 = -1;
+            (first.into(), next.into(), last.into())
+        }
+    "});
+    assert!(!constants.contains("u128s_from_felt252"));
+    assert!(constants.contains(&u128::MAX.to_string()));
+    assert!(constants.contains(&((1_u128 << 123) + (17_u128 << 64)).to_string()));
+    let runtime = compile("pub fn project(x:felt252) -> u256 { x.into() }");
+    assert!(runtime.contains("u128s_from_felt252"));
+}
+
+#[test]
+fn expose_constant_nonzero_projection_to_checked_remainder() {
+    use crate::compile_prepared_db_program;
+
+    let db = RootDatabase::builder().detect_corelib().build().unwrap();
+    let compile = |src: &str| {
+        let id = setup_test_crate(&db, src);
+        compile_prepared_db_program(&db, vec![id], Default::default()).unwrap().to_string()
+    };
+    let src = indoc! {"
+        pub fn digit(x:u32) -> u8 {
+            let base:NonZero<u32> = 10;
+            let d:u32 = base.into();
+            let r:u8 = (x % d).try_into().unwrap();
+            r + 48
+        }
+    "};
+    let fixed = compile(src);
+    assert!(fixed.contains("bounded_int_div_rem<"));
+    assert!(!fixed.contains("unwrap_non_zero") && !fixed.contains("u8_overflowing_add"));
+    let variable = compile(
+        &src.replace("digit(x:u32)", "digit(x:u32, base:NonZero<u32>)")
+            .replace("let base:NonZero<u32> = 10;", ""),
+    );
+    assert!(variable.contains("u32_safe_divmod") && variable.contains("u8_overflowing_add"));
+}
+
+#[test]
+fn preserve_nested_closed_specializations() {
+    use crate::compile_prepared_db_program;
+    let db = RootDatabase::builder().detect_corelib().build().unwrap();
+    let src = indoc! {r#"
+        #[feature("byte-span")]
+        use core::byte_array::ToByteSpanTrait;
+
+        pub fn pack() -> ByteArray {
+            let message: ByteArray = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@";
+            format!("{:?}", message.span())
+        }
+    "#};
+    let id = setup_test_crate(&db, src);
+    let config = CompilerConfig { replace_ids: true, ..Default::default() };
+    let program = compile_prepared_db_program(&db, vec![id], config).unwrap();
+    let names: Vec<_> = program.funcs.iter().filter_map(|f| f.id.debug_name.as_deref()).collect();
+    assert!(names.iter().any(|n| n.starts_with("core::fmt::DebugByteSpan::fmt{")));
+    assert!(names.iter().any(|n| n.starts_with("core::byte_array::ByteSpanImpl::to_byte_array{")));
+    assert!(!names.contains(&"core::byte_array::ByteSpanImpl::to_byte_array"));
+}

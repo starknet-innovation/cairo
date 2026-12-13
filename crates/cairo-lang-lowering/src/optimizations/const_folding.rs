@@ -23,7 +23,7 @@ use cairo_lang_semantic::corelib::CorelibSemantic;
 use cairo_lang_semantic::helper::ModuleHelper;
 use cairo_lang_semantic::items::constant::{
     ConstCalcInfo, ConstValue, ConstValueId, ConstantSemantic, TypeRange, canonical_felt252,
-    felt252_for_downcast,
+    felt252_for_downcast, split_felt252,
 };
 use cairo_lang_semantic::items::functions::{GenericFunctionId, GenericFunctionWithBodyId};
 use cairo_lang_semantic::items::structure::StructSemantic;
@@ -296,6 +296,19 @@ impl<'db, 'mt> ConstFoldingContext<'db, 'mt> {
             reachability: UnorderedHashMap::from_iter([(BlockId::root(), Reachability::Any)]),
             additional_stmts: vec![],
         }
+    }
+
+    /// Partially specialized callers may share branches with dynamic values.
+    /// Introducing new constants there can duplicate code or inflate the live
+    /// frame. Limit projections to ordinary functions and closed specializations.
+    fn allow_projection(&self) -> bool {
+        !matches!(
+            self.caller_function.long(self.db),
+            ConcreteFunctionWithBodyLongId::Specialized(_)
+        ) || self
+            .caller_function
+            .signature(self.db, LoweringStage::Monomorphized)
+            .is_ok_and(|sig| sig.params.is_empty())
     }
 
     /// Determines if a block is reachable from the function start and propagates constant values
@@ -665,8 +678,34 @@ impl<'db, 'mt> ConstFoldingContext<'db, 'mt> {
                 output: stmt.outputs[0],
             }));
         }
-        let (id, _generic_args) = stmt.function.get_extern(db)?;
-        if id == self.felt_sub {
+        let (id, generic_args) = stmt.function.get_extern(db)?;
+        if id == self.unwrap_non_zero {
+            // Expose the original scalar to downstream arithmetic and
+            // specialization. An unknown or composite witness stays intact.
+            let [input] = stmt.inputs.as_slice() else { return None };
+            let &[output] = stmt.outputs.as_slice() else { return None };
+            let ConstValue::NonZero(inner) = self.as_const(input.var_id)?.long(db) else {
+                return None;
+            };
+            let ConstValue::Int(_, ty) = inner.long(db) else { return None };
+            // Preserve field and signed projections. In particular, folding
+            // field radices can increase live frame sizes on unrelated
+            // fallible paths. Only primitive unsigned words participate.
+            let range = self.type_value_ranges.get(ty)?;
+            if !range.min.is_zero()
+                || range.max.bits() > 128
+                || !self.allow_projection()
+                || generic_args.as_slice() != [GenericArgumentId::Type(*ty)]
+                || *ty != self.variables[output].ty
+                || self.variables[input.var_id].ty != corelib::core_nonzero_ty(db, *ty)
+                || stmt.with_coupon
+                || stmt.is_specialization_base_call
+            {
+                return None;
+            }
+            self.var_info.insert(output, VarInfo::Const(*inner).into());
+            Some(Statement::Const(StatementConst::new_flat(*inner, output)))
+        } else if id == self.felt_sub {
             if let Some(rhs) = self.as_int(stmt.inputs[1].var_id)
                 && rhs.is_zero()
             {
@@ -1229,7 +1268,30 @@ impl<'db, 'mt> ConstFoldingContext<'db, 'mt> {
     ) -> Option<BlockEnd<'db>> {
         let db = self.db;
         let (id, generic_args) = info.function.get_extern(db)?;
-        if self.nz_fns.contains(&id) {
+        if id == self.u128s_from_felt252 {
+            // Split the canonical field representative, including for
+            // negative literals. Wide returns high first, unlike u256.
+            let [input] = info.inputs.as_slice() else { return None };
+            let [narrow, wide] = info.arms.as_slice() else { return None };
+            let &[single] = narrow.var_ids.as_slice() else { return None };
+            let &[high, low] = wide.var_ids.as_slice() else { return None };
+            let value = self.as_int(input.var_id)?;
+            if !generic_args.is_empty()
+                || !self.allow_projection()
+                || self.variables[input.var_id].ty != self.felt252
+                || [single, high, low].iter().any(|&v| self.variables[v].ty != self.u128)
+            {
+                return None;
+            }
+            let (hi, lo) = split_felt252(value);
+            if hi.is_zero() {
+                statements.push(self.propagate_const_and_get_statement(lo, single));
+                return Some(BlockEnd::Goto(narrow.block_id, Default::default()));
+            }
+            statements.push(self.propagate_const_and_get_statement(hi, high));
+            statements.push(self.propagate_const_and_get_statement(lo, low));
+            Some(BlockEnd::Goto(wide.block_id, Default::default()))
+        } else if self.nz_fns.contains(&id) {
             let val = self.as_const(info.inputs[0].var_id)?;
             let is_zero = match val.long(db) {
                 ConstValue::Int(v, _) => v.is_zero(),
