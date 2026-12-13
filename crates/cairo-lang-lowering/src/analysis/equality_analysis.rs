@@ -223,6 +223,14 @@ pub struct EqualityState<'db> {
 }
 
 impl<'db> EqualityState<'db> {
+    /// Check the full state, including insertion order and placeholder IDs.
+    #[cfg(test)]
+    pub(crate) fn assert_same(&self, expected: &Self) {
+        assert!(self.union_find.iter().eq(expected.union_find.iter()));
+        assert!(self.forward.iter().eq(expected.forward.iter()));
+        assert!(self.reverse.iter().eq(expected.reverse.iter()));
+    }
+
     /// Gets the parent of a variable, defaulting to itself (root) if not in the map.
     fn get_parent(&self, var: VariableId) -> VariableId {
         self.union_find.get(&var).copied().unwrap_or(var)
@@ -920,7 +928,18 @@ impl<'db, 'a> DataflowAnalyzer<'db, 'a> for EqualityAnalysis<'a, 'db> {
     }
 
     fn transfer_edge(&mut self, info: &Self::Info, edge: &Edge<'db, 'a>) -> Self::Info {
-        let mut new_info = info.clone();
+        self.transfer_owned(info.clone(), edge)
+    }
+}
+
+impl<'a, 'db> EqualityAnalysis<'a, 'db> {
+    /// Sharing the transfer implementation keeps enum, array and remapping
+    /// facts identical whether we retain the predecessor or move its state.
+    pub(crate) fn transfer_owned(
+        &mut self,
+        mut new_info: EqualityState<'db>,
+        edge: &Edge<'db, 'a>,
+    ) -> EqualityState<'db> {
         match edge {
             Edge::Goto { remapping, .. } => {
                 // Union remapped variables: dst and src should be in the same equivalence class

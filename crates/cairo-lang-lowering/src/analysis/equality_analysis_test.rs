@@ -5,12 +5,13 @@ use cairo_lang_semantic::test_utils::setup_test_function;
 use cairo_lang_test_utils::parse_test_file::TestRunnerResult;
 use cairo_lang_utils::ordered_hash_map::OrderedHashMap;
 
+use super::ForwardDataflowAnalysis;
 use super::equality_analysis::EqualityAnalysis;
-use crate::LoweringStage;
 use crate::db::LoweringGroup;
 use crate::ids::ConcreteFunctionWithBodyId;
 use crate::optimizations::strategy::{ApplyOptimization, OptimizationPhase};
 use crate::test_utils::{LoweringDatabaseForTesting, formatted_lowered};
+use crate::{BlockEnd, LoweringStage};
 
 cairo_lang_test_utils::test_file_test!(
     equality_analysis,
@@ -52,6 +53,33 @@ fn test_equality_analysis(
 
         let lowering_str = formatted_lowered(db, Some(&lowered));
         let block_states = EqualityAnalysis::analyze(db, &lowered);
+
+        // Compare all the ordered maps before formatting. One and only one
+        // successor may own the complete state at each nonterminal block.
+        let mut moves = 0;
+        let mut projected =
+            ForwardDataflowAnalysis::new(&lowered, EqualityAnalysis::new(db, &lowered));
+        let visited = projected.run_projected(
+            |analysis, state, edge| {
+                moves += 1;
+                analysis.transfer_owned(state, edge)
+            },
+            |id, state| state.assert_same(block_states[id.0].as_ref().unwrap()),
+        );
+        assert!(visited.iter().map(Option::is_some).eq(block_states.iter().map(Option::is_some)));
+        let expected = lowered
+            .blocks
+            .iter()
+            .filter(|(id, block)| {
+                block_states[id.0].is_some()
+                    && match &block.end {
+                        BlockEnd::Goto(..) => true,
+                        BlockEnd::Match { info } => !info.arms().is_empty(),
+                        _ => false,
+                    }
+            })
+            .count();
+        assert_eq!(moves, expected);
 
         // Format each block's state
         let analysis_state_str = block_states

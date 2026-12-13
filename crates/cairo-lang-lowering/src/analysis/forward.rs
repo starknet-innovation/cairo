@@ -2,10 +2,14 @@
 //!
 //! This module provides `FwdAnalysis`, which traverses the control flow graph in forward
 //! (topological) order, computing dataflow information from function entry to exits.
+use std::borrow::Borrow;
+
 use itertools::Itertools;
 
 use crate::analysis::core::{DataflowAnalyzer, Direction, Edge};
 use crate::{BlockEnd, BlockId, Lowered};
+
+type Ready<I> = Vec<(BlockId, I)>;
 
 /// Forward analysis runner.
 ///
@@ -43,15 +47,32 @@ impl<'db, 'a, TAnalyzer: DataflowAnalyzer<'db, 'a>> ForwardDataflowAnalysis<'db,
     /// For acyclic CFGs, this processes blocks in topological order.
     /// Returns the exit info Vec indexed by BlockId.
     pub fn run(&mut self) -> Vec<Option<TAnalyzer::Info>> {
-        self.run_projected(|_, info| info)
+        self.run_with(|runner, block, info, ready| {
+            // The caller retains the complete state. Borrow it on every edge.
+            runner.propagate_to_successors(block, &info, ready, TAnalyzer::transfer_edge);
+            info
+        })
     }
 
-    /// Retain only the part of each exit state that the client needs.
-    /// The projection runs after every successor has received its original
-    /// edge state. It cannot change propagation, merge or visitation order.
+    /// A read-only projection frees the original state for the last edge.
+    /// Its owned transfer must agree with transfer_edge on a borrowed state.
+    /// Only callers with a pure projection and such a transfer should opt in.
     pub(crate) fn run_projected<T>(
         &mut self,
-        mut project: impl FnMut(BlockId, TAnalyzer::Info) -> T,
+        mut transfer: impl FnMut(&mut TAnalyzer, TAnalyzer::Info, &Edge<'db, 'a>) -> TAnalyzer::Info,
+        mut project: impl FnMut(BlockId, &TAnalyzer::Info) -> T,
+    ) -> Vec<Option<T>> {
+        self.run_with(|runner, block, info, ready| {
+            let result = project(block, &info);
+            runner.propagate_to_successors(block, info, ready, &mut transfer);
+            result
+        })
+    }
+
+    /// Share the visit and ready-stack order between both retention modes.
+    fn run_with<T>(
+        &mut self,
+        mut finish: impl FnMut(&mut Self, BlockId, TAnalyzer::Info, &mut Ready<TAnalyzer::Info>) -> T,
     ) -> Vec<Option<T>> {
         let mut block_info: Vec<Option<T>> = (0..self.lowered.blocks.len()).map(|_| None).collect();
 
@@ -68,8 +89,7 @@ impl<'db, 'a, TAnalyzer: DataflowAnalyzer<'db, 'a>> ForwardDataflowAnalysis<'db,
             self.analyzer.transfer_block(&mut info, block_id, block);
 
             // Transfer to successors and check readiness.
-            self.propagate_to_successors(block_id, &info, &mut ready);
-            block_info[block_id.0] = Some(project(block_id, info));
+            block_info[block_id.0] = Some(finish(self, block_id, info, &mut ready));
         }
         assert!(
             self.incoming.iter().all(Option::is_none),
@@ -80,31 +100,34 @@ impl<'db, 'a, TAnalyzer: DataflowAnalyzer<'db, 'a>> ForwardDataflowAnalysis<'db,
     }
 
     /// Propagate info to all successors and mark them ready if all predecessors are done.
-    fn propagate_to_successors(
+    fn propagate_to_successors<I: Borrow<TAnalyzer::Info>>(
         &mut self,
         block_id: BlockId,
-        info: &TAnalyzer::Info,
-        ready: &mut Vec<(BlockId, TAnalyzer::Info)>,
+        info: I,
+        ready: &mut Ready<TAnalyzer::Info>,
+        last_transfer: impl FnOnce(&mut TAnalyzer, I, &Edge<'db, 'a>) -> TAnalyzer::Info,
     ) {
         let block = &self.lowered.blocks[block_id];
-        match &block.end {
+        let (target, edge) = match &block.end {
             BlockEnd::Goto(target, remapping) => {
-                let edge = Edge::Goto { target: *target, remapping };
-                let target_info = self.analyzer.transfer_edge(info, &edge);
-                self.add_and_maybe_ready(*target, target_info, ready);
+                (*target, Edge::Goto { target: *target, remapping })
             }
             BlockEnd::Match { info: match_info } => {
-                for arm in match_info.arms() {
+                // Preserve both arm order and eager merges. The last edge
+                // can consume the state once all sibling borrows have ended.
+                let Some((last, others)) = match_info.arms().split_last() else { return };
+                for arm in others {
                     let edge = Edge::MatchArm { arm, match_info };
-                    let arm_info = self.analyzer.transfer_edge(info, &edge);
+                    let arm_info = self.analyzer.transfer_edge(info.borrow(), &edge);
                     self.add_and_maybe_ready(arm.block_id, arm_info, ready);
                 }
+                (last.block_id, Edge::MatchArm { arm: last, match_info })
             }
-            BlockEnd::Return(..) | BlockEnd::Panic(_) => {
-                // Terminal blocks, no successors.
-            }
+            BlockEnd::Return(..) | BlockEnd::Panic(_) => return,
             BlockEnd::NotSet => unreachable!("Block end not set"),
-        }
+        };
+        let target_info = last_transfer(&mut self.analyzer, info, &edge);
+        self.add_and_maybe_ready(target, target_info, ready);
     }
 
     /// Add incoming info and mark target ready if all predecessors have contributed.
@@ -114,7 +137,7 @@ impl<'db, 'a, TAnalyzer: DataflowAnalyzer<'db, 'a>> ForwardDataflowAnalysis<'db,
         &mut self,
         target: BlockId,
         info: TAnalyzer::Info,
-        ready: &mut Vec<(BlockId, TAnalyzer::Info)>,
+        ready: &mut Ready<TAnalyzer::Info>,
     ) {
         let merged_info = match self.incoming[target.0].take() {
             Some(existing) => self.analyzer.merge(self.lowered, (target, 0), existing, info),

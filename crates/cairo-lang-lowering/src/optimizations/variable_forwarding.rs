@@ -129,7 +129,11 @@ impl Representatives {
         }
         let mut analysis =
             ForwardDataflowAnalysis::new(lowered, EqualityAnalysis::new(db, lowered));
-        analysis.run_projected(|block, state| {
+        #[cfg(test)]
+        let original = EqualityAnalysis::analyze(db, lowered);
+        let projected = analysis.run_projected(EqualityAnalysis::transfer_owned, |block, state| {
+            #[cfg(test)]
+            state.assert_same(original[block.0].as_ref().expect("missing reference state"));
             let mut pairs = Vec::new();
             for &v in &queries[block.0] {
                 let rep = state.find_immut(v);
@@ -146,7 +150,10 @@ impl Representatives {
                 assert_eq!(state.find_immut(rep), rep);
             }
             result
-        })
+        });
+        #[cfg(test)]
+        assert!(projected.iter().map(Option::is_some).eq(original.iter().map(Option::is_some)));
+        projected
     }
 
     fn find_immut(&self, v: VariableId) -> VariableId {
