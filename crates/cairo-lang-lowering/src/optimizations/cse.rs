@@ -66,6 +66,9 @@ struct CseContext<'db> {
     /// an integer-indexed vector's base can increase branch balancing costs.
     addresses: UnorderedHashSet<VariableId>,
     paths: UnorderedHashSet<VariableId>,
+    /// Block-local bounded expressions. Do not enlarge the maps
+    /// cloned on each branch or keep a product live across a join.
+    exact: UnorderedHashMap<(FunctionId<'db>, [VariableId; 2]), VariableId>,
     /// Arena.
     variables: &'db VariableArena<'db>,
 }
@@ -79,6 +82,7 @@ impl<'db> CseContext<'db> {
             scalars: Default::default(),
             addresses: Default::default(),
             paths: Default::default(),
+            exact: Default::default(),
             variables,
         }
     }
@@ -159,7 +163,24 @@ impl<'db> CseContext<'db> {
                 ExpressionKey::MultiResult(s.function, args)
             }
             Statement::Call(s) => {
-                let Some(op) = Scalar::classify(s, reusable) else { return false };
+                let Some(op) = Scalar::classify(s, reusable) else {
+                    if s.inputs.len() != 2
+                        || !db.is_some_and(|db| super::const_folding::total_integer(db, s))
+                    {
+                        return false;
+                    }
+                    let args = [0, 1].map(|i| self.resolve_var(s.inputs[i].var_id));
+                    return match self.exact.entry((s.function, args)) {
+                        Entry::Vacant(e) => {
+                            e.insert(outputs[0]);
+                            false
+                        }
+                        Entry::Occupied(e) => {
+                            self.var_replacements.insert(outputs[0], *e.get());
+                            true
+                        }
+                    };
+                };
                 let args = [0, 1].map(|i| self.resolve_var(s.inputs[i].var_id));
                 self.scalars.insert(s.outputs[0], (op, args));
                 scalar_key(op, args)
@@ -233,6 +254,7 @@ pub(super) fn cse_with_calls<'db>(
         ctx.expression_map = block_expression_map
             .remove(&block_id)
             .unwrap_or_else(|| panic!("{block_id:?} expressions were not prepared"));
+        ctx.exact.clear();
         block.statements.retain(|stmt| !ctx.process_statement(stmt, db, reusable, derivations));
         match &block.end {
             // No following blocks, no need to propagate expressions.

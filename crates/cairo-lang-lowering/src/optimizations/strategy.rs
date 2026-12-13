@@ -68,6 +68,8 @@ pub enum OptimizationPhase<'db> {
     OptimizeRemappings,
     Reboxing,
     ReorderStatements,
+    /// Drop exact arithmetic only after range and identity analysis.
+    PruneArithmetic,
     ReorganizeBlocks,
     ReturnOptimization,
     SplitStructs,
@@ -186,6 +188,9 @@ impl<'db> ApplyOptimization<'db> for OptimizationPhase<'db> {
             OptimizationPhase::OptimizeRemappings => optimize_remappings(lowered),
             OptimizationPhase::Reboxing => apply_reboxing(db, lowered)?,
             OptimizationPhase::ReorderStatements => reorder_statements(db, lowered),
+            OptimizationPhase::PruneArithmetic => {
+                super::reorder_statements::with_arithmetic(db, lowered, true)
+            }
             OptimizationPhase::ReorganizeBlocks => reorganize_blocks(lowered),
             OptimizationPhase::ReturnOptimization => return_optimization(db, lowered),
             OptimizationPhase::SplitStructs => split_structs(lowered),
@@ -340,7 +345,9 @@ pub fn final_optimization_strategy<'db>(db: &'db dyn Database) -> OptimizationSt
                 OptimizationPhase::TrimUnusedParams,
                 OptimizationPhase::PackLanes,
                 // Cleans up the statements producing the trimmed call arguments.
-                OptimizationPhase::ReorderStatements,
+                // A dead upcast can still prove a cancellation during
+                // the baseline phases. Erase it only at this point.
+                OptimizationPhase::PruneArithmetic,
                 OptimizationPhase::GasRedeposit,
                 OptimizationPhase::EarlyUnsafePanic,
                 // Apply `TrimUnreachable` here to remove unreachable `redeposit_gas` and

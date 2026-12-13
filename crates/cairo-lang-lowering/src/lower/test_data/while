@@ -1435,33 +1435,32 @@ Statements:
   (v11: core::gas::GasBuiltin) <- core::gas::redeposit_gas(v4)
   (v12: @core::integer::i32) <- unbox(v9)
   (v13: core::integer::i32) <- desnap(v12)
-  (v14: core::integer::i64) <- core::internal::bounded_int::upcast::<core::integer::i32, core::integer::i64>(v13)
-  (v15: core::internal::bounded_int::BoundedInt::<0, 0>) <- 0
-  (v16: core::internal::bounded_int::BoundedInt::<-2147483647, 2147483648>) <- core::internal::bounded_int::bounded_int_sub::<core::internal::bounded_int::BoundedInt::<0, 0>, core::integer::i32, Generated core::internal::bounded_int::SubHelper::<core::internal::bounded_int::BoundedInt::<0, 0>, core::integer::i32>>(v15, v13)
-  (v17: core::integer::i64) <- core::internal::bounded_int::upcast::<core::internal::bounded_int::BoundedInt::<-2147483647, 2147483648>, core::integer::i64>(v16)
-  (v18: core::integer::u32) <- 1
-  (v19: core::array::Span::<core::integer::i32>) <- struct_construct(v8)
-  (v20: core::RangeCheck, v21: core::gas::GasBuiltin, v22: core::panics::PanicResult::<(core::integer::i64, core::integer::u32, ())>) <- test::foo::{loop#0}(v3, v11, v18, v19, v17)
+  (v14: core::internal::bounded_int::BoundedInt::<0, 0>) <- 0
+  (v15: core::internal::bounded_int::BoundedInt::<-2147483647, 2147483648>) <- core::internal::bounded_int::bounded_int_sub::<core::internal::bounded_int::BoundedInt::<0, 0>, core::integer::i32, Generated core::internal::bounded_int::SubHelper::<core::internal::bounded_int::BoundedInt::<0, 0>, core::integer::i32>>(v14, v13)
+  (v16: core::integer::i64) <- core::internal::bounded_int::upcast::<core::internal::bounded_int::BoundedInt::<-2147483647, 2147483648>, core::integer::i64>(v15)
+  (v17: core::integer::u32) <- 1
+  (v18: core::array::Span::<core::integer::i32>) <- struct_construct(v8)
+  (v19: core::RangeCheck, v20: core::gas::GasBuiltin, v21: core::panics::PanicResult::<(core::integer::i64, core::integer::u32, ())>) <- test::foo::{loop#0}(v3, v11, v17, v18, v16)
 End:
-  Return(v20, v21, v22)
+  Return(v19, v20, v21)
 
 blk3:
 Statements:
-  (v23: core::gas::GasBuiltin) <- core::gas::redeposit_gas(v4)
-  (v24: core::integer::i64) <- 0
-  (v25: core::integer::u32) <- 0
-  (v26: ()) <- struct_construct()
-  (v27: (core::integer::i64, core::integer::u32, ())) <- struct_construct(v24, v25, v26)
-  (v28: core::panics::PanicResult::<(core::integer::i64, core::integer::u32, ())>) <- PanicResult::Ok(v27)
+  (v22: core::gas::GasBuiltin) <- core::gas::redeposit_gas(v4)
+  (v23: core::integer::i64) <- 0
+  (v24: core::integer::u32) <- 0
+  (v25: ()) <- struct_construct()
+  (v26: (core::integer::i64, core::integer::u32, ())) <- struct_construct(v23, v24, v25)
+  (v27: core::panics::PanicResult::<(core::integer::i64, core::integer::u32, ())>) <- PanicResult::Ok(v26)
 End:
-  Return(v3, v23, v28)
+  Return(v3, v22, v27)
 
 blk4:
 Statements:
-  (v29: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<375233589013918064796019>()
-  (v30: core::panics::PanicResult::<(core::integer::i64, core::integer::u32, ())>) <- PanicResult::Err(v29)
+  (v28: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<375233589013918064796019>()
+  (v29: core::panics::PanicResult::<(core::integer::i64, core::integer::u32, ())>) <- PanicResult::Err(v28)
 End:
-  Return(v5, v6, v30)
+  Return(v5, v6, v29)
 
 //! > ==========================================================================
 

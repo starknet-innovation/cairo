@@ -24,6 +24,14 @@ use crate::{
 ///
 /// Removing unnecessary remapping before this optimization will result in better code.
 pub fn reorder_statements(db: &dyn Database, lowered: &mut Lowered<'_>) {
+    with_arithmetic(db, lowered, false)
+}
+
+pub(super) fn with_arithmetic(
+    db: &dyn Database,
+    lowered: &mut Lowered<'_>,
+    prune_arithmetic: bool,
+) {
     if lowered.blocks.is_empty() {
         return;
     }
@@ -32,6 +40,7 @@ pub fn reorder_statements(db: &dyn Database, lowered: &mut Lowered<'_>) {
         lowered: &*lowered,
         moveable_functions: db.priv_movable_function_ids(),
         statement_to_move: vec![],
+        prune_arithmetic,
     };
     let mut analysis = BackAnalysis::new(lowered, ctx);
     analysis.get_root_info();
@@ -80,6 +89,7 @@ pub struct ReorderStatementsContext<'db> {
     lowered: &'db Lowered<'db>,
     // A list of function that can be moved.
     moveable_functions: &'db UnorderedHashSet<ExternFunctionId<'db>>,
+    prune_arithmetic: bool,
     statement_to_move: Vec<(StatementLocation, Option<StatementLocation>)>,
 }
 impl<'db> ReorderStatementsContext<'db> {
@@ -111,6 +121,18 @@ impl<'db> Analyzer<'db, '_> for ReorderStatementsContext<'db> {
             } else {
                 optional_target_location = Some((block_id, index));
             }
+        }
+        // Removing a dead instruction does not require permission
+        // to move a live one. In particular, moving a typed witness
+        // can extend ranges and trigger branch padding. Keep all live
+        // definitions at their current sites.
+        if self.prune_arithmetic
+            && immovable
+            && optional_target_location.is_none()
+            && let Statement::Call(call) = stmt
+            && super::const_folding::total_integer(self.db, call)
+        {
+            immovable = false;
         }
         if immovable {
             for var_usage in stmt.inputs() {

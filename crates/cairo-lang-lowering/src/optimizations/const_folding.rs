@@ -1915,6 +1915,28 @@ fn var_info_if_copy<'db>(
     variables[input.var_id].info.copyable.is_ok().then(|| VarInfo::Var(input).into())
 }
 
+/// Total core integer instructions without implicit resources, failure
+/// branches or linear outputs. This is stronger than reusable_outputs:
+/// if the operands are droppable, the entire instruction can disappear.
+/// A concrete function id (including all type parameters) is still
+/// required for reuse, even for commutative arithmetic.
+pub(super) fn total_integer<'db>(db: &'db dyn Database, c: &StatementCall<'db>) -> bool {
+    if c.with_coupon
+        || c.is_specialization_base_call
+        || c.outputs.len() != 1
+        || !matches!(c.inputs.len(), 1 | 2)
+    {
+        return false;
+    }
+    let Some((id, _)) = c.function.get_extern(db) else { return false };
+    let lib = priv_const_folding_info(db);
+    if c.inputs.len() == 1 {
+        lib.upcast_fns.contains(&id)
+    } else {
+        id == lib.bounded_int_add || id == lib.bounded_int_sub || id == lib.bounded_int_mul
+    }
+}
+
 /// Effects of a total operation with multiple reusable outputs. Only an
 /// already executed call can be shared. Both families consume builtins,
 /// so this says nothing about moving or speculating a call.

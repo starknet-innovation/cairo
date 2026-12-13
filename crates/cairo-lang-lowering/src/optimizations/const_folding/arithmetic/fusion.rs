@@ -109,21 +109,7 @@ struct Node<'db> {
 fn independent<'db>(db: &'db dyn Database, stmt: &Statement<'db>) -> bool {
     match stmt {
         Statement::Const(c) => !c.boxed,
-        Statement::Call(c)
-            if !c.with_coupon && !c.is_specialization_base_call && c.outputs.len() == 1 =>
-        {
-            let Some((id, _)) = c.function.get_extern(db) else { return false };
-            let lib = priv_const_folding_info(db);
-            match c.inputs.len() {
-                1 => lib.upcast_fns.contains(&id),
-                2 => {
-                    id == lib.bounded_int_add
-                        || id == lib.bounded_int_sub
-                        || id == lib.bounded_int_mul
-                }
-                _ => false,
-            }
-        }
+        Statement::Call(c) => super::super::total_integer(db, c),
         _ => false,
     }
 }

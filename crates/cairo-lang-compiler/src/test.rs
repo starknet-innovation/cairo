@@ -1486,3 +1486,38 @@ fn specialize_then_inline_a_total_arithmetic_tuple() {
     let off = RootDatabase::builder().detect_corelib().with_optimizations(options).build().unwrap();
     assert!(has_call(&off, src));
 }
+
+#[test]
+fn reuse_only_total_integer_operations_with_matching_inputs() {
+    use cairo_lang_sierra::program::Statement;
+
+    use crate::compile_prepared_db_program;
+    let db = RootDatabase::builder().detect_corelib().build().unwrap();
+    let count = |expr: &str, name: &str| {
+        let src = format!(
+            "pub fn totals(a:i64,b:i64,c:i64,d:i64)->(i128,i128){{
+            let x:i128=a.into(); let y:i128=b.into();
+            let u:i128=c.into(); let v:i128=d.into();
+            {expr}
+        }}"
+        );
+        let id = setup_test_crate(&db, &src);
+        let p = compile_prepared_db_program(&db, vec![id], Default::default()).unwrap();
+        p.statements
+            .iter()
+            .filter(|s| {
+                let Statement::Invocation(call) = s else { return false };
+                p.libfunc_declarations
+                    .iter()
+                    .any(|d| d.id == call.libfunc_id && d.long_id.generic_id.0.as_str() == name)
+            })
+            .count()
+    };
+    assert_eq!(count("(x*y-u*v,x*y)", "bounded_int_mul"), 2);
+    assert_eq!(count("(x*y-u*v,x*u)", "bounded_int_mul"), 3);
+    assert_eq!(count("let _=x*y-u*v; (x,y)", "bounded_int_mul"), 0);
+    assert_eq!(count("(x-y,y-x)", "bounded_int_sub"), 2);
+    // The two products fit, their sum might not. Dropping that
+    // result must still retain the signed overflow check.
+    assert_eq!(count("let _=x*y+u*v; (x,y)", "bounded_int_trim_max"), 1);
+}
