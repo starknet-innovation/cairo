@@ -836,6 +836,14 @@ impl ByteSpanPartialEq of PartialEq<ByteSpan> {
         if (*lhs).len() != (*rhs).len() {
             return false;
         }
+        // Unshifted spans with the same remainder can compare full words
+        // directly. With a start offset the prefix is not part of the view.
+        if lhs.first_char_start_offset == 0
+            && rhs.first_char_start_offset == 0
+            && lhs.remainder_word == rhs.remainder_word
+            && lhs.remainder_len == rhs.remainder_len {
+            return lhs.data == rhs.data;
+        }
         let mut lhs_iter = (*lhs).into_iter();
         let mut rhs_iter = (*rhs).into_iter();
         loop {
@@ -993,22 +1001,26 @@ pub struct ByteSpanIter {
 impl ByteSpanIterator of crate::iter::Iterator<ByteSpanIter> {
     type Item = u8;
 
+    #[inline(always)]
     fn next(ref self: ByteSpanIter) -> Option<u8> {
-        if let Some(byte) = self.current_word.pop_first() {
-            return Some(byte);
-        }
-
-        // Current word exhausted, try loading the next into current word from data or remainder.
-        match self.data_iter.next() {
-            Some(word) => { self.current_word = ShortString { data: (*word).into(), len: 31 }; },
-            // No more words in data, try loading the remainder.
-            None => {
+        if self.current_word.head == POW_2_128 {
+            if self.current_word.tail != POW_2_128 {
+                self.current_word.head = self.current_word.tail;
+                self.current_word.tail = POW_2_128;
+            } else if let Some(word) = self.data_iter.next() {
+                self.current_word = full_word(*word);
+            } else {
                 self.current_word = self.remainder;
-                self.remainder.len = 0; // Mark remainder as consumed.
-            },
+                self.remainder = Default::default();
+                if self.current_word.head == POW_2_128 {
+                    return None;
+                }
+            }
         }
-
-        self.current_word.pop_first()
+        // Shifting the low limb advances both the payload and marker.
+        let word: u256 = self.current_word.head.into();
+        self.current_word.head = Into::<u128, felt252>::into(word.low) * 256;
+        Some(word.high.try_into().expect('invalid byte chunk'))
     }
 }
 
@@ -1016,6 +1028,7 @@ impl ByteSpanIntoIterator of crate::iter::IntoIterator<ByteSpan> {
     type IntoIter = ByteSpanIter;
 
     /// Creates an iterator over the bytes in the `ByteSpan`.
+    #[inline(always)]
     fn into_iter(self: ByteSpan) -> Self::IntoIter {
         let mut data_iter = self.data.into_iter();
 
@@ -1034,17 +1047,22 @@ impl ByteSpanIntoIterator of crate::iter::IntoIterator<ByteSpan> {
 
             return ByteSpanIter {
                 data_iter,
-                current_word: ShortString { data: self.remainder_word, len },
+                current_word: short_word(self.remainder_word, len),
                 remainder: Default::default(),
             };
         };
 
-        let len = upcast(helpers::complement_to_31(self.first_char_start_offset));
+        let current_word = if self.first_char_start_offset == 0 {
+            full_word(*first_word)
+        } else {
+            let len = upcast(helpers::complement_to_31(self.first_char_start_offset));
+            short_word((*first_word).into(), len)
+        };
 
         ByteSpanIter {
             data_iter,
-            current_word: ShortString { data: (*first_word).into(), len },
-            remainder: ShortString { data: self.remainder_word, len: upcast(self.remainder_len) },
+            current_word,
+            remainder: short_word(self.remainder_word, upcast(self.remainder_len)),
         }
     }
 }
@@ -1084,33 +1102,48 @@ fn split_bytes31_nz(value: felt252, split_index: BoundedInt<1, 30>) -> U256Split
         SplitInfo::Gt16(v) => v.split_u256(as_u256),
     }
 }
-/// Representation of a `felt252` holding a string up to size 31, including length.
+/// Two chunks of at most sixteen bytes. Each is a 17-byte integer
+/// containing the unread bytes in big endian order, a marker byte 1,
+/// then zero padding. Thus 2^128 means empty, even for all-zero input.
 #[derive(Drop, Copy)]
 struct ShortString {
-    /// The actual data.
-    data: felt252,
-    /// The actual length of the short string in bytes.
-    len: BoundedInt<0, 31>,
+    head: felt252,
+    tail: felt252,
 }
 
-#[generate_trait]
-impl ShortStringImpl of ShortStringTrait {
-    /// Removes and returns the first byte from the string if it exists.
-    fn pop_first(ref self: ShortString) -> Option<u8> {
-        let len = helpers::length_non_zero(self.len)?;
-        let byte_position = helpers::nz_length_minus_one(len);
+/// Pack the rightmost 1..16 bytes, discarding any prefix before the slice.
+/// The product is below 2^248. Its low limb retains exactly those bytes.
+fn pack_chunk(limb: u128, last: BoundedInt<0, 15>) -> felt252 {
+    let factor: felt252 = one_shift_left_bytes_u128(15 - upcast(last)).into();
+    let shifted: u256 = (Into::<u128, felt252>::into(limb) * factor).into();
+    Into::<u128, felt252>::into(shifted.low) * 256 + factor
+}
 
-        // Strings are indexed by lsb, so the first char is at position (byte_count - 1).
-        let byte = u8_at_u256(self.data.into(), upcast(byte_position));
-
-        self.len = upcast(byte_position);
-        Some(byte)
+/// A full bytes31 has fifteen bytes in its high limb.
+#[inline(never)]
+fn full_word(word: bytes31) -> ShortString {
+    let parts: u256 = word.into();
+    ShortString {
+        head: Into::<u128, felt252>::into(parts.high) * 65536 + 256,
+        tail: Into::<u128, felt252>::into(parts.low) * 256 + 1,
     }
+}
+
+fn short_word(data: felt252, length: BoundedInt<0, 31>) -> ShortString {
+    let Some(nonzero) = helpers::length_non_zero(length) else {
+        return Default::default();
+    };
+    let parts: u256 = data.into();
+    let (first, used, tail) = match helpers::chunk_index(nonzero) {
+        Ok(index) => (parts.low, index, POW_2_128),
+        Err(index) => (parts.high, upcast(index), Into::<u128, felt252>::into(parts.low) * 256 + 1),
+    };
+    ShortString { head: pack_chunk(first, used), tail }
 }
 
 impl ShortStringDefault of Default<ShortString> {
     fn default() -> ShortString {
-        ShortString { data: 0, len: 0 }
+        ShortString { head: POW_2_128, tail: POW_2_128 }
     }
 }
 
@@ -1244,6 +1277,23 @@ mod helpers {
             Some(upcast(bounded_int::add(trimmed, 1)))
         } else {
             None
+        }
+    }
+
+    impl ChunkBoundary of ConstrainHelper<Bytes31Index, 16> {
+        type LowT = BoundedInt<0, 15>;
+        type HighT = BoundedInt<16, 30>;
+    }
+
+    impl UpperChunk of SubHelper<BoundedInt<16, 30>, UnitInt<16>> {
+        type Result = BoundedInt<0, 14>;
+    }
+
+    /// The index of the highest used byte in the lower or upper limb.
+    pub fn chunk_index(len: BoundedInt<1, 31>) -> Result<BoundedInt<0, 15>, BoundedInt<0, 14>> {
+        match bounded_int::constrain::<_, 16>(nz_length_minus_one(len)) {
+            Ok(low) => Ok(low),
+            Err(high) => Err(bounded_int::sub::<_, UnitInt<16>>(high, 16)),
         }
     }
 
