@@ -7,9 +7,11 @@ use std::borrow::Borrow;
 use itertools::Itertools;
 
 use crate::analysis::core::{DataflowAnalyzer, Direction, Edge};
-use crate::{BlockEnd, BlockId, Lowered};
+use crate::{BlockEnd, BlockId, Lowered, MatchArm, MatchInfo};
 
 type Ready<I> = Vec<(BlockId, I)>;
+/// Current block's result, and optionally the leaf that would be visited next.
+type Completed<T> = (T, Option<(BlockId, T)>);
 
 /// Forward analysis runner.
 ///
@@ -50,29 +52,60 @@ impl<'db, 'a, TAnalyzer: DataflowAnalyzer<'db, 'a>> ForwardDataflowAnalysis<'db,
         self.run_with(|runner, block, info, ready| {
             // The caller retains the complete state. Borrow it on every edge.
             runner.propagate_to_successors(block, &info, ready, TAnalyzer::transfer_edge);
-            info
+            (info, None)
         })
     }
 
     /// A read-only projection frees the original state for the last edge.
     /// Its owned transfer must agree with transfer_edge on a borrowed state.
-    /// Only callers with a pure projection and such a transfer should opt in.
+    /// An optional terminal result must equal the projection after its edge and
+    /// block transfers. It must be independent of any prior sibling updates,
+    /// and those omitted transfers must have no effect outside their local state.
     pub(crate) fn run_projected<T>(
         &mut self,
         mut transfer: impl FnMut(&mut TAnalyzer, TAnalyzer::Info, &Edge<'db, 'a>) -> TAnalyzer::Info,
         mut project: impl FnMut(BlockId, &TAnalyzer::Info) -> T,
+        mut terminal: impl FnMut(
+            &TAnalyzer,
+            &TAnalyzer::Info,
+            &MatchInfo<'db>,
+            &MatchArm<'db>,
+        ) -> Option<T>,
     ) -> Vec<Option<T>> {
         self.run_with(|runner, block, info, ready| {
             let result = project(block, &info);
-            runner.propagate_to_successors(block, info, ready, &mut transfer);
-            result
+            // The last arm would be pushed last and popped immediately. A
+            // single predecessor means neither a pending merge nor any
+            // other edge can observe its complete state. Preserve the
+            // ordinary transfer and eager merge of the first arm.
+            if let BlockEnd::Match { info: branch } = &runner.lowered.blocks[block].end
+                && let [first, last] = branch.arms()
+                && runner.predecessor_counts[last.block_id.0] == 1
+                && runner.incoming[last.block_id.0].is_none()
+                && matches!(runner.lowered.blocks[last.block_id].end, BlockEnd::Return(..))
+                && let Some(value) = terminal(&runner.analyzer, &info, branch, last)
+            {
+                let edge = Edge::MatchArm { arm: first, match_info: branch };
+                let next = transfer(&mut runner.analyzer, info, &edge);
+                runner.add_and_maybe_ready(first.block_id, next, ready);
+                runner.predecessor_counts[last.block_id.0] = 0;
+                (result, Some((last.block_id, value)))
+            } else {
+                runner.propagate_to_successors(block, info, ready, &mut transfer);
+                (result, None)
+            }
         })
     }
 
     /// Share the visit and ready-stack order between both retention modes.
     fn run_with<T>(
         &mut self,
-        mut finish: impl FnMut(&mut Self, BlockId, TAnalyzer::Info, &mut Ready<TAnalyzer::Info>) -> T,
+        mut finish: impl FnMut(
+            &mut Self,
+            BlockId,
+            TAnalyzer::Info,
+            &mut Ready<TAnalyzer::Info>,
+        ) -> Completed<T>,
     ) -> Vec<Option<T>> {
         let mut block_info: Vec<Option<T>> = (0..self.lowered.blocks.len()).map(|_| None).collect();
 
@@ -89,7 +122,12 @@ impl<'db, 'a, TAnalyzer: DataflowAnalyzer<'db, 'a>> ForwardDataflowAnalysis<'db,
             self.analyzer.transfer_block(&mut info, block_id, block);
 
             // Transfer to successors and check readiness.
-            block_info[block_id.0] = Some(finish(self, block_id, info, &mut ready));
+            let (exit, terminal) = finish(self, block_id, info, &mut ready);
+            block_info[block_id.0] = Some(exit);
+            if let Some((leaf, value)) = terminal {
+                debug_assert!(block_info[leaf.0].is_none());
+                block_info[leaf.0] = Some(value);
+            }
         }
         assert!(
             self.incoming.iter().all(Option::is_none),

@@ -511,9 +511,20 @@ impl<'a, 'db> EqualityAnalysis<'a, 'db> {
         extern_info: &MatchExternInfo<'db>,
         arm: &MatchArm<'db>,
     ) {
-        let Some((id, _)) = extern_info.function.get_extern(self.db) else { return };
+        if let Some((id, is_some)) = self.array_pop_arm(extern_info, arm) {
+            self.transfer_array_pop_arm(info, extern_info, arm, id, is_some);
+        }
+    }
+
+    /// Shared with terminal projection so both paths validate array variants.
+    fn array_pop_arm(
+        &self,
+        extern_info: &MatchExternInfo<'db>,
+        arm: &MatchArm<'db>,
+    ) -> Option<(ExternFunctionId<'db>, bool)> {
+        let (id, _) = extern_info.function.get_extern(self.db)?;
         // TODO(eytan-starkware): Add support for multipop.
-        let MatchArmSelector::VariantId(variant) = arm.arm_selector else { return };
+        let MatchArmSelector::VariantId(variant) = arm.arm_selector else { return None };
         if id == self.array_pop_front
             || id == self.array_pop_front_consume
             || id == self.array_snapshot_pop_front
@@ -530,8 +541,55 @@ impl<'a, 'db> EqualityAnalysis<'a, 'db> {
                 some_variant.concrete_enum_id.enum_id(self.db),
                 "Expected match to be on an Option<T>"
             );
-            self.transfer_array_pop_arm(info, extern_info, arm, id, variant == some_variant);
+            return Some((id, variant == some_variant));
         }
+        None
+    }
+
+    /// At a constructor-only return the forward and reverse facts expire
+    /// immediately. A fresh relation key cannot union any outputs, so all
+    /// representatives remain the same. Check the exact keys after resolving
+    /// inputs, including other constructors in this leaf.
+    pub(crate) fn preserves_terminal_reps(
+        &self,
+        state: &EqualityState<'db>,
+        branch: &MatchInfo<'db>,
+        arm: &MatchArm<'db>,
+    ) -> bool {
+        let MatchInfo::Extern(extern_info) = branch else { return false };
+        if let Some((_, true)) = self.array_pop_arm(extern_info, arm) {
+            return false;
+        }
+        let stmts = &self.lowered.blocks[arm.block_id].statements;
+        // Bound the pairwise duplicate check. Larger bodies use full transfer.
+        if stmts.len() > 8 {
+            return false;
+        }
+        let mut local = Vec::with_capacity(stmts.len());
+        for stmt in stmts {
+            let key = match stmt {
+                Statement::Const(_) => continue,
+                Statement::EnumConstruct(s) => {
+                    Relation::EnumConstruct(s.variant, state.find_immut(s.input.var_id))
+                }
+                Statement::IntoBox(s) => Relation::Box(state.find_immut(s.input.var_id)),
+                Statement::StructConstruct(s) => {
+                    let ty = self.lowered.variables[s.output].ty;
+                    let fields = s
+                        .inputs
+                        .iter()
+                        .map(|i| FieldVar::Var(state.find_immut(i.var_id)))
+                        .collect();
+                    Relation::StructConstruct(ty, fields)
+                }
+                _ => return false,
+            };
+            if state.forward.contains_key(&key) || local.contains(&key) {
+                return false;
+            }
+            local.push(key);
+        }
+        true
     }
 
     /// Handles the actual array pop arm transfer after validating the Option variant.
@@ -1088,4 +1146,94 @@ fn relation_indices_survive_updates_and_divergent_copies() {
     assert_eq!(state.relation_of(c), Some(&Relation::Snapshot(e)));
     let vars = merge_referenced_vars(&state, &fork).collect_vec();
     assert!(state.reference_reverse.keys().all(|v| vars.contains(v)));
+}
+
+#[test]
+fn terminal_projection_requires_fresh_relations() {
+    use cairo_lang_semantic::test_utils::setup_test_function_from_content;
+
+    use crate::db::LoweringGroup;
+    use crate::ids::ConcreteFunctionWithBodyId;
+    use crate::test_utils::LoweringDatabaseForTesting;
+    use crate::{LoweringStage, StatementSnapshot};
+
+    let db = &LoweringDatabaseForTesting::default();
+    let source = r#"
+        #[target_function]
+        fn decode(mut xs: Span<felt252>) -> Result<u32, u32> {
+            let Some(x) = xs.pop_front() else { return Result::Err(0); };
+            let Some(v): Option<u32> = (*x).try_into() else { return Result::Err(1); };
+            Result::Ok(v)
+        }
+    "#;
+    let test = setup_test_function_from_content(db, source, None, None).unwrap();
+    let function = ConcreteFunctionWithBodyId::from_semantic(db, test.concrete_function_id);
+    let lowered = db.lowered_body(function, LoweringStage::PostBaseline).unwrap();
+    let reference = EqualityAnalysis::analyze(db, lowered);
+    let mut analysis = ForwardDataflowAnalysis::new(lowered, EqualityAnalysis::new(db, lowered));
+    let mut terminals = 0;
+    let visits = analysis.run_projected(
+        EqualityAnalysis::transfer_owned,
+        |block, state| state.assert_same(reference[block.0].as_ref().unwrap()),
+        |analyzer, state, branch, arm| {
+            if !analyzer.preserves_terminal_reps(state, branch, arm) {
+                return None;
+            }
+            terminals += 1;
+            for (var, _) in &lowered.variables {
+                assert_eq!(
+                    state.find_immut(var),
+                    reference[arm.block_id.0].as_ref().unwrap().find_immut(var)
+                );
+            }
+            Some(())
+        },
+    );
+    assert!(visits.iter().map(Option::is_some).eq(reference.iter().map(Option::is_some)));
+    assert!(terminals > 0);
+
+    let analyzer = EqualityAnalysis::new(db, lowered);
+    let branch = lowered
+        .blocks
+        .iter()
+        .find_map(|(_, block)| {
+            let BlockEnd::Match { info: info @ MatchInfo::Extern(ext) } = &block.end else {
+                return None;
+            };
+            analyzer.array_pop_arm(ext, &ext.arms[0]).is_some_and(|(_, some)| some).then_some(info)
+        })
+        .unwrap();
+    let [some, none] = branch.arms() else { panic!("expected pop_front") };
+    let state = EqualityState::default();
+    assert!(!analyzer.preserves_terminal_reps(&state, branch, some));
+    assert!(analyzer.preserves_terminal_reps(&state, branch, none));
+
+    let leaf = &lowered.blocks[none.block_id];
+    let ctor = leaf
+        .statements
+        .iter()
+        .find_map(|stmt| match stmt {
+            Statement::EnumConstruct(s) => Some(s),
+            _ => None,
+        })
+        .unwrap();
+    // A key in the predecessor counts as a collision even when the input
+    // variable is not syntactically the same but has the same root.
+    let mut alias = state.clone();
+    let old = lowered.parameters[0];
+    alias.add_equality(old, ctor.input.var_id);
+    alias.set_relation(Relation::EnumConstruct(ctor.variant, old), ctor.output);
+    assert!(!analyzer.preserves_terminal_reps(&alias, branch, none));
+
+    // Mutate only the guard input. Repeated local keys and unsupported
+    // statements both force the full transfer before any state is changed.
+    for extra in [
+        Statement::EnumConstruct(ctor.clone()),
+        Statement::Snapshot(StatementSnapshot::new(ctor.input, ctor.output, old)),
+    ] {
+        let mut changed = lowered.clone();
+        changed.blocks[none.block_id].statements.push(extra);
+        let analyzer = EqualityAnalysis::new(db, &changed);
+        assert!(!analyzer.preserves_terminal_reps(&state, branch, none));
+    }
 }

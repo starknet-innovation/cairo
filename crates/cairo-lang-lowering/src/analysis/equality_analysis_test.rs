@@ -65,6 +65,7 @@ fn test_equality_analysis(
                 analysis.transfer_owned(state, edge)
             },
             |id, state| state.assert_same(block_states[id.0].as_ref().unwrap()),
+            |_, _, _, _| None,
         );
         assert!(visited.iter().map(Option::is_some).eq(block_states.iter().map(Option::is_some)));
         let expected = lowered

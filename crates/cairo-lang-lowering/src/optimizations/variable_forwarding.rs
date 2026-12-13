@@ -11,7 +11,7 @@ use salsa::Database;
 
 use crate::analysis::def_site::DefSiteAnalysis;
 use crate::analysis::dominator::Dominators;
-use crate::analysis::equality_analysis::EqualityAnalysis;
+use crate::analysis::equality_analysis::{EqualityAnalysis, EqualityState};
 use crate::analysis::topological_order::TopologicalOrder;
 use crate::analysis::use_sites::UseSites;
 use crate::analysis::{DefLocation, ForwardDataflowAnalysis, UseLocation};
@@ -131,29 +131,49 @@ impl Representatives {
             ForwardDataflowAnalysis::new(lowered, EqualityAnalysis::new(db, lowered));
         #[cfg(test)]
         let original = EqualityAnalysis::analyze(db, lowered);
-        let projected = analysis.run_projected(EqualityAnalysis::transfer_owned, |block, state| {
-            #[cfg(test)]
-            state.assert_same(original[block.0].as_ref().expect("missing reference state"));
-            let mut pairs = Vec::new();
-            for &v in &queries[block.0] {
-                let rep = state.find_immut(v);
-                if rep != v {
-                    pairs.push((v, rep));
+        let projected = analysis.run_projected(
+            EqualityAnalysis::transfer_owned,
+            |block, state| {
+                #[cfg(test)]
+                state.assert_same(original[block.0].as_ref().expect("missing reference state"));
+                Self::project(&queries[block.0], state)
+            },
+            |analyzer, state, branch, arm| {
+                if !analyzer.preserves_terminal_reps(state, branch, arm) {
+                    return None;
                 }
-            }
-            let result = Self(pairs);
-            #[cfg(test)]
-            for &v in &queries[block.0] {
-                let rep = state.find_immut(v);
-                assert_eq!(result.find_immut(v), rep);
-                assert_eq!(result.find_immut(rep), state.find_immut(rep));
-                assert_eq!(state.find_immut(rep), rep);
-            }
-            result
-        });
+                #[cfg(test)]
+                {
+                    let exact = original[arm.block_id.0].as_ref().expect("missing terminal state");
+                    for (v, _) in &lowered.variables {
+                        assert_eq!(state.find_immut(v), exact.find_immut(v));
+                    }
+                }
+                Some(Self::project(&queries[arm.block_id.0], state))
+            },
+        );
         #[cfg(test)]
         assert!(projected.iter().map(Option::is_some).eq(original.iter().map(Option::is_some)));
         projected
+    }
+
+    fn project(queries: &[VariableId], state: &EqualityState<'_>) -> Self {
+        let mut pairs = Vec::new();
+        for &v in queries {
+            let rep = state.find_immut(v);
+            if rep != v {
+                pairs.push((v, rep));
+            }
+        }
+        let result = Self(pairs);
+        #[cfg(test)]
+        for &v in queries {
+            let rep = state.find_immut(v);
+            assert_eq!(result.find_immut(v), rep);
+            assert_eq!(result.find_immut(rep), state.find_immut(rep));
+            assert_eq!(state.find_immut(rep), rep);
+        }
+        result
     }
 
     fn find_immut(&self, v: VariableId) -> VariableId {
