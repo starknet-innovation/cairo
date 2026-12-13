@@ -13,6 +13,7 @@ use crate::analysis::def_site::{DefSiteAnalysis, DefSites};
 use crate::analysis::forward::compute_predecessor_counts;
 use crate::analysis::use_sites::UseSites;
 use crate::ids::SemanticFunctionIdEx;
+use crate::optimizations::proof::correlated::{Change, certify};
 use crate::optimizations::proof::schedule::{Update, WINDOW, schedule};
 use crate::optimizations::validate::validate;
 use crate::reorganize_blocks::reorganize_blocks;
@@ -100,27 +101,15 @@ impl Analysis {
     }
 }
 
-/// Validate the exact subrange again while constructing its typed subtotal.
-/// In particular the scheduled step's handler must also serve all possible
-/// earlier failures, including distinct copies of the same closed panic.
-fn emit<'db>(
+/// Only movements in the normalized direction can fail first.
+fn handlers<'db>(
     db: &'db dyn Database,
-    lowered: &mut Lowered<'db>,
+    lowered: &Lowered<'db>,
     xs: &[Movement<'db>],
-    limit: Signed,
 ) -> Option<()> {
-    let first = xs.first()?;
     let last = xs.last()?;
-    let mut end = checked(lowered, last.block)?.clone();
-    let target = Target::get(db);
-    let site = (last.block, end.location);
-    let dest = lowered.variables[first.base.var_id].ty;
-    let mut range = first.amount.range;
-    let mut peak = range.lo;
-    if first.op != last.op || !limit.includes(range) {
-        return None;
-    }
-    for (i, m) in xs.iter().enumerate() {
+    let end = checked(lowered, last.block)?;
+    for m in xs {
         let same = m.op == last.op;
         if same {
             let current = checked(lowered, m.block)?;
@@ -135,9 +124,40 @@ fn emit<'db>(
                 return None;
             }
         }
-        if i == 0 {
-            continue;
-        }
+    }
+    Some(())
+}
+
+fn correlated_plan<'db>(
+    db: &'db dyn Database,
+    lowered: &Lowered<'db>,
+    xs: &[Movement<'db>],
+    limit: Signed,
+) -> Option<subtotal::Plan<'db>> {
+    let changes = xs
+        .iter()
+        .map(|m| Change {
+            update: Update { op: m.op, amount: m.amount.range },
+            key: m.amount.usage.map(|v| v.var_id.index()),
+        })
+        .collect::<Vec<_>>();
+    let range = certify(&changes, limit.hi, Target::get(db))?;
+    handlers(db, lowered, xs)?;
+    // The normalized expression must be typable without correlated facts.
+    subtotal::cheaper(db, xs, limit, range)
+}
+
+fn independent_range(xs: &[Movement<'_>], limit: Signed, target: Target) -> Option<Signed> {
+    let first = xs.first()?;
+    let last = xs.last()?;
+    let mut range = first.amount.range;
+    let mut peak = range.lo;
+    if first.op != last.op || !limit.includes(range) {
+        return None;
+    }
+
+    for m in &xs[1..] {
+        let same = m.op == last.op;
         let op = if same { Operation::Add } else { Operation::Sub };
         range = range.plan(op, m.amount.range, limit, target)?;
         peak = peak.max(range.lo);
@@ -145,8 +165,36 @@ fn emit<'db>(
     if range.lo != peak {
         return None;
     }
-    // Keep the source-order proof independent of subtotal selection.
-    let (ty, sum) = if let Some(plan) = subtotal::cheaper(db, xs, limit, range) {
+
+    Some(range)
+}
+
+/// Validate the exact subrange again while constructing its typed subtotal.
+/// In particular the scheduled step's handler must also serve all possible
+/// earlier failures, including distinct copies of the same closed panic.
+fn emit<'db>(
+    db: &'db dyn Database,
+    lowered: &mut Lowered<'db>,
+    xs: &[Movement<'db>],
+    limit: Signed,
+    alternative: Option<subtotal::Plan<'db>>,
+) -> Option<()> {
+    let first = xs.first()?;
+    let last = xs.last()?;
+    let mut end = checked(lowered, last.block)?.clone();
+    let target = Target::get(db);
+    let site = (last.block, end.location);
+    let dest = lowered.variables[first.base.var_id].ty;
+
+    handlers(db, lowered, xs)?;
+    let plan = match alternative {
+        Some(p) => Some(p),
+        None => {
+            let range = independent_range(xs, limit, target)?;
+            subtotal::cheaper(db, xs, limit, range)
+        }
+    };
+    let (ty, sum) = if let Some(plan) = plan {
         plan.emit(db, lowered, site)
     } else {
         let mut ty = first.amount.ty;
@@ -217,10 +265,22 @@ pub(crate) fn fold<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>) {
         let max = span.max.to_i128().unwrap_or(i128::MAX);
         let updates =
             steps.iter().map(|m| Update { op: m.op, amount: m.amount.range }).collect::<Vec<_>>();
-        let Some(plan) = schedule(&updates, max, Target::get(db)) else { continue };
+        let plan = schedule(&updates, max, Target::get(db));
+        let limit = Signed { lo: 0, hi: max };
+        // Try to beat the partition only when it leaves multiple checks.
+        if plan.as_ref().is_none_or(|v| v.as_slice() != [(0, steps.len())])
+            && let Some(total) = correlated_plan(db, lowered, &steps, limit)
+        {
+            let tx = proposed.get_or_insert_with(|| lowered.clone());
+            if emit(db, tx, &steps, limit, Some(total)).is_none() {
+                return;
+            }
+            continue;
+        }
+        let Some(plan) = plan else { continue };
         let tx = proposed.get_or_insert_with(|| lowered.clone());
         for (start, end) in plan {
-            if emit(db, tx, &steps[start..end], Signed { lo: 0, hi: max }).is_none() {
+            if emit(db, tx, &steps[start..end], limit, None).is_none() {
                 return;
             }
         }
