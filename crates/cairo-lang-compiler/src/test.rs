@@ -744,7 +744,7 @@ fn metering_only_groups_generated_span_loops() {
                         calls += usize::from(c.function.body(&db).unwrap() == Some(body));
                         let path = c.function.full_path(&db);
                         advances += usize::from(
-                            ["::next", "::pop_front", "::pop_back", "::at"]
+                            ["::next", "::pop_front", "::pop_back", "::at", "::deserialize"]
                                 .iter()
                                 .any(|suffix| path.ends_with(suffix)),
                         );
@@ -774,6 +774,13 @@ fn metering_only_groups_generated_span_loops() {
             while i < xs.len() { s += (*xs.at(i)).into(); i += 1; };
             s
         }
+        pub fn records(mut xs: Span<felt252>, mut s: u64) -> u64 {
+            while !xs.is_empty() {
+                let n: u64 = Serde::deserialize(ref xs).unwrap();
+                s += n;
+            };
+            s
+        }
     "#};
     let indirect = indoc! {r#"
         #[feature("byte-span")]
@@ -799,11 +806,18 @@ fn metering_only_groups_generated_span_loops() {
             while i < xs.len() { s += (*xs.at(j)).into(); i += 1; };
             s
         }
+        pub fn other_records(xs: Span<felt252>, mut ys: Span<felt252>, mut s: u64) -> u64 {
+            while !xs.is_empty() {
+                let n: u64 = Serde::deserialize(ref ys).unwrap();
+                s += n;
+            };
+            s
+        }
     "#};
     for (policy, n) in [(LoopMetering::Single, 1), (LoopMetering::Pair, 2), (LoopMetering::Quad, 4)]
     {
-        assert_eq!(compile(policy, direct), [n; 4]);
-        assert_eq!(compile(policy, indirect), [1; 4]);
+        assert_eq!(compile(policy, direct), [n; 5]);
+        assert_eq!(compile(policy, indirect), [1; 5]);
     }
 }
 

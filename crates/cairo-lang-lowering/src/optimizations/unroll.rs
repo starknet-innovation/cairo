@@ -82,7 +82,7 @@ pub(crate) fn group<'db>(
 fn core_method<'db>(
     db: &'db dyn Database,
     call: &StatementCall<'db>,
-    module: &'static str,
+    module: &ModuleHelper<'db>,
     implementation: &str,
     methods: &[&str],
 ) -> bool {
@@ -94,7 +94,6 @@ fn core_method<'db>(
     if !methods.iter().any(|name| method.function.name(db) == SmolStrId::from(db, *name)) {
         return false;
     }
-    let module = ModuleHelper::core(db).submodule(module);
     matches!(db.module_item_by_name(module.id, SmolStrId::from(db, implementation)),
         Ok(Some(ModuleItemId::Impl(id))) if id == imp.impl_def_id(db))
 }
@@ -110,26 +109,55 @@ fn span_header<'db>(db: &'db dyn Database, lowered: &Lowered<'db>) -> bool {
     if !lowered.parameters.contains(&receiver.var_id) {
         return false;
     }
+    let core = ModuleHelper::core(db);
+    let array = core.submodule("array");
     if rest.is_empty() {
         return matches!(&first.outputs[..], [_, result] if *result == test.input.var_id)
-            && (core_method(db, first, "array", "SpanIterator", &["next"])
-                || core_method(db, first, "array", "SpanImpl", &["pop_front", "pop_back"]));
+            && (core_method(db, first, &array, "SpanIterator", &["next"])
+                || core_method(db, first, &array, "SpanImpl", &["pop_front", "pop_back"]));
     }
 
-    // while i < xs.len() { ... xs.at(i) ... }
-    let [Statement::Call(lt)] = rest else { return false };
-    let [index, len] = &lt.inputs[..] else { return false };
+    let [Statement::Call(condition)] = rest else { return false };
     let [_, yes] = &test.arms[..] else { return false };
-    let Some(Statement::Call(at)) = lowered.blocks[yes.block_id].statements.first() else {
+    let Some(Statement::Call(read)) = lowered.blocks[yes.block_id].statements.first() else {
         return false;
     };
-    lowered.parameters.contains(&index.var_id)
-        && first.outputs == [len.var_id]
-        && lt.outputs == [test.input.var_id]
-        && matches!(&at.inputs[..], [xs,i] if xs.var_id == receiver.var_id && i.var_id == index.var_id)
-        && core_method(db, first, "array", "SpanImpl", &["len"])
-        && core_method(db, lt, "integer", "U32PartialOrd", &["lt"])
-        && core_method(db, at, "array", "SpanImpl", &["at"])
+    if condition.outputs != [test.input.var_id] {
+        return false;
+    }
+    match (&condition.inputs[..], &read.inputs[..]) {
+        // while i < xs.len() { ... xs.at(i) ... }
+        ([index, len], [xs, i]) => {
+            xs.var_id == receiver.var_id
+                && i.var_id == index.var_id
+                && lowered.parameters.contains(&index.var_id)
+                && first.outputs == [len.var_id]
+                && core_method(db, first, &array, "SpanImpl", &["len"])
+                && core_method(db, condition, &core.submodule("integer"), "U32PartialOrd", &["lt"])
+                && core_method(db, read, &array, "SpanImpl", &["at"])
+        }
+        // while !xs.is_empty() { ... Serde::deserialize(ref xs) ... }
+        ([empty], [xs]) => {
+            xs.var_id == receiver.var_id
+                && first.outputs == [empty.var_id]
+                && core_method(db, first, &array, "SpanImpl", &["is_empty"])
+                && core_method(db, condition, &core, "BoolNot", &["not"])
+                && is_deserialize(db, read)
+        }
+        _ => false,
+    }
+}
+
+/// Resolve the Serde trait itself, since derived implementations are local to each user type.
+fn is_deserialize<'db>(db: &'db dyn Database, call: &StatementCall<'db>) -> bool {
+    let FunctionLongId::Semantic(id) = call.function.long(db) else { return false };
+    let GenericFunctionId::Impl(method) = id.get_concrete(db).generic_function else {
+        return false;
+    };
+    let serde = ModuleHelper::core(db).submodule("serde");
+    method.function.name(db) == SmolStrId::from(db, "deserialize")
+        && matches!(db.module_item_by_name(serde.id, SmolStrId::from(db, "Serde")),
+            Ok(Some(ModuleItemId::Trait(id))) if id == method.function.trait_id(db))
 }
 
 pub(super) fn pair<'db>(
