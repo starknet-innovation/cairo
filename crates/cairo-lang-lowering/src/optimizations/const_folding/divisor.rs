@@ -3,7 +3,9 @@
 use cairo_lang_defs::ids::ModuleItemId;
 use cairo_lang_filesystem::ids::SmolStrId;
 use cairo_lang_semantic::GenericArgumentId;
-use cairo_lang_semantic::corelib::{CorelibSemantic, bounded_int_ty, core_nonzero_ty};
+use cairo_lang_semantic::corelib::{
+    CorelibSemantic, bounded_int_ty, core_nonzero_ty, try_extract_bounded_int_type,
+};
 use cairo_lang_semantic::helper::ModuleHelper;
 use cairo_lang_semantic::items::constant::ConstValue;
 use cairo_lang_semantic::items::imp::{ConcreteImplLongId, ImplLongId};
@@ -42,8 +44,22 @@ impl<'db> ConstFoldingContext<'db, '_> {
         {
             return None;
         }
+        // A preceding split may already provide a smaller type for the dividend.
+        // Pass that SSA value itself to Sierra. A bound in the analysis alone
+        // cannot change the signature of the emitted operation.
+        let (input, lhs, upper) = self
+            .widened_from
+            .get(&call.inputs[0].var_id)
+            .and_then(|&source| {
+                let inner = self.variables[source.var_id].ty;
+                let (lo, hi) = try_extract_bounded_int_type(db, inner)?;
+                let max = hi.to_int(db)?;
+                (lo.to_int(db)?.is_zero() && max >= divisor && max < &range.max)
+                    .then_some((source, inner, max))
+            })
+            .unwrap_or((call.inputs[0], ty, &range.max));
         let rhs = bounded_int_ty(db, divisor.clone(), divisor.clone());
-        let quotient = bounded_int_ty(db, 0.into(), &range.max / divisor);
+        let quotient = bounded_int_ty(db, 0.into(), upper / divisor);
         let remainder = bounded_int_ty(db, 0.into(), divisor - 1);
         let value = ConstValue::Int(divisor.clone(), rhs).intern(db);
         let nz = ConstValue::NonZero(value).intern(db);
@@ -57,10 +73,10 @@ impl<'db> ConstFoldingContext<'db, '_> {
         else {
             return None;
         };
-        let generic_args = [ty, rhs, quotient, remainder].map(GenericArgumentId::Type).to_vec();
+        let generic_args = [lhs, rhs, quotient, remainder].map(GenericArgumentId::Type).to_vec();
         let witness = ConcreteImplLongId { impl_def_id, generic_args }.intern(db);
         let args = vec![
-            GenericArgumentId::Type(ty),
+            GenericArgumentId::Type(lhs),
             GenericArgumentId::Type(rhs),
             GenericArgumentId::Impl(ImplLongId::Concrete(witness).intern(db)),
         ];
@@ -76,6 +92,7 @@ impl<'db> ConstFoldingContext<'db, '_> {
             location,
         ));
         self.additional_stmts.push(Statement::Const(StatementConst::new_flat(nz, constant)));
+        call.inputs[0] = input;
         call.inputs[1].var_id = constant;
         call.function = function;
         Some([(0, quotient), (1, remainder)].map(|(index, from)| {
