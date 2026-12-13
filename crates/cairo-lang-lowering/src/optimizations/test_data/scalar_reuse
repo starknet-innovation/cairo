@@ -186,33 +186,37 @@ test_scalar_reuse
 
 //! > cairo_code
 #[target_function]
-fn foo(x: felt252, y: felt252) -> (felt252, felt252, felt252) {
-    let a = core::pedersen::pedersen(x, y);
-    let b = core::pedersen::pedersen(y, x);
-    (a, b, core::pedersen::pedersen(x, y))
+fn foo(x: felt252, y: starknet::ContractAddress) -> (felt252, felt252, felt252) {
+    let a = core::pedersen::pedersen(x, y.into());
+    let b = core::pedersen::pedersen(y.into(), x);
+    (a, b, core::pedersen::pedersen(x, y.into()))
 }
 
 //! > semantic_diagnostics
 
 //! > before
-Parameters: v0: core::felt252, v1: core::felt252
+Parameters: v0: core::felt252, v1: core::starknet::contract_address::ContractAddress
 blk0 (root):
 Statements:
-  (v2: core::felt252) <- core::pedersen::pedersen(v0, v1)
-  (v3: core::felt252) <- core::pedersen::pedersen(v1, v0)
-  (v4: core::felt252) <- core::pedersen::pedersen(v0, v1)
-  (v5: (core::felt252, core::felt252, core::felt252)) <- struct_construct(v2, v3, v4)
+  (v2: core::felt252) <- core::starknet::contract_address::contract_address_to_felt252(v1)
+  (v3: core::felt252) <- core::pedersen::pedersen(v0, v2)
+  (v4: core::felt252) <- core::starknet::contract_address::contract_address_to_felt252(v1)
+  (v5: core::felt252) <- core::pedersen::pedersen(v4, v0)
+  (v6: core::felt252) <- core::starknet::contract_address::contract_address_to_felt252(v1)
+  (v7: core::felt252) <- core::pedersen::pedersen(v0, v6)
+  (v8: (core::felt252, core::felt252, core::felt252)) <- struct_construct(v3, v5, v7)
 End:
-  Return(v5)
+  Return(v8)
 
 //! > after
-Parameters: v0: core::felt252, v1: core::felt252
+Parameters: v0: core::felt252, v1: core::starknet::contract_address::ContractAddress
 blk0 (root):
 Statements:
-  (v2: core::felt252) <- core::pedersen::pedersen(v0, v1)
-  (v3: core::felt252) <- core::pedersen::pedersen(v1, v0)
-  (v5: (core::felt252, core::felt252, core::felt252)) <- struct_construct(v2, v3, v2)
+  (v2: core::felt252) <- core::starknet::contract_address::contract_address_to_felt252(v1)
+  (v3: core::felt252) <- core::pedersen::pedersen(v0, v2)
+  (v5: core::felt252) <- core::pedersen::pedersen(v2, v0)
+  (v8: (core::felt252, core::felt252, core::felt252)) <- struct_construct(v3, v5, v3)
 End:
-  Return(v5)
+  Return(v8)
 
 //! > lowering_diagnostics

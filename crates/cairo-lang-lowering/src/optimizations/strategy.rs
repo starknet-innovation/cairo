@@ -101,7 +101,7 @@ impl<'db> ApplyOptimization<'db> for OptimizationPhase<'db> {
             OptimizationPhase::ConstFolding => const_folding(db, function, lowered),
             OptimizationPhase::ReuseGuards => super::const_folding::guards::fold(db, lowered),
             OptimizationPhase::Cse => {
-                cse_with_calls(lowered, reusable_binary(db), key_derivations(db))
+                cse_with_calls(lowered, reusable_binary(db), Some(key_derivations(db)))
             }
             OptimizationPhase::EarlyUnsafePanic => early_unsafe_panic(db, lowered),
             OptimizationPhase::DedupBlocks => dedup_blocks(lowered),

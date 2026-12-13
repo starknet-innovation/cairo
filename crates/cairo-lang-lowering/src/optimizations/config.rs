@@ -198,19 +198,26 @@ pub(super) fn reusable_binary<'db>(db: &'db dyn Database) -> Vec<Scalar<'db>> {
 /// Value computations used by storage paths. These have no access to
 /// storage. Some consume proof builtins, so this is a separate policy
 /// from motion and speculation. Only reuse an already computed value.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, salsa::SalsaValue)]
+pub(super) struct KeyDerivations<'db> {
+    pub hash: FunctionId<'db>,
+    pub address: FunctionId<'db>,
+    pub reduce: FunctionId<'db>,
+}
+
 #[salsa::tracked(returns(ref))]
-pub(super) fn key_derivations<'db>(db: &'db dyn Database) -> [FunctionId<'db>; 3] {
+pub(super) fn key_derivations<'db>(db: &'db dyn Database) -> KeyDerivations<'db> {
     let core = ModuleHelper::core(db);
     let starknet = core.submodule("starknet");
-    [
-        core.submodule("pedersen").function_id("pedersen", vec![]).lowered(db),
-        starknet
+    KeyDerivations {
+        hash: core.submodule("pedersen").function_id("pedersen", vec![]).lowered(db),
+        address: starknet
             .submodule("contract_address")
             .function_id("contract_address_to_felt252", vec![])
             .lowered(db),
-        starknet
+        reduce: starknet
             .submodule("storage_access")
             .function_id("storage_base_address_from_felt252", vec![])
             .lowered(db),
-    ]
+    }
 }

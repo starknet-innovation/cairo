@@ -7,9 +7,10 @@ use std::iter::zip;
 use cairo_lang_semantic::items::constant::ConstValueId;
 use cairo_lang_semantic::{ConcreteVariant, TypeId};
 use cairo_lang_utils::unordered_hash_map::{Entry, UnorderedHashMap};
+use cairo_lang_utils::unordered_hash_set::UnorderedHashSet;
 use itertools::Itertools;
 
-use super::config::Scalar;
+use super::config::{KeyDerivations, Scalar};
 use crate::ids::FunctionId;
 use crate::optimizations::var_renamer::VarRenamer;
 use crate::utils::RebuilderEx;
@@ -57,6 +58,10 @@ struct CseContext<'db> {
     snapshot_remappings: UnorderedHashMap<VariableId, VariableId>,
     /// Reverse index for transporting the value of an expression along a goto.
     scalars: UnorderedHashMap<VariableId, (Scalar<'db>, [VariableId; 2])>,
+    /// Restrict reuse to address-keyed paths. Extending the live range of
+    /// an integer-indexed vector's base can increase branch balancing costs.
+    addresses: UnorderedHashSet<VariableId>,
+    paths: UnorderedHashSet<VariableId>,
     /// Arena.
     variables: &'db VariableArena<'db>,
 }
@@ -68,6 +73,8 @@ impl<'db> CseContext<'db> {
             var_replacements: UnorderedHashMap::default(),
             snapshot_remappings: UnorderedHashMap::default(),
             scalars: Default::default(),
+            addresses: Default::default(),
+            paths: Default::default(),
             variables,
         }
     }
@@ -77,7 +84,7 @@ impl<'db> CseContext<'db> {
         &mut self,
         stmt: &Statement<'db>,
         reusable: &[Scalar<'db>],
-        derivations: &[FunctionId<'db>],
+        derivations: Option<&KeyDerivations<'db>>,
     ) -> bool {
         let outputs = stmt.outputs();
         if outputs.iter().any(|output| self.variables[*output].info.copyable.is_err())
@@ -110,16 +117,34 @@ impl<'db> CseContext<'db> {
                 if !s.with_coupon
                     && !s.is_specialization_base_call
                     && outputs.len() == 1
-                    && derivations.contains(&s.function) =>
+                    && let Some(keys) = derivations
+                    && (s.function == keys.address
+                        || s.function == keys.hash
+                        || s.function == keys.reduce) =>
             {
-                // Preserve input order even for two values of the same type.
-                // Never cache a storage read or suppress an observable effect.
-                let (first, second) = match s.inputs.as_slice() {
-                    [a] => (a, None),
-                    [a, b] => (a, Some(self.resolve_var(b.var_id))),
+                match s.inputs.as_slice() {
+                    [a] if s.function == keys.address => {
+                        self.addresses.insert(outputs[0]);
+                        ExpressionKey::Derivation(s.function, self.resolve_var(a.var_id), None)
+                    }
+                    [a, b]
+                        if s.function == keys.hash
+                            && self.addresses.contains(&self.resolve_var(b.var_id)) =>
+                    {
+                        self.paths.insert(outputs[0]);
+                        ExpressionKey::Derivation(
+                            s.function,
+                            self.resolve_var(a.var_id),
+                            Some(self.resolve_var(b.var_id)),
+                        )
+                    }
+                    [a] if s.function == keys.reduce
+                        && self.paths.contains(&self.resolve_var(a.var_id)) =>
+                    {
+                        ExpressionKey::Derivation(s.function, self.resolve_var(a.var_id), None)
+                    }
                     _ => return false,
-                };
-                ExpressionKey::Derivation(s.function, self.resolve_var(first.var_id), second)
+                }
             }
             Statement::Call(s) => {
                 let Some(op) = Scalar::classify(s, reusable) else { return false };
@@ -176,13 +201,13 @@ impl<'db> CseContext<'db> {
 ///
 /// Blocks must be ordered topologically for the execution to be valid.
 pub fn cse<'db>(lowered: &mut Lowered<'db>) {
-    cse_with_calls(lowered, &[], &[]);
+    cse_with_calls(lowered, &[], None);
 }
 
 pub(super) fn cse_with_calls<'db>(
     lowered: &mut Lowered<'db>,
     reusable: &[Scalar<'db>],
-    derivations: &[FunctionId<'db>],
+    derivations: Option<&KeyDerivations<'db>>,
 ) {
     if lowered.blocks.is_empty() {
         return;
