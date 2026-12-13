@@ -1,20 +1,23 @@
-//! Promote a zero-based checked accumulation to a field value in a private loop.
+//! Promote independent zero-based totals to field values in a private loop.
 //!
 //! A checked unsigned counter increment on every back edge bounds the number of
 //! updates by max(counter)+1. Count even the update before a failing increment.
 //! No assumption about array lengths, available gas, or the number of back edges
 //! actually taken is needed for this arithmetic bound. Convert back on exit.
+use std::cell::OnceCell;
+
 use cairo_lang_semantic::corelib::{self, CorelibSemantic};
 use cairo_lang_semantic::helper::ModuleHelper;
 use cairo_lang_semantic::items::functions::GenericFunctionId;
 use cairo_lang_semantic::{GenericArgumentId, MatchArmSelector, TypeId};
+use cairo_lang_utils::unordered_hash_set::UnorderedHashSet;
 use num_traits::{One, Zero};
 use salsa::Database;
 
 use super::{Operation, Target, priv_const_folding_info, wide};
-use crate::analysis::DefLocation;
 use crate::analysis::def_site::{DefSiteAnalysis, DefSites};
 use crate::analysis::use_sites::UseSites;
+use crate::analysis::{DefLocation, UseLocation};
 use crate::db::LoweringGroup;
 use crate::ids::{
     ConcreteFunctionWithBodyId, ConcreteFunctionWithBodyLongId, FunctionId, GeneratedFunction,
@@ -36,11 +39,7 @@ fn plain(c: &StatementCall<'_>) -> bool {
 
 /// Generated functions are only addressable through the lowering of their
 /// source function. Require one external entry and no sibling generated units.
-fn starts_at_zero<'db>(
-    db: &'db dyn Database,
-    f: ConcreteFunctionWithBodyId<'db>,
-    slot: usize,
-) -> Option<()> {
+fn zero_slots<'db>(db: &'db dyn Database, f: ConcreteFunctionWithBodyId<'db>) -> Option<Vec<bool>> {
     let ConcreteFunctionWithBodyLongId::Generated(GeneratedFunction {
         parent,
         key: GeneratedFunctionKey::Loop(_),
@@ -57,25 +56,27 @@ fn starts_at_zero<'db>(
     }
     let parent = db.lowered_body(id, LoweringStage::Monomorphized).ok()?;
     let target = f.function_id(db).ok()?;
-    let mut found = false;
+    let mut found = None;
     for (_, block) in parent.blocks.iter() {
         for (i, stmt) in block.statements.iter().enumerate() {
             let Statement::Call(call) = stmt else { continue };
             if call.function != target {
                 continue;
             }
-            let start = call.inputs.get(slot)?.var_id;
-            let zero = block.statements[..i].iter().any(|s| {
-                let Statement::Const(c) = s else { return false };
-                !c.boxed && c.output == start && c.value.to_int(db).is_some_and(Zero::is_zero)
-            });
-            if found || !plain(call) || !zero {
+            if found.is_some() || !plain(call) {
                 return None;
             }
-            found = true;
+            let zeros = block.statements[..i]
+                .iter()
+                .filter_map(|s| {
+                    let Statement::Const(c) = s else { return None };
+                    (!c.boxed && c.value.to_int(db).is_some_and(Zero::is_zero)).then_some(c.output)
+                })
+                .collect::<UnorderedHashSet<_>>();
+            found = Some(call.inputs.iter().map(|v| zeros.contains(&v.var_id)).collect());
         }
     }
-    found.then_some(())
+    found
 }
 
 fn tail<'a, 'db>(
@@ -179,7 +180,15 @@ fn iterations<'db>(
 /// Reuse only a closed failure block, since its incoming edge will move
 /// from the loop body to the exit and no local state may leak through it.
 fn closed_failure(body: &Lowered<'_>, b: BlockId) -> bool {
-    let block = &body.blocks[b];
+    let mut block = &body.blocks[b];
+    // A shared panic may have a distinct arm per update. Follow the
+    // forwarding edge only if it has no effects and carries no values.
+    if let BlockEnd::Goto(target, remapping) = &block.end
+        && remapping.is_empty()
+        && block.statements.is_empty()
+    {
+        block = &body.blocks[*target];
+    }
     let [Statement::Call(f), Statement::EnumConstruct(e)] = block.statements.as_slice() else {
         return false;
     };
@@ -223,13 +232,50 @@ pub(crate) fn enter<'db>(
     statement
 }
 
-fn propose<'db>(
+/// Derive proof inputs from the original body. Every checked induction
+/// variable bounds all updates on the unique back edge.
+struct Region {
+    defs: DefSites,
+    uses: UseSites,
+    starts: Vec<bool>,
+    count: u128,
+}
+
+impl Region {
+    fn analyze<'db>(
+        db: &'db dyn Database,
+        f: ConcreteFunctionWithBodyId<'db>,
+        body: &Lowered<'db>,
+        back: &StatementCall<'db>,
+    ) -> Option<Self> {
+        let defs = DefSiteAnalysis::analyze(body);
+        let count = body
+            .parameters
+            .iter()
+            .zip(&back.inputs)
+            .filter_map(|(&index, arg)| iterations(db, body, &defs, index, arg.var_id))
+            .min()?;
+        Some(Self { defs, uses: UseSites::analyze(body), starts: zero_slots(db, f)?, count })
+    }
+}
+
+struct Plan<'db> {
+    slot: usize,
+    block: BlockId,
+    exit: BlockId,
+    total: VarUsage<'db>,
+    term: VarUsage<'db>,
+    op: Operation,
+}
+
+fn plan<'db>(
     db: &'db dyn Database,
     f: ConcreteFunctionWithBodyId<'db>,
     body: &Lowered<'db>,
     b: BlockId,
     back: &StatementCall<'db>,
-) -> Option<(usize, Lowered<'db>)> {
+    analysis: &OnceCell<Option<Region>>,
+) -> Option<Plan<'db>> {
     let BlockEnd::Match { info: MatchInfo::Extern(cast) } = &body.blocks[b].end else {
         return None;
     };
@@ -245,9 +291,8 @@ fn propose<'db>(
     } else {
         return None;
     };
-    if cast.arms.len() != if signed { 3 } else { 2 }
-        || cast.arms.iter().any(|a| a.var_ids.len() != 1)
-    {
+    let arity = if signed { 3 } else { 2 };
+    if cast.arms.len() != arity || cast.arms.iter().any(|a| a.var_ids.len() != 1) {
         return None;
     }
     // The recurrent result must be passed directly at the same argument
@@ -271,8 +316,10 @@ fn propose<'db>(
     if !supported || body.variables[term.var_id].ty != ty {
         return None;
     }
-    let uses = UseSites::analyze(body);
-    if uses.use_count(total.var_id) != 2
+    let region = analysis.get_or_init(|| Region::analyze(db, f, body, back)).as_ref()?;
+    let uses = &region.uses;
+    if !*region.starts.get(slot)?
+        || uses.use_count(total.var_id) != 2
         || uses.use_count(next) != 1
         || cast.arms[1..]
             .iter()
@@ -280,43 +327,53 @@ fn propose<'db>(
     {
         return None;
     }
-    let defs = DefSiteAnalysis::analyze(body);
-    let source = widened(db, body, &defs, term.var_id)?;
-    let counts = || {
-        body.parameters
-            .iter()
-            .zip(&back.inputs)
-            .filter_map(|(&index, arg)| iterations(db, body, &defs, index, arg.var_id))
-    };
+    let source = widened(db, body, &region.defs, term.var_id)?;
     let source_ty = body.variables[source].ty;
     let bounded = if signed {
         // Signed widening and product witnesses may straddle zero. Both
         // underflow and overflow must be impossible at every prefix.
         let amount = lib.signed_interval(db, source_ty)?;
         let limit = lib.signed_interval(db, ty)?;
-        counts().any(|n| amount.prefixes(op, n).is_some_and(|prefix| limit.includes(prefix)))
+        limit.includes(amount.prefixes(op, region.count)?)
     } else {
         let amount = lib.unsigned_interval(db, source_ty)?.hi;
         let limit = lib.unsigned_interval(db, ty)?.hi;
-        counts().any(|n| amount <= limit / n)
+        amount <= limit / region.count
     };
     if !bounded {
         return None;
     }
-    starts_at_zero(db, f, slot)?;
-    // These are the only two uses of the old total. On the back edge
-    // the new field result is forwarded. At the terminal use we project
-    // the field back to the original integer before constructing the tuple.
-    let exit = body.blocks.iter().find_map(|(id, block)| {
-        let terminal = matches!(block.end, BlockEnd::Return(..));
-        let observes_total = block.statements.iter().any(|stmt| {
-            let Statement::StructConstruct(s) = stmt else { return false };
-            s.inputs.iter().any(|v| v.var_id == total.var_id)
-        });
-        (terminal && observes_total).then_some(id)
+    // Exactly one terminal observer and one update. The next value
+    // has only the recursive use. Neither can feed a sibling update.
+    let exit = uses.use_locs(total.var_id).find_map(|(location, _)| {
+        let UseLocation::Statement((id, i)) = location else { return None };
+        let block = &body.blocks[id];
+        (matches!(block.end, BlockEnd::Return(..))
+            && matches!(block.statements[i], Statement::StructConstruct(_)))
+        .then_some(id)
     })?;
+    Some(Plan { slot, block: b, exit, total, term, op })
+}
+
+/// Replace the update in place. Chain projections by moving the
+/// terminal sequence to the success block. No observable operation
+/// moves across a reachable failure.
+fn apply<'db>(
+    db: &'db dyn Database,
+    body: &Lowered<'db>,
+    out: &mut Lowered<'db>,
+    plan: Plan<'db>,
+    exit: BlockId,
+) -> Option<BlockId> {
+    let Plan { slot, block: b, total, term, op, .. } = plan;
+    let BlockEnd::Match { info: MatchInfo::Extern(cast) } = &body.blocks[b].end else {
+        return None;
+    };
+    let core = db.core_info();
+    let ty = body.variables[total.var_id].ty;
+    let signed = ty == core.i64 || ty == core.i128;
     let mut cast = cast.clone();
-    let mut out = body.clone();
+    let next = cast.arms[0].var_ids[0];
     let field = core.felt252;
     out.signature.params[slot] = field;
     out.variables[total.var_id] = Variable::with_default_context(db, field, total.location);
@@ -324,7 +381,7 @@ fn propose<'db>(
     let name = if op == Operation::Sub { "felt252_sub" } else { "felt252_add" };
     let update = ModuleHelper::core(db).function_id(name, vec![]).lowered(db);
     let site = (b, cast.location);
-    let delta = wide::call(db, &mut out, site, lift(db, ty), vec![term], field);
+    let delta = wide::call(db, out, site, lift(db, ty), vec![term], field);
     out.blocks[b].statements.push(Statement::Call(StatementCall {
         function: update,
         inputs: vec![total, delta],
@@ -347,7 +404,8 @@ fn propose<'db>(
         }
     }
     cast.inputs = vec![total];
-    cast.arms[0].block_id = out.blocks.push(success);
+    let success = out.blocks.push(success);
+    cast.arms[0].block_id = success;
     cast.arms[0].var_ids[0] = restored;
     if ty == core.u128 {
         let (split, selectors) = wide::split(db);
@@ -375,9 +433,7 @@ fn propose<'db>(
         cast.arms[1].var_ids.clear();
     }
     out.blocks[exit].end = BlockEnd::Match { info: MatchInfo::Extern(cast) };
-    reorganize_blocks(&mut out);
-    validate(&out).ok()?;
-    Some((slot, out))
+    Some(success)
 }
 
 /// Both sides of the private signature change consult this query.
@@ -385,7 +441,7 @@ fn propose<'db>(
 pub(crate) fn proposed<'db>(
     db: &'db dyn Database,
     f: ConcreteFunctionWithBodyId<'db>,
-) -> Option<(usize, Lowered<'db>)> {
+) -> Option<(Vec<usize>, Lowered<'db>)> {
     let target = Target::get(db);
     if db.optimizations().skip_const_folding()
         || !target.upcast
@@ -404,5 +460,24 @@ pub(crate) fn proposed<'db>(
         return None;
     }
     let back = tail(db, f, body)?;
-    body.blocks.iter().find_map(|(b, _)| propose(db, f, body, b, back))
+    let analysis = OnceCell::new();
+    let plans = body
+        .blocks
+        .iter()
+        .filter_map(|(b, _)| plan(db, f, body, b, back, &analysis))
+        .collect::<Vec<_>>();
+    if plans.is_empty() {
+        return None;
+    }
+    let mut out = body.clone();
+    let mut exits = body.blocks.iter().map(|(b, _)| b).collect::<Vec<_>>();
+    let mut slots = Vec::with_capacity(plans.len());
+    for plan in plans {
+        let destination = &mut exits[plan.exit.0];
+        slots.push(plan.slot);
+        *destination = apply(db, body, &mut out, plan, *destination)?;
+    }
+    reorganize_blocks(&mut out);
+    validate(&out).ok()?;
+    Some((slots, out))
 }

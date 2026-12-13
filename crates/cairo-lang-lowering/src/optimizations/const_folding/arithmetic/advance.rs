@@ -13,7 +13,7 @@ use cairo_lang_semantic::helper::ModuleHelper;
 use cairo_lang_semantic::items::functions::GenericFunctionId;
 use salsa::Database;
 
-use super::{Target, iterations, priv_const_folding_info, starts_at_zero, tail};
+use super::{Target, iterations, priv_const_folding_info, tail, zero_slots};
 use crate::analysis::DefLocation;
 use crate::analysis::def_site::DefSiteAnalysis;
 use crate::analysis::dominator::Dominators;
@@ -50,6 +50,7 @@ fn rewrite<'db>(
         .peekable();
     reads.peek()?;
     let back = tail(db, f, body)?;
+    let starts = zero_slots(db, f)?;
     let defs = DefSiteAnalysis::analyze(body);
     let DefLocation::Statement((tail_block, _)) = defs[back.outputs.first()?.index()]? else {
         return None;
@@ -83,7 +84,7 @@ fn rewrite<'db>(
             || var.info.droppable.is_err()
             || var.ty != ModuleHelper::core(db).submodule("array").ty("Span", args.clone())
             || iterations(db, body, &defs, at.var_id, back.inputs[counter].var_id).is_none()
-            || starts_at_zero(db, f, counter).is_none()
+            || starts.get(counter) != Some(&true)
             || !dom
                 .get_or_insert_with(|| Dominators::analyze(body))
                 .dominates(hit.block_id, tail_block)

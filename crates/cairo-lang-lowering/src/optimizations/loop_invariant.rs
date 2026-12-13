@@ -106,7 +106,7 @@ pub(super) fn redundant_parameter(
 }
 
 /// Apply once immediately before trimming. Choose an invariant expression
-/// or a bounded indexed accumulator on both sides of the private call.
+/// or bounded indexed accumulators on both sides of the private call.
 /// Both transformations use the PostBaseline parameter list.
 pub(super) fn hoist<'db>(
     db: &'db dyn Database,
@@ -137,11 +137,13 @@ pub(super) fn hoist<'db>(
                 continue;
             }
             let Some(p) = plan(db, callee) else {
-                if let Some((slot, _)) = indexed::proposed(db, callee) {
-                    entries.push((
-                        i,
-                        indexed::enter(db, &mut lowered.variables, &mut call.inputs[*slot]),
-                    ));
+                if let Some((slots, _)) = indexed::proposed(db, callee) {
+                    for &slot in slots {
+                        entries.push((
+                            i,
+                            indexed::enter(db, &mut lowered.variables, &mut call.inputs[slot]),
+                        ));
+                    }
                 }
                 continue;
             };
