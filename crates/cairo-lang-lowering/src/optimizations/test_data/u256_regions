@@ -1650,7 +1650,7 @@ End:
 
 //! > ==========================================================================
 
-//! > One split for an opening and interleaved charges widened from unsigned words.
+//! > Retain scalar borrows on three widened charges with a possible limb carry.
 
 //! > test_runner_name
 test_multiword
@@ -1733,56 +1733,372 @@ blk0 (root):
 Statements:
   (v4: core::integer::u256) <- core::integer::U128IntoU256::into(v0)
   (v5: core::integer::u256) <- core::integer::U64IntoU256::into(v1)
-  (v6: core::felt252) <- core::integer::u128_to_felt252(v0)
-  (v7: core::integer::u128) <- core::internal::bounded_int::upcast::<core::integer::u64, core::integer::u128>(v1)
-  (v8: core::felt252) <- core::integer::u128_to_felt252(v7)
-  (v9: core::felt252) <- core::felt252_sub(v6, v8)
-  (v10: core::felt252) <- core::integer::u128_to_felt252(v2)
-  (v11: core::felt252) <- core::felt252_sub(v9, v10)
-  (v12: core::integer::u128) <- core::internal::bounded_int::upcast::<core::integer::u8, core::integer::u128>(v3)
-  (v13: core::felt252) <- core::integer::u128_to_felt252(v12)
-  (v14: core::felt252) <- core::felt252_sub(v11, v13)
+  (v6: core::integer::u128) <- core::internal::bounded_int::upcast::<core::integer::u64, core::integer::u128>(v1)
 End:
-  Match(match core::integer::u128s_from_felt252(v14) {
-    U128sFromFelt252Result::Narrow(v15) => blk1,
-    U128sFromFelt252Result::Wide(v16, v17) => blk2,
+  Match(match core::integer::u128_overflowing_sub(v0, v6) {
+    Result::Ok(v7) => blk1,
+    Result::Err(v8) => blk6,
   })
 
 blk1:
 Statements:
-  (v18: core::integer::u128) <- 0
-  (v19: core::integer::u256) <- struct_construct(v15, v18)
-  (v20: core::option::Option::<core::integer::u256>) <- Option::Some(v19)
 End:
-  Goto(blk3, {v20 -> v21})
+  Match(match core::integer::u128_overflowing_sub(v7, v2) {
+    Result::Ok(v9) => blk2,
+    Result::Err(v10) => blk5,
+  })
 
 blk2:
 Statements:
-  (v22: ()) <- struct_construct()
-  (v23: core::option::Option::<core::integer::u256>) <- Option::None(v22)
+  (v11: core::integer::u128) <- core::internal::bounded_int::upcast::<core::integer::u8, core::integer::u128>(v3)
 End:
-  Goto(blk3, {v23 -> v21})
+  Match(match core::integer::u128_overflowing_sub(v9, v11) {
+    Result::Ok(v12) => blk3,
+    Result::Err(v13) => blk4,
+  })
 
 blk3:
 Statements:
-  (v24: core::felt252) <- 39879774624085075084607933104993585622903
-  (v25: core::panics::PanicResult::<(core::integer::u256,)>) <- core::option::OptionTraitImpl::<core::integer::u256>::expect(v21, v24)
+  (v14: core::integer::u128) <- 0
+  (v15: core::integer::u256) <- struct_construct(v12, v14)
+  (v16: core::option::Option::<core::integer::u256>) <- Option::Some(v15)
 End:
-  Match(match_enum(v25) {
-    PanicResult::Ok(v26) => blk4,
-    PanicResult::Err(v27) => blk5,
+  Goto(blk8, {v16 -> v17})
+
+blk4:
+Statements:
+End:
+  Goto(blk7, {})
+
+blk5:
+Statements:
+End:
+  Goto(blk7, {})
+
+blk6:
+Statements:
+End:
+  Goto(blk7, {})
+
+blk7:
+Statements:
+  (v18: ()) <- struct_construct()
+  (v19: core::option::Option::<core::integer::u256>) <- Option::None(v18)
+End:
+  Goto(blk8, {v19 -> v17})
+
+blk8:
+Statements:
+  (v20: core::felt252) <- 39879774624085075084607933104993585622903
+  (v21: core::panics::PanicResult::<(core::integer::u256,)>) <- core::option::OptionTraitImpl::<core::integer::u256>::expect(v17, v20)
+End:
+  Match(match_enum(v21) {
+    PanicResult::Ok(v22) => blk9,
+    PanicResult::Err(v23) => blk10,
+  })
+
+blk9:
+Statements:
+  (v24: core::integer::u256) <- struct_destructure(v22)
+  (v25: (core::integer::u256,)) <- struct_construct(v24)
+  (v26: core::panics::PanicResult::<(core::integer::u256,)>) <- PanicResult::Ok(v25)
+End:
+  Return(v26)
+
+blk10:
+Statements:
+  (v27: core::panics::PanicResult::<(core::integer::u256,)>) <- PanicResult::Err(v23)
+End:
+  Return(v27)
+
+//! > ==========================================================================
+
+//! > One split for a widened opening with four charges that may carry.
+
+//! > test_runner_name
+test_multiword
+
+//! > cairo_code
+#[target_function]
+fn debit(a: u128, b: u64, c: u128, d: u8, e: u32) -> u256 {
+    let initial: u256 = a.into();
+    initial - b.into() - c.into() - d.into() - e.into()
+}
+
+//! > semantic_diagnostics
+
+//! > lowering_diagnostics
+
+//! > before
+Parameters: v0: core::integer::u128, v1: core::integer::u64, v2: core::integer::u128, v3: core::integer::u8, v4: core::integer::u32
+blk0 (root):
+Statements:
+  (v5: core::integer::u256) <- core::integer::U128IntoU256::into(v0)
+  (v6: core::integer::u256) <- core::integer::U64IntoU256::into(v1)
+  (v7: core::panics::PanicResult::<(core::integer::u256,)>) <- core::integer::U256Sub::sub(v5, v6)
+End:
+  Match(match_enum(v7) {
+    PanicResult::Ok(v8) => blk1,
+    PanicResult::Err(v9) => blk8,
+  })
+
+blk1:
+Statements:
+  (v10: core::integer::u256) <- struct_destructure(v8)
+  (v11: core::integer::u256) <- core::integer::U128IntoU256::into(v2)
+  (v12: core::panics::PanicResult::<(core::integer::u256,)>) <- core::integer::U256Sub::sub(v10, v11)
+End:
+  Match(match_enum(v12) {
+    PanicResult::Ok(v13) => blk2,
+    PanicResult::Err(v14) => blk7,
+  })
+
+blk2:
+Statements:
+  (v15: core::integer::u256) <- struct_destructure(v13)
+  (v16: core::integer::u256) <- core::integer::U8IntoU256::into(v3)
+  (v17: core::panics::PanicResult::<(core::integer::u256,)>) <- core::integer::U256Sub::sub(v15, v16)
+End:
+  Match(match_enum(v17) {
+    PanicResult::Ok(v18) => blk3,
+    PanicResult::Err(v19) => blk6,
+  })
+
+blk3:
+Statements:
+  (v20: core::integer::u256) <- struct_destructure(v18)
+  (v21: core::integer::u256) <- core::integer::U32IntoU256::into(v4)
+  (v22: core::panics::PanicResult::<(core::integer::u256,)>) <- core::integer::U256Sub::sub(v20, v21)
+End:
+  Match(match_enum(v22) {
+    PanicResult::Ok(v23) => blk4,
+    PanicResult::Err(v24) => blk5,
   })
 
 blk4:
 Statements:
-  (v28: core::integer::u256) <- struct_destructure(v26)
-  (v29: (core::integer::u256,)) <- struct_construct(v28)
-  (v30: core::panics::PanicResult::<(core::integer::u256,)>) <- PanicResult::Ok(v29)
+  (v25: core::integer::u256) <- struct_destructure(v23)
+  (v26: (core::integer::u256,)) <- struct_construct(v25)
+  (v27: core::panics::PanicResult::<(core::integer::u256,)>) <- PanicResult::Ok(v26)
 End:
-  Return(v30)
+  Return(v27)
 
 blk5:
 Statements:
-  (v31: core::panics::PanicResult::<(core::integer::u256,)>) <- PanicResult::Err(v27)
+  (v28: core::panics::PanicResult::<(core::integer::u256,)>) <- PanicResult::Err(v24)
+End:
+  Return(v28)
+
+blk6:
+Statements:
+  (v29: core::panics::PanicResult::<(core::integer::u256,)>) <- PanicResult::Err(v19)
+End:
+  Return(v29)
+
+blk7:
+Statements:
+  (v30: core::panics::PanicResult::<(core::integer::u256,)>) <- PanicResult::Err(v14)
+End:
+  Return(v30)
+
+blk8:
+Statements:
+  (v31: core::panics::PanicResult::<(core::integer::u256,)>) <- PanicResult::Err(v9)
 End:
   Return(v31)
+
+//! > after
+Parameters: v0: core::integer::u128, v1: core::integer::u64, v2: core::integer::u128, v3: core::integer::u8, v4: core::integer::u32
+blk0 (root):
+Statements:
+  (v5: core::integer::u256) <- core::integer::U128IntoU256::into(v0)
+  (v6: core::integer::u256) <- core::integer::U64IntoU256::into(v1)
+  (v7: core::felt252) <- core::integer::u128_to_felt252(v0)
+  (v8: core::integer::u128) <- core::internal::bounded_int::upcast::<core::integer::u64, core::integer::u128>(v1)
+  (v9: core::felt252) <- core::integer::u128_to_felt252(v8)
+  (v10: core::felt252) <- core::felt252_sub(v7, v9)
+  (v11: core::felt252) <- core::integer::u128_to_felt252(v2)
+  (v12: core::felt252) <- core::felt252_sub(v10, v11)
+  (v13: core::integer::u128) <- core::internal::bounded_int::upcast::<core::integer::u8, core::integer::u128>(v3)
+  (v14: core::felt252) <- core::integer::u128_to_felt252(v13)
+  (v15: core::felt252) <- core::felt252_sub(v12, v14)
+  (v16: core::integer::u128) <- core::internal::bounded_int::upcast::<core::integer::u32, core::integer::u128>(v4)
+  (v17: core::felt252) <- core::integer::u128_to_felt252(v16)
+  (v18: core::felt252) <- core::felt252_sub(v15, v17)
+End:
+  Match(match core::integer::u128s_from_felt252(v18) {
+    U128sFromFelt252Result::Narrow(v19) => blk1,
+    U128sFromFelt252Result::Wide(v20, v21) => blk2,
+  })
+
+blk1:
+Statements:
+  (v22: core::integer::u128) <- 0
+  (v23: core::integer::u256) <- struct_construct(v19, v22)
+  (v24: core::option::Option::<core::integer::u256>) <- Option::Some(v23)
+End:
+  Goto(blk3, {v24 -> v25})
+
+blk2:
+Statements:
+  (v26: ()) <- struct_construct()
+  (v27: core::option::Option::<core::integer::u256>) <- Option::None(v26)
+End:
+  Goto(blk3, {v27 -> v25})
+
+blk3:
+Statements:
+  (v28: core::felt252) <- 39879774624085075084607933104993585622903
+  (v29: core::panics::PanicResult::<(core::integer::u256,)>) <- core::option::OptionTraitImpl::<core::integer::u256>::expect(v25, v28)
+End:
+  Match(match_enum(v29) {
+    PanicResult::Ok(v30) => blk4,
+    PanicResult::Err(v31) => blk5,
+  })
+
+blk4:
+Statements:
+  (v32: core::integer::u256) <- struct_destructure(v30)
+  (v33: (core::integer::u256,)) <- struct_construct(v32)
+  (v34: core::panics::PanicResult::<(core::integer::u256,)>) <- PanicResult::Ok(v33)
+End:
+  Return(v34)
+
+blk5:
+Statements:
+  (v35: core::panics::PanicResult::<(core::integer::u256,)>) <- PanicResult::Err(v31)
+End:
+  Return(v35)
+
+//! > ==========================================================================
+
+//! > One scalar borrow for a widened opening and a subtotal that fits a limb.
+
+//! > test_runner_name
+test_multiword
+
+//! > cairo_code
+#[target_function]
+fn debit(a: u128, b: u64, c: u32, d: u8) -> u256 {
+    let initial: u256 = a.into();
+    initial - b.into() - c.into() - d.into()
+}
+
+//! > semantic_diagnostics
+
+//! > lowering_diagnostics
+
+//! > before
+Parameters: v0: core::integer::u128, v1: core::integer::u64, v2: core::integer::u32, v3: core::integer::u8
+blk0 (root):
+Statements:
+  (v4: core::integer::u256) <- core::integer::U128IntoU256::into(v0)
+  (v5: core::integer::u256) <- core::integer::U64IntoU256::into(v1)
+  (v6: core::panics::PanicResult::<(core::integer::u256,)>) <- core::integer::U256Sub::sub(v4, v5)
+End:
+  Match(match_enum(v6) {
+    PanicResult::Ok(v7) => blk1,
+    PanicResult::Err(v8) => blk6,
+  })
+
+blk1:
+Statements:
+  (v9: core::integer::u256) <- struct_destructure(v7)
+  (v10: core::integer::u256) <- core::integer::U32IntoU256::into(v2)
+  (v11: core::panics::PanicResult::<(core::integer::u256,)>) <- core::integer::U256Sub::sub(v9, v10)
+End:
+  Match(match_enum(v11) {
+    PanicResult::Ok(v12) => blk2,
+    PanicResult::Err(v13) => blk5,
+  })
+
+blk2:
+Statements:
+  (v14: core::integer::u256) <- struct_destructure(v12)
+  (v15: core::integer::u256) <- core::integer::U8IntoU256::into(v3)
+  (v16: core::panics::PanicResult::<(core::integer::u256,)>) <- core::integer::U256Sub::sub(v14, v15)
+End:
+  Match(match_enum(v16) {
+    PanicResult::Ok(v17) => blk3,
+    PanicResult::Err(v18) => blk4,
+  })
+
+blk3:
+Statements:
+  (v19: core::integer::u256) <- struct_destructure(v17)
+  (v20: (core::integer::u256,)) <- struct_construct(v19)
+  (v21: core::panics::PanicResult::<(core::integer::u256,)>) <- PanicResult::Ok(v20)
+End:
+  Return(v21)
+
+blk4:
+Statements:
+  (v22: core::panics::PanicResult::<(core::integer::u256,)>) <- PanicResult::Err(v18)
+End:
+  Return(v22)
+
+blk5:
+Statements:
+  (v23: core::panics::PanicResult::<(core::integer::u256,)>) <- PanicResult::Err(v13)
+End:
+  Return(v23)
+
+blk6:
+Statements:
+  (v24: core::panics::PanicResult::<(core::integer::u256,)>) <- PanicResult::Err(v8)
+End:
+  Return(v24)
+
+//! > after
+Parameters: v0: core::integer::u128, v1: core::integer::u64, v2: core::integer::u32, v3: core::integer::u8
+blk0 (root):
+Statements:
+  (v4: core::integer::u256) <- core::integer::U128IntoU256::into(v0)
+  (v5: core::integer::u256) <- core::integer::U64IntoU256::into(v1)
+  (v6: core::internal::bounded_int::BoundedInt::<0, 18446744078004518910>) <- core::internal::bounded_int::bounded_int_add::<core::integer::u64, core::integer::u32, Generated core::internal::bounded_int::AddHelper::<core::integer::u64, core::integer::u32>>(v1, v2)
+  (v7: core::internal::bounded_int::BoundedInt::<0, 18446744078004519165>) <- core::internal::bounded_int::bounded_int_add::<core::internal::bounded_int::BoundedInt::<0, 18446744078004518910>, core::integer::u8, Generated core::internal::bounded_int::AddHelper::<core::internal::bounded_int::BoundedInt::<0, 18446744078004518910>, core::integer::u8>>(v6, v3)
+  (v8: core::integer::u128) <- core::internal::bounded_int::upcast::<core::internal::bounded_int::BoundedInt::<0, 18446744078004519165>, core::integer::u128>(v7)
+End:
+  Match(match core::integer::u128_overflowing_sub(v0, v8) {
+    Result::Ok(v9) => blk1,
+    Result::Err(v10) => blk2,
+  })
+
+blk1:
+Statements:
+  (v11: core::integer::u128) <- 0
+  (v12: core::integer::u256) <- struct_construct(v9, v11)
+  (v13: core::option::Option::<core::integer::u256>) <- Option::Some(v12)
+End:
+  Goto(blk3, {v13 -> v14})
+
+blk2:
+Statements:
+  (v15: ()) <- struct_construct()
+  (v16: core::option::Option::<core::integer::u256>) <- Option::None(v15)
+End:
+  Goto(blk3, {v16 -> v14})
+
+blk3:
+Statements:
+  (v17: core::felt252) <- 39879774624085075084607933104993585622903
+  (v18: core::panics::PanicResult::<(core::integer::u256,)>) <- core::option::OptionTraitImpl::<core::integer::u256>::expect(v14, v17)
+End:
+  Match(match_enum(v18) {
+    PanicResult::Ok(v19) => blk4,
+    PanicResult::Err(v20) => blk5,
+  })
+
+blk4:
+Statements:
+  (v21: core::integer::u256) <- struct_destructure(v19)
+  (v22: (core::integer::u256,)) <- struct_construct(v21)
+  (v23: core::panics::PanicResult::<(core::integer::u256,)>) <- PanicResult::Ok(v22)
+End:
+  Return(v23)
+
+blk5:
+Statements:
+  (v24: core::panics::PanicResult::<(core::integer::u256,)>) <- PanicResult::Err(v20)
+End:
+  Return(v24)

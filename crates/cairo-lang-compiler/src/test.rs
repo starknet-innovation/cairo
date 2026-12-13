@@ -1049,3 +1049,28 @@ fn signed_product_requires_bounds_and_available_operations() {
     OptimizationTarget::SIERRA.install(&mut db);
     assert_eq!(calls(&db, dot), [false, false, false]);
 }
+
+#[test]
+fn typed_debit_selects_only_supported_proofs() {
+    use cairo_lang_lowering::optimizations::OptimizationTarget;
+
+    use crate::compile_prepared_db_program;
+
+    let mut db = RootDatabase::builder().detect_corelib().build().unwrap();
+    let shape = |db: &RootDatabase| {
+        let src = "pub fn net(a:u128,b:u64,c:u16,d:u8)->u256 {
+            let x:u256=a.into(); x-b.into()-c.into()-d.into()
+        }";
+        let id = setup_test_crate(db, src);
+        let p = compile_prepared_db_program(db, vec![id], Default::default()).unwrap();
+        ["bounded_int_add", "u128s_from_felt252", "u128_overflowing_sub"]
+            .map(|op| p.libfunc_declarations.iter().any(|d| d.long_id.generic_id.0.as_str() == op))
+    };
+    assert_eq!(shape(&db), [true, false, true]);
+    for op in ["bounded_int_add", "u128_overflowing_sub"] {
+        OptimizationTarget::from_allowed(|name| name != op).install(&mut db);
+        assert_eq!(shape(&db), [false, true, false]);
+    }
+    OptimizationTarget::SIERRA.install(&mut db);
+    assert_eq!(shape(&db), [true, false, true]);
+}

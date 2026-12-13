@@ -9,7 +9,7 @@ use cairo_lang_semantic::items::constant::ConstValue;
 use cairo_lang_semantic::items::functions::{GenericFunctionId, ImplGenericFunctionId};
 use cairo_lang_semantic::items::imp::ImplLongId;
 use cairo_lang_semantic::items::module::ModuleSemantic;
-use cairo_lang_semantic::{GenericArgumentId, TypeId};
+use cairo_lang_semantic::{GenericArgumentId, MatchArmSelector, TypeId, corelib};
 use cairo_lang_utils::Intern;
 use num_traits::Zero;
 use salsa::Database;
@@ -25,8 +25,8 @@ use crate::db::LoweringGroup;
 use crate::ids::{FunctionId, FunctionLongId, SemanticFunctionIdEx};
 use crate::optimizations::proof::select;
 use crate::{
-    BlockEnd, BlockId, Lowered, LoweringStage, Statement, StatementCall, StatementConst,
-    StatementStructConstruct, VarUsage, VariableId,
+    BlockEnd, BlockId, Lowered, LoweringStage, MatchArm, MatchExternInfo, MatchInfo, Statement,
+    StatementCall, StatementConst, StatementStructConstruct, VarUsage, VariableId,
 };
 
 /// Only the RHS conversion of this very debit may intervene. It has
@@ -145,8 +145,20 @@ pub(super) struct Add<'db> {
 }
 
 pub(super) enum Plan<'db> {
-    Aggregate { first: VarUsage<'db>, adds: Vec<Add<'db>>, split: bool },
-    Difference { opening: VarUsage<'db>, charges: Vec<VarUsage<'db>> },
+    Prefixes {
+        opening: VarUsage<'db>,
+        charges: Vec<VarUsage<'db>>,
+    },
+    Aggregate {
+        opening: Option<VarUsage<'db>>,
+        first: VarUsage<'db>,
+        adds: Vec<Add<'db>>,
+        split: bool,
+    },
+    Difference {
+        opening: VarUsage<'db>,
+        charges: Vec<VarUsage<'db>>,
+    },
 }
 
 pub(super) fn plan<'db>(
@@ -176,19 +188,28 @@ pub(super) fn plan<'db>(
             (!matches!(definition(source.var_id), Some(Statement::Const(_)))).then_some(source)
         })
         .collect::<Option<Vec<_>>>()?;
+    let ty = |x: VarUsage<'db>| lowered.variables[x.var_id].ty;
+    let split = sources.iter().any(|&x| ty(x) == db.core_info().u128);
     if let Some(opening) = opening {
-        if !target.prefers_word_debit(sources.len())
-            || matches!(definition(opening.var_id), Some(Statement::Const(_)))
+        if matches!(definition(opening.var_id), Some(Statement::Const(_)))
             || sources.iter().any(|x| x.var_id == opening.var_id)
         {
             return None;
         }
-        return Some(Plan::Difference { opening, charges: sources });
+        // Prefer one scalar borrow when the exact subtotal fits a limb.
+        // On short chains with a possible carry, preserve each early exit.
+        let scalar = target.u128_overflowing_sub && target.max_materializations <= 2;
+        if split && scalar && sources.len() <= 3 {
+            return Some(Plan::Prefixes { opening, charges: sources });
+        }
+        if split || !scalar || !target.bounded_add {
+            return target
+                .prefers_word_debit(sources.len())
+                .then_some(Plan::Difference { opening, charges: sources });
+        }
     }
-    let ty = |x: VarUsage<'db>| lowered.variables[x.var_id].ty;
     let first = sources[0];
     let mut adds = Vec::with_capacity(sources.len() - 1);
-    let split = sources.iter().any(|&x| ty(x) == db.core_info().u128);
     if split {
         if !target.prefers_half_debit(sources.len()) {
             return None;
@@ -212,7 +233,7 @@ pub(super) fn plan<'db>(
             left = result;
         }
     }
-    Some(Plan::Aggregate { first, adds, split })
+    Some(Plan::Aggregate { opening, first, adds, split })
 }
 
 impl<'db> Emitter<'db, '_> {
@@ -234,7 +255,10 @@ impl<'db> Emitter<'db, '_> {
         plan: Plan<'db>,
     ) {
         match plan {
-            Plan::Aggregate { first, adds, split } => self.emit_charge(nodes, first, adds, split),
+            Plan::Aggregate { opening, first, adds, split } => {
+                self.emit_charge(nodes, wrapper, opening, first, adds, split)
+            }
+            Plan::Prefixes { opening, charges } => self.scalar(nodes, wrapper, opening, charges),
             Plan::Difference { opening, charges } => {
                 self.emit_difference(nodes, wrapper, opening, charges)
             }
@@ -264,6 +288,82 @@ impl<'db> Emitter<'db, '_> {
             value = self.field(start, sub, vec![value, rhs]);
         }
         let Branches { narrow: (ok, lo), wide: (err, _, _) } = self.split(start, value);
+        self.finish_limb(wrapper, [ok, err, last], lo);
+    }
+
+    fn scalar(
+        &mut self,
+        nodes: &[Node<'db>],
+        wrapper: &Wrapper<'db>,
+        opening: VarUsage<'db>,
+        charges: Vec<VarUsage<'db>>,
+    ) {
+        self.lowered.blocks[nodes[0].block].statements.pop();
+        self.borrows(nodes, wrapper, opening, charges);
+    }
+
+    /// Every charge was already proved to fit a limb. If a borrow
+    /// occurs the opening high limb was zero, so no later charge can
+    /// restore a valid balance. Discard the wrapping error payload.
+    fn borrows(
+        &mut self,
+        nodes: &[Node<'db>],
+        wrapper: &Wrapper<'db>,
+        opening: VarUsage<'db>,
+        charges: impl IntoIterator<Item = VarUsage<'db>>,
+    ) {
+        let db = self.db;
+        let ty = db.core_info().u128;
+        let function = ModuleHelper::core(db)
+            .submodule("integer")
+            .function_id("u128_overflowing_sub", vec![])
+            .lowered(db);
+        let mut block = nodes[0].block;
+        let mut balance = self.as_limb(block, opening);
+        let err = self.block();
+        for charge in charges {
+            let rhs = self.as_limb(block, charge);
+            let ok = self.block();
+            let fail = self.block();
+            let value = self.fresh(ty);
+            let ignored = self.fresh(ty);
+            let arms = vec![
+                MatchArm {
+                    arm_selector: MatchArmSelector::VariantId(corelib::result_ok_variant(
+                        db, ty, ty,
+                    )),
+                    block_id: ok,
+                    var_ids: vec![value.var_id],
+                },
+                MatchArm {
+                    arm_selector: MatchArmSelector::VariantId(corelib::result_err_variant(
+                        db, ty, ty,
+                    )),
+                    block_id: fail,
+                    var_ids: vec![ignored.var_id],
+                },
+            ];
+            self.lowered.blocks[block].end = BlockEnd::Match {
+                info: MatchInfo::Extern(MatchExternInfo {
+                    function,
+                    inputs: vec![balance, rhs],
+                    arms,
+                    location: self.location,
+                }),
+            };
+            self.jump(fail, err, []);
+            balance = value;
+            block = ok;
+        }
+        self.finish_limb(wrapper, [block, err, nodes[nodes.len() - 1].block], balance);
+    }
+
+    fn finish_limb(
+        &mut self,
+        wrapper: &Wrapper<'db>,
+        [ok, err, last]: [BlockId; 3],
+        lo: VarUsage<'db>,
+    ) {
         let limb = self.db.core_info().u128;
         let hi = self.fresh(limb);
         let zero = ConstValue::Int(0.into(), limb).intern(self.db);
@@ -276,6 +376,8 @@ impl<'db> Emitter<'db, '_> {
     fn emit_charge(
         &mut self,
         nodes: &[Node<'db>],
+        wrapper: &Wrapper<'db>,
+        opening: Option<VarUsage<'db>>,
         first: VarUsage<'db>,
         adds: Vec<Add<'db>>,
         split: bool,
@@ -302,6 +404,10 @@ impl<'db> Emitter<'db, '_> {
                 vec![total, rhs],
                 add.ty,
             );
+        }
+        if let Some(opening) = opening {
+            debug_assert!(!split);
+            return self.borrows(nodes, wrapper, opening, [total]);
         }
         let (block, lo, hi) = if split {
             // At most 256 charges. The sum is below 2^136 and its
