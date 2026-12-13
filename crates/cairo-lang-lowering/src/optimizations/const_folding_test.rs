@@ -61,3 +61,34 @@ fn test_guard_reuse(
         &[OptimizationPhase::ReuseGuards, OptimizationPhase::Validate],
     )
 }
+
+cairo_lang_test_utils::test_file_test!(
+    checked_arithmetic,
+    "src/optimizations/test_data",
+    { checked_arithmetic: "checked_arithmetic", },
+    test_checked_arithmetic
+);
+
+fn test_checked_arithmetic(
+    inputs: &OrderedHashMap<String, String>,
+    _args: &OrderedHashMap<String, String>,
+) -> TestRunnerResult {
+    run_lowering_phases_test(
+        inputs,
+        LoweringStage::PreOptimizations,
+        &[
+            OptimizationPhase::ApplyInlining { enable_const_folding: true },
+            OptimizationPhase::ReorganizeBlocks,
+            OptimizationPhase::VariableForwarding,
+            OptimizationPhase::ReorganizeBlocks,
+            OptimizationPhase::OptimizeMatches,
+            OptimizationPhase::ReorganizeBlocks,
+            OptimizationPhase::ConstFolding,
+            OptimizationPhase::OptimizeMatches,
+            OptimizationPhase::ReorganizeBlocks,
+            OptimizationPhase::VariableForwarding,
+            OptimizationPhase::ReorganizeBlocks,
+        ],
+        &[OptimizationPhase::CheckedArithmetic, OptimizationPhase::Validate],
+    )
+}

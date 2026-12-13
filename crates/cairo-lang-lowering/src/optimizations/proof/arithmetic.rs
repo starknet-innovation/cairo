@@ -1,0 +1,103 @@
+use super::Target;
+
+/// Inclusive interval. Only types that can be represented precisely are admitted.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Interval {
+    pub lo: u128,
+    pub hi: u128,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Operation {
+    Add,
+    Sub,
+}
+
+/// Recheck the exact Sierra result signature independently of candidate generation.
+/// Subtraction is checked by reconstructing the endpoints with addition. Never
+/// validate on saturating or wrapping endpoints.
+fn valid(op: Operation, a: Interval, b: Interval, out: Interval, limit: u128) -> bool {
+    if a.lo > a.hi
+        || b.lo > b.hi
+        || a.hi > limit
+        || b.hi > limit
+        || out.lo > out.hi
+        || out.hi > limit
+    {
+        return false;
+    }
+    match op {
+        Operation::Add => {
+            out.lo.checked_sub(a.lo) == Some(b.lo) && out.hi.checked_sub(a.hi) == Some(b.hi)
+        }
+        Operation::Sub => {
+            out.lo.checked_add(b.hi) == Some(a.lo) && out.hi.checked_add(b.lo) == Some(a.hi)
+        }
+    }
+}
+
+pub(crate) fn select(
+    target: Target,
+    op: Operation,
+    a: Interval,
+    b: Interval,
+    limit: u128,
+) -> Option<Interval> {
+    let result = match op {
+        Operation::Add => Interval { lo: a.lo.checked_add(b.lo)?, hi: a.hi.checked_add(b.hi)? },
+        Operation::Sub => Interval { lo: a.lo.checked_sub(b.hi)?, hi: a.hi.checked_sub(b.lo)? },
+    };
+    (valid(op, a, b, result, limit) && target.prefers_bounded(op, limit)).then_some(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reject_invalid_certificates_and_unavailable_operations() {
+        let a = Interval { lo: 8, hi: 10 };
+        let b = Interval { lo: 0, hi: 8 };
+        let sub = Interval { lo: 0, hi: 10 };
+        assert!(valid(Operation::Sub, a, b, sub, 10));
+        assert!(!valid(Operation::Sub, a, b, Interval { lo: 1, ..sub }, 10));
+        assert!(!valid(Operation::Sub, b, a, sub, 10));
+        assert!(!valid(Operation::Add, a, b, Interval { lo: 8, hi: 17 }, 18));
+        assert!(!valid(Operation::Add, a, b, Interval { lo: 8, hi: 18 }, 17));
+        let unavailable = Target { bounded_arithmetic: false, ..Target::SIERRA };
+        assert_eq!(select(unavailable, Operation::Sub, a, b, 10), None);
+        let expensive = Target { max_materializations: 3, ..Target::SIERRA };
+        assert_eq!(select(expensive, Operation::Sub, a, b, 10), None);
+        let full = Interval { lo: 0, hi: u128::MAX };
+        assert_eq!(select(Target::SIERRA, Operation::Add, full, b, u128::MAX), None);
+        assert_eq!(select(Target::SIERRA, Operation::Sub, full, b, u128::MAX), None);
+    }
+
+    #[test]
+    fn exhaustive_small_intervals() {
+        for limit in [3, 7, 15] {
+            let intervals = (0..=limit).flat_map(|hi| (0..=hi).map(move |lo| Interval { lo, hi }));
+            for a in intervals.clone() {
+                for b in intervals.clone() {
+                    for op in [Operation::Add, Operation::Sub] {
+                        let result = select(Target::SIERRA, op, a, b, limit);
+                        let mut exact = Interval { lo: limit, hi: 0 };
+                        let mut safe = true;
+                        for x in a.lo..=a.hi {
+                            for y in b.lo..=b.hi {
+                                let z = match op {
+                                    Operation::Add => x + y,
+                                    Operation::Sub => x.wrapping_sub(y),
+                                };
+                                safe &= z <= limit;
+                                exact.lo = exact.lo.min(z);
+                                exact.hi = exact.hi.max(z);
+                            }
+                        }
+                        assert_eq!(result, safe.then_some(exact));
+                    }
+                }
+            }
+        }
+    }
+}

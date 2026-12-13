@@ -23,6 +23,7 @@ pub mod early_unsafe_panic;
 pub mod gas_redeposit;
 mod loop_invariant;
 pub mod match_optimizer;
+mod proof;
 pub mod reboxing;
 pub mod remappings;
 pub mod reorder_statements;

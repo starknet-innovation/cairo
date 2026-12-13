@@ -1,3 +1,4 @@
+pub(super) mod arithmetic;
 mod divisor;
 pub(super) mod guards;
 mod joins;

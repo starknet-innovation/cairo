@@ -1,0 +1,126 @@
+//! > Recover exact sum from two unsigned witnesses.
+
+//! > test_runner_name
+test_checked_arithmetic
+
+//! > cairo_code
+#[target_function]
+fn sum(a: u8, b: u8) -> u16 {
+    let x: u16 = a.into();
+    let y: u16 = b.into();
+    x + y
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::integer::u8, v1: core::integer::u8
+blk0 (root):
+Statements:
+  (v2: core::integer::u16) <- core::internal::bounded_int::upcast::<core::integer::u8, core::integer::u16>(v0)
+  (v3: core::integer::u16) <- core::internal::bounded_int::upcast::<core::integer::u8, core::integer::u16>(v1)
+End:
+  Match(match core::integer::u16_overflowing_add(v2, v3) {
+    Result::Ok(v4) => blk1,
+    Result::Err(v5) => blk2,
+  })
+
+blk1:
+Statements:
+  (v6: (core::integer::u16,)) <- struct_construct(v4)
+  (v7: core::panics::PanicResult::<(core::integer::u16,)>) <- PanicResult::Ok(v6)
+End:
+  Return(v7)
+
+blk2:
+Statements:
+  (v8: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<155775200859838811096160292336445452151>()
+  (v9: core::panics::PanicResult::<(core::integer::u16,)>) <- PanicResult::Err(v8)
+End:
+  Return(v9)
+
+//! > after
+Parameters: v0: core::integer::u8, v1: core::integer::u8
+blk0 (root):
+Statements:
+  (v2: core::integer::u16) <- core::internal::bounded_int::upcast::<core::integer::u8, core::integer::u16>(v0)
+  (v3: core::integer::u16) <- core::internal::bounded_int::upcast::<core::integer::u8, core::integer::u16>(v1)
+  (v4: core::internal::bounded_int::BoundedInt::<0, 510>) <- core::internal::bounded_int::bounded_int_add::<core::integer::u8, core::integer::u8, Generated core::internal::bounded_int::AddHelper::<core::integer::u8, core::integer::u8>>(v0, v1)
+  (v5: core::integer::u16) <- core::internal::bounded_int::upcast::<core::internal::bounded_int::BoundedInt::<0, 510>, core::integer::u16>(v4)
+  (v6: (core::integer::u16,)) <- struct_construct(v5)
+  (v7: core::panics::PanicResult::<(core::integer::u16,)>) <- PanicResult::Ok(v6)
+End:
+  Return(v7)
+
+//! > lowering_diagnostics
+
+//! > ==========================================================================
+
+//! > A potentially negative difference must keep the failure arm.
+
+//! > test_runner_name
+test_checked_arithmetic
+
+//! > cairo_code
+#[target_function]
+fn difference(a: u8, b: u8) -> u16 {
+    let x: u16 = a.into();
+    let y: u16 = b.into();
+    x - y
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::integer::u8, v1: core::integer::u8
+blk0 (root):
+Statements:
+  (v2: core::integer::u16) <- core::internal::bounded_int::upcast::<core::integer::u8, core::integer::u16>(v0)
+  (v3: core::integer::u16) <- core::internal::bounded_int::upcast::<core::integer::u8, core::integer::u16>(v1)
+End:
+  Match(match core::integer::u16_overflowing_sub(v2, v3) {
+    Result::Ok(v4) => blk1,
+    Result::Err(v5) => blk2,
+  })
+
+blk1:
+Statements:
+  (v6: (core::integer::u16,)) <- struct_construct(v4)
+  (v7: core::panics::PanicResult::<(core::integer::u16,)>) <- PanicResult::Ok(v6)
+End:
+  Return(v7)
+
+blk2:
+Statements:
+  (v8: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<155775200865430083567144986530171088759>()
+  (v9: core::panics::PanicResult::<(core::integer::u16,)>) <- PanicResult::Err(v8)
+End:
+  Return(v9)
+
+//! > after
+Parameters: v0: core::integer::u8, v1: core::integer::u8
+blk0 (root):
+Statements:
+  (v2: core::integer::u16) <- core::internal::bounded_int::upcast::<core::integer::u8, core::integer::u16>(v0)
+  (v3: core::integer::u16) <- core::internal::bounded_int::upcast::<core::integer::u8, core::integer::u16>(v1)
+End:
+  Match(match core::integer::u16_overflowing_sub(v2, v3) {
+    Result::Ok(v4) => blk1,
+    Result::Err(v5) => blk2,
+  })
+
+blk1:
+Statements:
+  (v6: (core::integer::u16,)) <- struct_construct(v4)
+  (v7: core::panics::PanicResult::<(core::integer::u16,)>) <- PanicResult::Ok(v6)
+End:
+  Return(v7)
+
+blk2:
+Statements:
+  (v8: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<155775200865430083567144986530171088759>()
+  (v9: core::panics::PanicResult::<(core::integer::u16,)>) <- PanicResult::Err(v8)
+End:
+  Return(v9)
+
+//! > lowering_diagnostics

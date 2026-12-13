@@ -37,6 +37,8 @@ pub enum OptimizationPhase<'db> {
     },
     BranchInversion,
     ConstFolding,
+    /// Recover type bounds after scalarization and forwarding.
+    CheckedArithmetic,
     Cse,
     /// Reuse deterministic branch outcomes on the reachable graph after CSE.
     ReuseGuards,
@@ -101,6 +103,9 @@ impl<'db> ApplyOptimization<'db> for OptimizationPhase<'db> {
             OptimizationPhase::BranchInversion => branch_inversion(db, lowered),
             OptimizationPhase::ConstFolding => const_folding(db, function, lowered),
             OptimizationPhase::ReuseGuards => super::const_folding::guards::fold(db, lowered),
+            OptimizationPhase::CheckedArithmetic => {
+                super::const_folding::arithmetic::fold(db, function, lowered);
+            }
             OptimizationPhase::Cse => {
                 cse_with_calls(lowered, reusable_binary(db), Some(key_derivations(db)))
             }
@@ -223,6 +228,7 @@ pub fn baseline_optimization_strategy<'db>(db: &'db dyn Database) -> Optimizatio
                 OptimizationPhase::VariableForwarding,
                 OptimizationPhase::ReorderStatements,
                 OptimizationPhase::ReorganizeBlocks,
+                OptimizationPhase::CheckedArithmetic,
                 // Performing CSE here after blocks are the most contiguous, to reach maximum
                 // effect.
                 OptimizationPhase::Cse,
