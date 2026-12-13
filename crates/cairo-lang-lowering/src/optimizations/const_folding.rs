@@ -9,6 +9,7 @@ mod divisor;
 pub(super) mod guards;
 pub(super) mod indexing;
 mod joins;
+pub(super) mod order;
 mod parameters;
 pub(super) mod relations;
 
