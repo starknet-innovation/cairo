@@ -221,16 +221,16 @@ fn build_div_rem_by_small_constant(
         tempvar product;
         hint DivMod { lhs: value, rhs: divisor } into { quotient: q, remainder: r };
     };
-    // The suffix proof in division_chains replaces exactly one raw check.
+    // The region proof in division_chains replaces zero, one or two raw checks.
     // Keep the shifted remainder check and all four original stack cells.
-    if shared != Some(SharedLimb::Remainder) {
+    if !matches!(shared, Some(SharedLimb::Remainder | SharedLimb::Both)) {
         casm_build_extend!(casm_builder, assert r = *(range_check++););
     }
     casm_build_extend! {casm_builder,
         assert shifted_r = r + shift;
         assert shifted_r = *(range_check++);
     }
-    if shared != Some(SharedLimb::Quotient) {
+    if !matches!(shared, Some(SharedLimb::Quotient | SharedLimb::Both)) {
         casm_build_extend!(casm_builder, assert q = *(range_check++););
     }
     casm_build_extend! {casm_builder,
@@ -247,8 +247,10 @@ fn build_div_rem_by_small_constant(
                 end: range_check,
             }],
             // The original per-libfunc charge still covers the saved resources.
-            extra_costs: shared
-                .map(|_| [ConstCost::steps(1).add(ConstCost::range_checks(1)).cost()]),
+            extra_costs: shared.map(|limb| {
+                let n = if limb == SharedLimb::Both { 2 } else { 1 };
+                [ConstCost::steps(n).add(ConstCost::range_checks(n)).cost()]
+            }),
         },
     ))
 }
