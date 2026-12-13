@@ -103,10 +103,10 @@ test_compiled_class_hash
 libfuncs_coverage__libfuncs_coverage
 
 //! > compiled_class_hash
-5fc0e78bebe351f2611e5a45a0dce6a515136e92e26bd215e03f399a6869e48
+3492ebc02be314c9dc7802cb920016fb927fcb4a10c410e66abb5d584aac0ac
 
 //! > legacy_compiled_class_hash
-53fda632c31963811213105384be7379ed80dc7a5dbdeb0c86f270b810da493
+2157b32f6b990ab71430a6b0e6e2ea13bac207a98fed9a832d2ea584e091615
 
 //! > ==========================================================================
 
