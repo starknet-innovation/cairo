@@ -1,4 +1,4 @@
-//! Transport runtime unsigned witnesses across non-inlined calls. The variant
+//! Transport runtime integer witnesses across non-inlined calls. The variant
 //! key depends on core types, never on particular values or caller variable IDs.
 use cairo_lang_semantic::items::constant::ConstValue;
 use cairo_lang_semantic::items::structure::StructSemantic;
@@ -36,14 +36,35 @@ pub(super) fn has_widen<'db>(db: &'db dyn Database, f: ConcreteFunctionWithBodyI
 }
 
 impl<'db> ConstFoldingContext<'db, '_> {
+    /// Keep a genuine, strictly narrower primitive input. No signed-to-field
+    /// or signed-to-unsigned conversions participate in this argument layout.
+    pub(super) fn record_signed_parameter(&mut self, input: VarUsage<'db>, output: VariableId) {
+        let src = self.signed_parameters.get(&input.var_id).copied().unwrap_or(input);
+        let from = &self.variables[src.var_id];
+        let to = &self.variables[output];
+        if let Some(wide) = super::arithmetic::signed::primitive(self, to.ty)
+            && wide.lo < 0
+            && let Some(narrow) = super::arithmetic::signed::primitive(self, from.ty)
+            && narrow.lo < 0
+            && narrow != wide
+            && wide.includes(narrow)
+            && from.info.copyable.is_ok()
+            && to.info.droppable.is_ok()
+        {
+            self.signed_parameters.insert(output, src);
+        }
+    }
+
     fn has_source(&self, arg: &VarUsage<'db>) -> bool {
-        self.widened_from.contains_key(&arg.var_id) || self.products.contains_key(&arg.var_id)
+        self.widened_from.contains_key(&arg.var_id)
+            || self.signed_parameters.contains_key(&arg.var_id)
+            || self.products.contains_key(&arg.var_id)
     }
 
     /// Only use the original SSA fields, in declaration order. Do not project
     /// from snapshots, infer a layout from a type name, or duplicate linear data.
     pub(super) fn record_product(&mut self, out: VariableId, fields: &[VarUsage<'db>]) {
-        if self.widened_from.is_empty()
+        if (self.widened_from.is_empty() && self.signed_parameters.is_empty())
             || fields.len() > PRODUCT_BUDGET
             || !fields.iter().any(|a| self.has_source(a))
         {
@@ -75,6 +96,9 @@ impl<'db> ConstFoldingContext<'db, '_> {
     }
 
     fn witness(&self, arg: VarUsage<'db>) -> Option<(SpecializationArg<'db>, VarUsage<'db>)> {
+        if let Some(&source) = self.signed_parameters.get(&arg.var_id) {
+            return Some((SpecializationArg::Widen(self.variables[source.var_id].ty), source));
+        }
         let src = *self.widened_from.get(&arg.var_id)?;
         let var = &self.variables[src.var_id];
         let dst = &self.variables[arg.var_id];
@@ -106,9 +130,9 @@ impl<'db> ConstFoldingContext<'db, '_> {
         inputs: &[VarUsage<'db>],
     ) -> Option<(ConcreteFunctionWithBodyId<'db>, Vec<VarUsage<'db>>)> {
         let db = self.db;
-        if self.widened_from.is_empty()
+        if (self.widened_from.is_empty() && self.signed_parameters.is_empty())
             || inputs.len() > PRODUCT_BUDGET
-            || !inputs.iter().any(|v| self.widened_from.contains_key(&v.var_id))
+            || !inputs.iter().any(|v| self.has_source(v))
             || !db.optimizations().parameter_ranges()
             || !crate::optimizations::OptimizationTarget::get(db).upcast
         {
@@ -291,7 +315,7 @@ impl<'db> ConstFoldingContext<'db, '_> {
         recursive: bool,
     ) -> Option<Statement<'db>> {
         let db = self.db;
-        if self.widened_from.is_empty()
+        if (self.widened_from.is_empty() && self.signed_parameters.is_empty())
             || !crate::optimizations::OptimizationTarget::get(db).upcast
             || !call.inputs.iter().any(|arg| self.has_source(arg))
         {

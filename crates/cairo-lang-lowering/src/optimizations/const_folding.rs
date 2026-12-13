@@ -262,6 +262,9 @@ pub struct ConstFoldingContext<'db, 'mt> {
     /// The narrowest known unsigned representation before a sequence of lossless casts.
     /// Retain the SSA operand: a Sierra upcast needs a source type proving the bound.
     widened_from: UnorderedHashMap<VariableId, VarUsage<'db>>,
+    /// Only parameter specialization consumes these witnesses. Never expose
+    /// them to unsigned conversions or arithmetic via widened_from.
+    signed_parameters: UnorderedHashMap<VariableId, VarUsage<'db>>,
     /// Copyable product constructors containing at least one typed witness.
     products: UnorderedHashMap<VariableId, Vec<VarUsage<'db>>>,
     /// Whether a hash operation is present in the visited blocks.
@@ -289,6 +292,7 @@ impl<'db, 'mt> ConstFoldingContext<'db, 'mt> {
             db,
             var_info: UnorderedHashMap::default(),
             widened_from: UnorderedHashMap::default(),
+            signed_parameters: UnorderedHashMap::default(),
             variables,
             products: UnorderedHashMap::default(),
             has_hash: false,
@@ -850,6 +854,9 @@ impl<'db, 'mt> ConstFoldingContext<'db, 'mt> {
             let input = stmt.inputs[0];
             let output = stmt.outputs[0];
             let Some(int_value) = self.as_int(input.var_id) else {
+                if !stmt.with_coupon && !stmt.is_specialization_base_call {
+                    self.record_signed_parameter(input, output);
+                }
                 let original = self.widened_from.get(&input.var_id).copied().unwrap_or(input);
                 let ty = self.variables[original.var_id].ty;
                 if let Some(range) = self.type_value_ranges.get(&ty)

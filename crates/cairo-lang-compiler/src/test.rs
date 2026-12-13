@@ -1074,3 +1074,37 @@ fn typed_debit_selects_only_supported_proofs() {
     OptimizationTarget::SIERRA.install(&mut db);
     assert_eq!(shape(&db), [true, false, true]);
 }
+
+#[test]
+fn preserve_typed_signed_calls_behind_size_and_capability_gates() {
+    use cairo_lang_lowering::optimizations::OptimizationTarget;
+    use cairo_lang_lowering::optimizations::config::Optimizations;
+    use cairo_lang_lowering::utils::InliningStrategy;
+
+    use crate::compile_prepared_db_program;
+    let src = "fn terms(a:i128,b:i128,c:i128,d:i128)->(i128,i128,i128,i128,i128,i128) {
+        (a*b-c*d,a+b+c+d,b*c-a*d,b*d-c*a,a*b-c*d+c*d,a*c+b*d)
+    }
+    pub fn apply(a:i32,b:i32,c:i32,d:i32)->(i128,i128,i128,i128,i128,i128) {
+        terms(a.into(),b.into(),c.into(),d.into())
+    }";
+    // All free functions are roots in this harness, so the original helper
+    // remains available even when the wrapper no longer needs range checks.
+    let arity = |db: &RootDatabase, src: &str| {
+        let id = setup_test_crate(db, src);
+        let p = compile_prepared_db_program(db, vec![id], Default::default()).unwrap();
+        (p.funcs[0].params.len(), p.funcs[1].params.len())
+    };
+    let mut db = RootDatabase::builder().detect_corelib().build().unwrap();
+    let options = Optimizations::enabled_with_default_movable_functions(InliningStrategy::Default)
+        .without_parameter_ranges();
+    let off = RootDatabase::builder().detect_corelib().with_optimizations(options).build().unwrap();
+    assert_eq!(arity(&off, src), (5, 5));
+    assert_eq!(arity(&db, src), (5, 4));
+    let never = format!("#[inline(never)]\n{src}");
+    assert_eq!(arity(&db, &never), (5, 5));
+    OptimizationTarget::from_allowed(|n| n != "upcast").install(&mut db);
+    assert_eq!(arity(&db, src), (5, 5));
+    OptimizationTarget::SIERRA.install(&mut db);
+    assert_eq!(arity(&db, src), (5, 4));
+}

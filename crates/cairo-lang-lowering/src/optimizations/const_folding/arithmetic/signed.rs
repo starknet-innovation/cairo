@@ -24,7 +24,7 @@ struct Term<'db> {
     bounds: Signed,
 }
 
-pub(super) fn primitive<'db>(
+pub(in crate::optimizations::const_folding) fn primitive<'db>(
     ctx: &ConstFoldingContext<'db, '_>,
     ty: TypeId<'db>,
 ) -> Option<Signed> {

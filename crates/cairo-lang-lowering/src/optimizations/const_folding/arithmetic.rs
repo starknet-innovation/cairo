@@ -9,7 +9,7 @@ pub(crate) mod lanes;
 mod merge;
 mod refine;
 pub(crate) mod returns;
-mod signed;
+pub(super) mod signed;
 mod wide_product;
 
 use cairo_lang_filesystem::ids::SmolStrId;
