@@ -56,12 +56,18 @@ impl<'db> Merges<'db> {
         ctx: &mut ConstFoldingContext<'db, '_>,
         blocks: &Blocks<'db>,
         block: BlockId,
+        demand: &mut super::Demand,
     ) {
         let Some(preds) = &self.preds[block.0] else { return };
         let Some(&first) = preds.first() else { return };
         let BlockEnd::Goto(_, remap) = &blocks[first].end else { return };
         for &wide in remap.keys() {
             if let Some(plan) = Self::plan(ctx, blocks, block, wide, preds) {
+                for (_, edge) in &plan.edges {
+                    if let Some(src) = edge.source {
+                        demand.link(plan.narrow.var_id, src.var_id);
+                    }
+                }
                 ctx.widened_from.insert(wide, plan.narrow);
                 self.plans.push(plan);
             }
@@ -100,18 +106,12 @@ impl<'db> Merges<'db> {
         Some(Plan { block, wide, narrow: VarUsage { var_id, location }, edges })
     }
 
-    pub(super) fn finish(self, ctx: &mut ConstFoldingContext<'db, '_>, blocks: &mut Blocks<'db>) {
-        if self.plans.is_empty() {
-            return;
-        }
-        // The arithmetic pass introduces uses only in statement operands.
-        // Walk plans in reverse topological order to close demand transitively.
-        let mut needed = vec![false; ctx.variables.len()];
-        for (_, block) in blocks.iter() {
-            for input in block.statements.iter().flat_map(Statement::inputs) {
-                needed[input.var_id.index()] = true;
-            }
-        }
+    pub(super) fn finish(
+        self,
+        ctx: &mut ConstFoldingContext<'db, '_>,
+        blocks: &mut Blocks<'db>,
+        needed: &[bool],
+    ) {
         let mut pending = Vec::new();
         let mut target = BlockId::root();
         for Plan { block, wide, narrow, edges } in self.plans.into_iter().rev() {
@@ -124,7 +124,6 @@ impl<'db> Merges<'db> {
                 let from = &mut blocks[pred];
                 let value = match operand.source {
                     Some(src) => {
-                        needed[src.var_id.index()] = true;
                         if operand.ty == ty {
                             src
                         } else {

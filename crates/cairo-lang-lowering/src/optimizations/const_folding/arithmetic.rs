@@ -14,11 +14,71 @@ use cairo_lang_utils::Intern;
 use num_traits::{ToPrimitive, Zero};
 
 use super::ConstFoldingContext;
-use crate::ids::SemanticFunctionIdEx;
+use crate::ids::{FunctionId, SemanticFunctionIdEx};
 use crate::optimizations::proof::{Interval, Operation, Target, select};
 use crate::{
     BlockEnd, MatchExternInfo, Statement, StatementCall, StatementConst, VarUsage, Variable,
+    VariableId,
 };
+
+/// Supply the exact associated types for a single use of an existing core
+/// libfunc. Sierra independently derives the result types from the operands.
+fn bounded_function<'db>(
+    db: &'db dyn salsa::Database,
+    helper: &'db str,
+    name: &'db str,
+    mut args: Vec<GenericArgumentId<'db>>,
+    results: &[(&str, TypeId<'db>)],
+) -> Option<FunctionId<'db>> {
+    let module = ModuleHelper::core(db).submodule("internal").submodule("bounded_int");
+    let trait_id = module.trait_id(helper);
+    let mut impl_items = GeneratedImplItems::default();
+    for &(item, ty) in results {
+        let item = db.trait_type_by_name(trait_id, SmolStrId::from(db, item)).ok()??;
+        impl_items.0.insert(item, ty);
+    }
+    let witness = GeneratedImplLongId {
+        concrete_trait: ConcreteTraitLongId { trait_id, generic_args: args.clone() }.intern(db),
+        generic_params: vec![],
+        impl_items,
+    }
+    .intern(db);
+    args.push(GenericArgumentId::Impl(ImplLongId::GeneratedImpl(witness).intern(db)));
+    Some(module.function_id(name, args).lowered(db))
+}
+
+/// Virtual definitions are allocated in dependency order. A guard can feed
+/// a merge, and a merge can feed another guard. Close demand for both kinds
+/// together before changing any edges.
+#[derive(Default)]
+struct Demand(Vec<(VariableId, VariableId)>);
+
+impl Demand {
+    fn link(&mut self, output: VariableId, input: VariableId) {
+        debug_assert!(input.index() < output.index());
+        debug_assert!(self.0.last().is_none_or(|(prev, _)| prev.index() <= output.index()));
+        self.0.push((output, input));
+    }
+
+    fn resolve(
+        self,
+        ctx: &ConstFoldingContext<'_, '_>,
+        blocks: &crate::blocks::Blocks<'_>,
+    ) -> Vec<bool> {
+        let mut needed = vec![false; ctx.variables.len()];
+        for (_, block) in blocks.iter() {
+            for input in block.statements.iter().flat_map(Statement::inputs) {
+                needed[input.var_id.index()] = true;
+            }
+        }
+        for (output, input) in self.0.into_iter().rev() {
+            if needed[output.index()] {
+                needed[input.index()] = true;
+            }
+        }
+        needed
+    }
+}
 
 struct Operand<'db> {
     source: Option<VarUsage<'db>>,
@@ -162,20 +222,13 @@ impl<'db> ConstFoldingContext<'db, '_> {
         }
         let result = select(Target::SIERRA, op, a.bounds, b.bounds, limit)?;
         let narrow = bounded_int_ty(db, result.lo.into(), result.hi.into());
-        let module = ModuleHelper::core(db).submodule("internal").submodule("bounded_int");
-        let trait_id = module.trait_id(helper);
-        let item = db.trait_type_by_name(trait_id, SmolStrId::from(db, "Result")).ok()??;
-        // Supply the exact associated type for this instantiation only. No new
-        // user-visible impls. Sierra derives the type independently from a and b.
-        let mut args = [a.ty, b.ty].map(GenericArgumentId::Type).to_vec();
-        let witness = GeneratedImplLongId {
-            concrete_trait: ConcreteTraitLongId { trait_id, generic_args: args.clone() }.intern(db),
-            generic_params: vec![],
-            impl_items: GeneratedImplItems([(item, narrow)].into()),
-        }
-        .intern(db);
-        args.push(GenericArgumentId::Impl(ImplLongId::GeneratedImpl(witness).intern(db)));
-        let function = module.function_id(name, args).lowered(db);
+        let function = bounded_function(
+            db,
+            helper,
+            name,
+            [a.ty, b.ty].map(GenericArgumentId::Type).to_vec(),
+            &[("Result", narrow)],
+        )?;
         let inputs = [a, b].map(|arg| {
             arg.source.unwrap_or_else(|| {
                 let var_id =
@@ -229,13 +282,14 @@ pub(crate) fn fold<'db>(
     }) {
         return;
     }
+    let mut demand = Demand::default();
     let mut guards = refine::Guards::analyze(db, lowered);
     let mut ctx = ConstFoldingContext::new(db, function, &mut lowered.variables);
     let mut merges = merge::Merges::new(&lowered.blocks);
     let mut changed = false;
     for i in 0..lowered.blocks.len() {
         guards.leave(&mut ctx);
-        merges.analyze(&mut ctx, &lowered.blocks, BlockId(i));
+        merges.analyze(&mut ctx, &lowered.blocks, BlockId(i), &mut demand);
         guards.enter(&mut ctx, BlockId(i));
         let block = &mut lowered.blocks[BlockId(i)];
         for stmt in &block.statements {
@@ -291,7 +345,7 @@ pub(crate) fn fold<'db>(
         } else if lib.uadd_fns.contains(&id) || lib.usub_fns.contains(&id) {
             let replacement = ctx.reduce_checked(info, &mut block.statements);
             if replacement.is_none() && lib.usub_fns.contains(&id) {
-                guards.record(&mut ctx, BlockId(i), info);
+                guards.record(&mut ctx, BlockId(i), info, &mut demand);
             }
             replacement
         } else {
@@ -303,8 +357,9 @@ pub(crate) fn fold<'db>(
         }
     }
     if changed {
-        merges.finish(&mut ctx, &mut lowered.blocks);
-        guards.finish(&ctx, &mut lowered.blocks);
+        let needed = demand.resolve(&ctx, &lowered.blocks);
+        merges.finish(&mut ctx, &mut lowered.blocks, &needed);
+        guards.finish(&ctx, &mut lowered.blocks, &needed);
         crate::reorganize_blocks::reorganize_blocks(lowered);
     }
 }

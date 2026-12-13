@@ -8,6 +8,15 @@ pub(crate) struct Interval {
 }
 
 impl Interval {
+    /// Split at the first value on the high arm. Check the closed intervals
+    /// against the incoming witness, which can itself have a nonzero lower bound.
+    pub(crate) fn partition(self, boundary: u128) -> Option<[Self; 2]> {
+        let low = Self { lo: self.lo, hi: boundary.checked_sub(1)? };
+        let high = Self { lo: boundary, hi: self.hi };
+        (low.lo <= low.hi && high.lo <= high.hi && low.hi.checked_add(1) == Some(high.lo))
+            .then_some([low, high])
+    }
+
     /// Compute the smallest closed interval containing every edge and
     /// independently check inclusion before using it as a Sierra signature.
     pub(crate) fn merge(
@@ -114,6 +123,32 @@ mod tests {
         assert_eq!(Interval::merge([a, bad, b].into_iter(), wide), None);
         assert_eq!(Interval::merge([b, a].into_iter(), a), None);
         assert_eq!(Interval::merge([].into_iter(), wide), None);
+    }
+
+    #[test]
+    fn split_exactly_partitions_each_input() {
+        for hi in 0..=15 {
+            for lo in 0..=hi {
+                let source = Interval { lo, hi };
+                for b in 0..=16 {
+                    let parts = source.partition(b);
+                    assert_eq!(parts.is_some(), lo < b && b <= hi);
+                    if let Some([low, high]) = parts {
+                        for x in 0..=16 {
+                            assert_eq!((low.lo..=low.hi).contains(&x), lo <= x && x < b);
+                            assert_eq!((high.lo..=high.hi).contains(&x), b <= x && x <= hi);
+                        }
+                    }
+                }
+            }
+        }
+        let max = u128::MAX;
+        let full = Interval { lo: 0, hi: max };
+        assert_eq!(
+            full.partition(max),
+            Some([Interval { lo: 0, hi: max - 1 }, Interval { lo: max, hi: max }])
+        );
+        assert_eq!(full.partition(0), None);
     }
 
     #[test]
