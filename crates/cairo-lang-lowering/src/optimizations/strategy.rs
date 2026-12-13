@@ -49,6 +49,8 @@ pub enum OptimizationPhase<'db> {
     DedupBlocks,
     EarlyUnsafePanic,
     OptimizeMatches,
+    /// Forward unique variant payloads past a join carrying unrelated state.
+    ThreadEnumContinuations,
     OptimizeRemappings,
     Reboxing,
     ReorderStatements,
@@ -121,6 +123,7 @@ impl<'db> ApplyOptimization<'db> for OptimizationPhase<'db> {
             }
             OptimizationPhase::EarlyUnsafePanic => early_unsafe_panic(db, lowered),
             OptimizationPhase::DedupBlocks => dedup_blocks(lowered),
+            OptimizationPhase::ThreadEnumContinuations => super::enum_continuation::fold(lowered),
             OptimizationPhase::OptimizeMatches => optimize_matches(db, lowered),
             OptimizationPhase::OptimizeRemappings => optimize_remappings(lowered),
             OptimizationPhase::Reboxing => apply_reboxing(db, lowered)?,
@@ -249,6 +252,7 @@ pub fn baseline_optimization_strategy<'db>(db: &'db dyn Database) -> Optimizatio
                 OptimizationPhase::ReorderStatements,
                 OptimizationPhase::ReorganizeBlocks,
                 OptimizationPhase::FuseConstraints,
+                OptimizationPhase::ThreadEnumContinuations,
             ])
         }
         Optimizations::Disabled => OptimizationStrategy(vec![OptimizationPhase::ApplyInlining {

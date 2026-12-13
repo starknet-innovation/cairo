@@ -1,0 +1,233 @@
+//! > Carry a live span across a matched option.
+
+//! > test_runner_name
+test_enum_continuation
+
+//! > cairo_code
+#[target_function]
+fn take(mut values: Span<u32>) -> (u32, Span<u32>) {
+    let value = match values.pop_front() {
+        Some(v) => *v,
+        None => 17,
+    };
+    (value, values)
+}
+
+//! > semantic_diagnostics
+
+//! > lowering_diagnostics
+
+//! > before
+Parameters: v0: core::array::Span::<core::integer::u32>
+blk0 (root):
+Statements:
+  (v1: @core::array::Array::<core::integer::u32>) <- struct_destructure(v0)
+End:
+  Match(match core::array::array_snapshot_pop_front::<core::integer::u32>(v1) {
+    Option::Some(v2, v3) => blk1,
+    Option::None(v4) => blk2,
+  })
+
+blk1:
+Statements:
+  (v5: @core::integer::u32) <- unbox(v3)
+  (v6: core::array::Span::<core::integer::u32>) <- struct_construct(v2)
+  (v7: core::option::Option::<@core::integer::u32>) <- Option::Some(v5)
+End:
+  Goto(blk3, {v6 -> v8, v7 -> v9})
+
+blk2:
+Statements:
+  (v10: ()) <- struct_construct()
+  (v11: core::option::Option::<@core::integer::u32>) <- Option::None(v10)
+  (v12: core::array::Span::<core::integer::u32>) <- struct_construct(v4)
+End:
+  Goto(blk3, {v12 -> v8, v11 -> v9})
+
+blk3:
+Statements:
+End:
+  Match(match_enum(v9) {
+    Option::Some(v13) => blk4,
+    Option::None(v14) => blk5,
+  })
+
+blk4:
+Statements:
+  (v15: core::integer::u32) <- desnap(v13)
+End:
+  Goto(blk6, {v15 -> v16})
+
+blk5:
+Statements:
+  (v17: core::integer::u32) <- 17
+End:
+  Goto(blk6, {v17 -> v16})
+
+blk6:
+Statements:
+  (v18: (core::integer::u32, core::array::Span::<core::integer::u32>)) <- struct_construct(v16, v8)
+End:
+  Return(v18)
+
+//! > after
+Parameters: v0: core::array::Span::<core::integer::u32>
+blk0 (root):
+Statements:
+  (v1: @core::array::Array::<core::integer::u32>) <- struct_destructure(v0)
+End:
+  Match(match core::array::array_snapshot_pop_front::<core::integer::u32>(v1) {
+    Option::Some(v2, v3) => blk1,
+    Option::None(v4) => blk2,
+  })
+
+blk1:
+Statements:
+  (v5: @core::integer::u32) <- unbox(v3)
+  (v6: core::array::Span::<core::integer::u32>) <- struct_construct(v2)
+  (v7: core::integer::u32) <- desnap(v5)
+End:
+  Goto(blk3, {v7 -> v8, v6 -> v9})
+
+blk2:
+Statements:
+  (v10: ()) <- struct_construct()
+  (v11: core::array::Span::<core::integer::u32>) <- struct_construct(v4)
+  (v12: core::integer::u32) <- 17
+End:
+  Goto(blk3, {v12 -> v8, v11 -> v9})
+
+blk3:
+Statements:
+  (v13: (core::integer::u32, core::array::Span::<core::integer::u32>)) <- struct_construct(v8, v9)
+End:
+  Return(v13)
+
+//! > ==========================================================================
+
+//! > Reading the updated span in an arm prevents moving the state join.
+
+//! > test_runner_name
+test_enum_continuation
+
+//! > cairo_code
+#[target_function]
+fn take(mut values: Span<u32>) -> (u32, Span<u32>) {
+    let value = match values.pop_front() {
+        Some(_) => values.len(),
+        None => 17,
+    };
+    (value, values)
+}
+
+//! > semantic_diagnostics
+
+//! > lowering_diagnostics
+
+//! > before
+Parameters: v0: core::array::Span::<core::integer::u32>
+blk0 (root):
+Statements:
+  (v1: @core::array::Array::<core::integer::u32>) <- struct_destructure(v0)
+End:
+  Match(match core::array::array_snapshot_pop_front::<core::integer::u32>(v1) {
+    Option::Some(v2, v3) => blk1,
+    Option::None(v4) => blk2,
+  })
+
+blk1:
+Statements:
+  (v5: @core::integer::u32) <- unbox(v3)
+  (v6: core::array::Span::<core::integer::u32>) <- struct_construct(v2)
+  (v7: core::option::Option::<@core::integer::u32>) <- Option::Some(v5)
+End:
+  Goto(blk3, {v6 -> v8, v7 -> v9})
+
+blk2:
+Statements:
+  (v10: ()) <- struct_construct()
+  (v11: core::option::Option::<@core::integer::u32>) <- Option::None(v10)
+  (v12: core::array::Span::<core::integer::u32>) <- struct_construct(v4)
+End:
+  Goto(blk3, {v12 -> v8, v11 -> v9})
+
+blk3:
+Statements:
+End:
+  Match(match_enum(v9) {
+    Option::Some(v13) => blk4,
+    Option::None(v14) => blk5,
+  })
+
+blk4:
+Statements:
+  (v15: @core::array::Array::<core::integer::u32>) <- struct_destructure(v8)
+  (v16: core::integer::u32) <- core::array::array_len::<core::integer::u32>(v15)
+End:
+  Goto(blk6, {v16 -> v17})
+
+blk5:
+Statements:
+  (v18: core::integer::u32) <- 17
+End:
+  Goto(blk6, {v18 -> v17})
+
+blk6:
+Statements:
+  (v19: (core::integer::u32, core::array::Span::<core::integer::u32>)) <- struct_construct(v17, v8)
+End:
+  Return(v19)
+
+//! > after
+Parameters: v0: core::array::Span::<core::integer::u32>
+blk0 (root):
+Statements:
+  (v1: @core::array::Array::<core::integer::u32>) <- struct_destructure(v0)
+End:
+  Match(match core::array::array_snapshot_pop_front::<core::integer::u32>(v1) {
+    Option::Some(v2, v3) => blk1,
+    Option::None(v4) => blk2,
+  })
+
+blk1:
+Statements:
+  (v5: @core::integer::u32) <- unbox(v3)
+  (v6: core::array::Span::<core::integer::u32>) <- struct_construct(v2)
+  (v7: core::option::Option::<@core::integer::u32>) <- Option::Some(v5)
+End:
+  Goto(blk3, {v6 -> v8, v7 -> v9})
+
+blk2:
+Statements:
+  (v10: ()) <- struct_construct()
+  (v11: core::option::Option::<@core::integer::u32>) <- Option::None(v10)
+  (v12: core::array::Span::<core::integer::u32>) <- struct_construct(v4)
+End:
+  Goto(blk3, {v12 -> v8, v11 -> v9})
+
+blk3:
+Statements:
+End:
+  Match(match_enum(v9) {
+    Option::Some(v13) => blk4,
+    Option::None(v14) => blk5,
+  })
+
+blk4:
+Statements:
+  (v15: @core::array::Array::<core::integer::u32>) <- struct_destructure(v8)
+  (v16: core::integer::u32) <- core::array::array_len::<core::integer::u32>(v15)
+End:
+  Goto(blk6, {v16 -> v17})
+
+blk5:
+Statements:
+  (v18: core::integer::u32) <- 17
+End:
+  Goto(blk6, {v18 -> v17})
+
+blk6:
+Statements:
+  (v19: (core::integer::u32, core::array::Span::<core::integer::u32>)) <- struct_construct(v17, v8)
+End:
+  Return(v19)
