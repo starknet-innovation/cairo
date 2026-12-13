@@ -1,34 +1,12 @@
 type felt252 = felt252 [storable: true, drop: true, dup: true, zero_sized: false];
-type Const<felt252, 4> = Const<felt252, 4> [storable: false, drop: false, dup: false, zero_sized: false];
-type Const<felt252, 3> = Const<felt252, 3> [storable: false, drop: false, dup: false, zero_sized: false];
-type Pedersen = Pedersen [storable: true, drop: false, dup: false, zero_sized: false];
-type Const<felt252, 2> = Const<felt252, 2> [storable: false, drop: false, dup: false, zero_sized: false];
-type Const<felt252, 1> = Const<felt252, 1> [storable: false, drop: false, dup: false, zero_sized: false];
+type Const<felt252, 2151680050850558576753658069693146429350618838199373217695410689374331200218> = Const<felt252, 2151680050850558576753658069693146429350618838199373217695410689374331200218> [storable: false, drop: false, dup: false, zero_sized: false];
 
-libfunc const_as_immediate<Const<felt252, 1>> = const_as_immediate<Const<felt252, 1>>;
-libfunc const_as_immediate<Const<felt252, 2>> = const_as_immediate<Const<felt252, 2>>;
+libfunc const_as_immediate<Const<felt252, 2151680050850558576753658069693146429350618838199373217695410689374331200218>> = const_as_immediate<Const<felt252, 2151680050850558576753658069693146429350618838199373217695410689374331200218>>;
 libfunc store_temp<felt252> = store_temp<felt252>;
-libfunc pedersen = pedersen;
-libfunc const_as_immediate<Const<felt252, 3>> = const_as_immediate<Const<felt252, 3>>;
-libfunc const_as_immediate<Const<felt252, 4>> = const_as_immediate<Const<felt252, 4>>;
-libfunc store_temp<Pedersen> = store_temp<Pedersen>;
 
 F0:
-const_as_immediate<Const<felt252, 1>>() -> ([1]);
-const_as_immediate<Const<felt252, 2>>() -> ([2]);
-store_temp<felt252>([1]) -> ([1]);
-store_temp<felt252>([2]) -> ([2]);
-pedersen([0], [1], [2]) -> ([3], [4]);
-const_as_immediate<Const<felt252, 3>>() -> ([5]);
-store_temp<felt252>([4]) -> ([4]);
-store_temp<felt252>([5]) -> ([5]);
-pedersen([3], [4], [5]) -> ([6], [7]);
-const_as_immediate<Const<felt252, 4>>() -> ([8]);
-store_temp<felt252>([7]) -> ([7]);
-store_temp<felt252>([8]) -> ([8]);
-pedersen([6], [7], [8]) -> ([9], [10]);
-store_temp<Pedersen>([9]) -> ([9]);
-store_temp<felt252>([10]) -> ([10]);
-return([9], [10]);
+const_as_immediate<Const<felt252, 2151680050850558576753658069693146429350618838199373217695410689374331200218>>() -> ([0]);
+store_temp<felt252>([0]) -> ([0]);
+return([0]);
 
-examples::pedersen_test::test_pedersen@F0([0]: Pedersen) -> (Pedersen, felt252);
+examples::pedersen_test::test_pedersen@F0() -> (felt252);
