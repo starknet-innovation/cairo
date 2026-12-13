@@ -4,6 +4,7 @@ use cairo_lang_semantic::helper::ModuleHelper;
 use cairo_lang_utils::unordered_hash_map::UnorderedHashMap;
 use salsa::Database;
 
+use crate::db::LoweringGroup;
 use crate::ids::{ConcreteFunctionWithBodyId, FunctionId, SemanticFunctionIdEx};
 use crate::utils::{Rebuilder, RebuilderEx};
 use crate::{BlockEnd, BlockId, Lowered, MatchInfo, Statement, VariableArena, VariableId};
@@ -38,15 +39,11 @@ pub(super) fn pair<'db>(
     if !super::loop_invariant::is_loop(db, f) || lowered.blocks.len() > 20 {
         return;
     }
-    // Restrict code growth to loops performing direct storage I/O.
-    // Generic serializer and dispatcher loops often run just once.
     let calls = storage_calls(db);
-    if !lowered.blocks.iter().any(|(_, b)| {
+    let storage = lowered.blocks.iter().any(|(_, b)| {
         matches!(&b.end,
         BlockEnd::Match{info:MatchInfo::Extern(m)} if calls.contains(&m.function))
-    }) {
-        return;
-    }
+    });
     let mut site = None;
     let mut size = 0;
     for (id, block) in lowered.blocks.iter() {
@@ -80,6 +77,11 @@ pub(super) fn pair<'db>(
         }
     }
     let Some((site, names)) = site else { return };
+    // Inline a whole iteration only in loops with direct storage I/O.
+    if !storage {
+        split_tail(db, lowered, site);
+        return;
+    }
     let offset = lowered.blocks.len();
     let mut copy = Iteration { arena: &mut lowered.variables, names, offset };
     // Clone before redirecting so that the copy retains the recursive call.
@@ -90,4 +92,63 @@ pub(super) fn pair<'db>(
     let tail = &mut lowered.blocks[site];
     tail.statements.pop();
     tail.end = BlockEnd::Goto(BlockId(offset), Default::default());
+}
+
+/// When both arms only reconverge to pack state and call the loop, their
+/// incoming arguments already identify the next iteration. Duplicate the
+/// small tail once, retaining every gas operation and checked branch.
+fn split_tail<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>, site: BlockId) {
+    let tail = &lowered.blocks[site];
+    let [Statement::StructConstruct(state), Statement::Call(call)] = tail.statements.as_slice()
+    else {
+        return;
+    };
+    if state.inputs.len() != 2 || !call.inputs.iter().any(|arg| arg.var_id == state.output) {
+        return;
+    }
+    let mut incoming = Vec::with_capacity(2);
+    for (id, block) in lowered.blocks.iter() {
+        match &block.end {
+            BlockEnd::Goto(dst, args) if *dst == site => {
+                if incoming.len() == 2
+                    || args.len() < 4
+                    || !state.inputs.iter().all(|v| args.contains_key(&v.var_id))
+                    || args.iter().any(|(&dst, src)| {
+                        lowered.variables[dst].ty != lowered.variables[src.var_id].ty
+                    })
+                {
+                    return;
+                }
+                incoming.push((id, args));
+            }
+            BlockEnd::Match { info } if info.arms().iter().any(|a| a.block_id == site) => return,
+            _ => {}
+        }
+    }
+    let [(pred, args), (_, other)] = incoming.as_slice() else { return };
+    if !args.keys().eq(other.keys()) {
+        return;
+    }
+    // Cap the estimated width of the duplicated argument list. Both
+    // incoming edges already materialize at least four mapped values.
+    let mut budget = 8usize;
+    for arg in &call.inputs {
+        let words = db.type_size(lowered.variables[arg.var_id].ty);
+        let Some(remaining) = budget.checked_sub(words) else { return };
+        budget = remaining;
+    }
+    let pred = *pred;
+    let mut names: UnorderedHashMap<_, _> =
+        args.iter().map(|(&dst, src)| (dst, src.var_id)).collect();
+    // Preserve other live-ins. Freshen the constructor and call results.
+    for arg in &call.inputs {
+        if arg.var_id != state.output {
+            names.entry(arg.var_id).or_insert(arg.var_id);
+        }
+    }
+    let mut copy = Iteration { arena: &mut lowered.variables, names, offset: 0 };
+    let body = copy.rebuild_block(tail);
+    let dest = &mut lowered.blocks[pred];
+    dest.statements.extend(body.statements);
+    dest.end = body.end;
 }

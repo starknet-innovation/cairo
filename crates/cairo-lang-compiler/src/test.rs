@@ -504,3 +504,54 @@ fn bypass_deferred_tags_only_on_closed_failure() {
     );
     assert!(observed.contains("enum_init<core::bool, 1>"));
 }
+
+#[test]
+fn split_small_loop_tail_preserves_recursive_arguments() {
+    use cairo_lang_lowering::db::LoweringGroup;
+    use cairo_lang_lowering::optimizations::validate::validate;
+    use cairo_lang_lowering::{BlockEnd, LoweringStage, Statement};
+    use cairo_lang_sierra_generator::db::SierraGenGroup;
+
+    use crate::compile_prepared_db_program;
+    let db = RootDatabase::builder().detect_corelib().build().unwrap();
+    let id = setup_test_crate(
+        &db,
+        indoc! {"
+        pub fn settle(items: Span<u32>, initial: u256) -> (u256, u256) {
+            let mut x = initial;
+            let mut y = 0_u256;
+            for item in items {
+                let n: u256 = (*item).into();
+                x -= n;
+                y += n;
+            };
+            (x, y)
+        }
+    "},
+    );
+    let program = compile_prepared_db_program(&db, vec![id], Default::default()).unwrap();
+    let mut found = false;
+    for func in program.funcs {
+        let Some(body) = db.lookup_sierra_function(&func.id).body(&db).unwrap() else { continue };
+        let lowered = db.lowered_body(body, LoweringStage::Final).unwrap();
+        validate(lowered).unwrap();
+        let mut tails = 0;
+        for (_, block) in lowered.blocks.iter() {
+            let Some(Statement::Call(call)) = block.statements.last() else { continue };
+            if call.function.body(&db).unwrap() != Some(body) {
+                continue;
+            }
+            let BlockEnd::Return(values, _) = &block.end else { panic!("expected tail call") };
+            assert!(values.iter().map(|v| v.var_id).eq(call.outputs.iter().copied()));
+            assert!(
+                call.inputs
+                    .iter()
+                    .map(|v| lowered.variables[v.var_id].ty)
+                    .eq(lowered.parameters.iter().map(|&p| lowered.variables[p].ty))
+            );
+            tails += 1;
+        }
+        found |= tails == 2;
+    }
+    assert!(found);
+}
