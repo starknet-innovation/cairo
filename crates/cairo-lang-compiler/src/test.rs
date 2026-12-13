@@ -1034,6 +1034,15 @@ fn signed_product_requires_bounds_and_available_operations() {
         let x:i128=a.into(); let y:i128=b.into();
         let z:i128=c.into(); let t:i128=d.into(); x*y+z*t
     }";
+    let tail = "pub fn scale(a:i64,b:i64)->i128 {
+        let x:i128=a.into(); let y:i128=b.into(); x*y
+    }";
+    let mixed = tail.replace("a:i64", "a:u64");
+    let overflow = tail.replace("i64", "u64");
+    assert!(!calls(&db, tail)[0]);
+    assert!(!calls(&db, &mixed)[0]);
+    // (2^64 - 1)^2 exceeds i128::MAX.
+    assert!(calls(&db, &overflow)[0]);
     let small = dot.replace("i128", "i64");
     let edge = dot.replace("i16", "i64");
     let unrestricted = "pub fn mul(a:i128,b:i128)->i128 { a*b }";
@@ -1045,6 +1054,7 @@ fn signed_product_requires_bounds_and_available_operations() {
         OptimizationTarget::from_allowed(|name| name != disabled).install(&mut db);
         assert_eq!(calls(&db, dot), [true, true, false]);
         assert!(calls(&db, &small)[2]);
+        assert!(calls(&db, tail)[0]);
     }
     OptimizationTarget::SIERRA.install(&mut db);
     assert_eq!(calls(&db, dot), [false, false, false]);
