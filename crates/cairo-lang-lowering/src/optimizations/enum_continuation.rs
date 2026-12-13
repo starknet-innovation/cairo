@@ -9,6 +9,7 @@
 //! exactly once, in its original order. Delaying the state phi until D avoids
 //! assigning the same SSA destination at several different arm entries.
 use cairo_lang_semantic::MatchArmSelector;
+use salsa::Database;
 
 use crate::analysis::use_sites::UseSites;
 use crate::reorganize_blocks::reorganize_blocks;
@@ -100,12 +101,7 @@ fn plan<'db>(
     Some(edges)
 }
 
-pub(super) fn fold(lowered: &mut Lowered<'_>) {
-    if !lowered.blocks.iter().any(|(_, b)| {
-        matches!(&b.end, BlockEnd::Match { info: MatchInfo::Enum(_) }) && b.statements.is_empty()
-    }) {
-        return;
-    }
+fn predecessors(lowered: &Lowered<'_>) -> Vec<Vec<BlockId>> {
     let mut incoming = vec![vec![]; lowered.blocks.len()];
     for (id, b) in lowered.blocks.iter() {
         match &b.end {
@@ -118,8 +114,23 @@ pub(super) fn fold(lowered: &mut Lowered<'_>) {
             _ => {}
         }
     }
-    let mut used = vec![false; lowered.blocks.len()];
+    incoming
+}
+
+pub(super) fn fold<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>) {
+    if !lowered.blocks.iter().any(|(_, b)| {
+        matches!(&b.end, BlockEnd::Match { info: MatchInfo::Enum(_) }) && b.statements.is_empty()
+    }) {
+        return;
+    }
+    let mut incoming = predecessors(lowered);
     let mut uses = None;
+    if super::const_folding::deferred::fold(db, lowered, &incoming, &mut uses) {
+        reorganize_blocks(lowered);
+        incoming = predecessors(lowered);
+        uses = None;
+    }
+    let mut used = vec![false; lowered.blocks.len()];
     let mut edits = vec![];
     for (id, b) in lowered.blocks.iter() {
         let BlockEnd::Match { info: MatchInfo::Enum(info) } = &b.end else { continue };

@@ -1,6 +1,7 @@
 pub(super) mod arithmetic;
 pub use arithmetic::affine::affine_candidate;
 pub(crate) use arithmetic::returns::narrowed_body;
+pub(super) mod deferred;
 mod divisor;
 pub(super) mod guards;
 pub(super) mod indexing;

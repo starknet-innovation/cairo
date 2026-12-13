@@ -477,3 +477,30 @@ fn refine_product_fields_through_calls() {
     }
     assert_eq!(compile(&db, src), narrow);
 }
+
+#[test]
+fn bypass_deferred_tags_only_on_closed_failure() {
+    use crate::compile_prepared_db_program;
+    let db = RootDatabase::builder().detect_corelib().build().unwrap();
+    let compile = |src: &str| {
+        let id = setup_test_crate(&db, src);
+        compile_prepared_db_program(
+            &db,
+            vec![id],
+            CompilerConfig { replace_ids: true, ..CompilerConfig::default() },
+        )
+        .unwrap()
+        .to_string()
+    };
+    let checked = compile("pub fn move2(x:u256,y:u256,a:u256)->(u256,u256) { (x-a,y+a) }");
+    assert!(!checked.contains("enum_match_v2<core::bool>"));
+    for op in ["u128_overflowing_add", "u128_overflowing_sub"] {
+        assert!(checked.contains(op));
+    }
+    let observed = compile(
+        "pub fn keep(x:u256,y:u256)->(u256,bool) {
+        core::num::traits::OverflowingAdd::overflowing_add(x,y)
+    }",
+    );
+    assert!(observed.contains("enum_init<core::bool, 1>"));
+}

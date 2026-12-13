@@ -142,7 +142,9 @@ impl<'db> ApplyOptimization<'db> for OptimizationPhase<'db> {
             }
             OptimizationPhase::EarlyUnsafePanic => early_unsafe_panic(db, lowered),
             OptimizationPhase::DedupBlocks => dedup_blocks(lowered),
-            OptimizationPhase::ThreadEnumContinuations => super::enum_continuation::fold(lowered),
+            OptimizationPhase::ThreadEnumContinuations => {
+                super::enum_continuation::fold(db, lowered)
+            }
             OptimizationPhase::OptimizeMatches => optimize_matches(db, lowered),
             OptimizationPhase::OptimizeRemappings => optimize_remappings(lowered),
             OptimizationPhase::Reboxing => apply_reboxing(db, lowered)?,
