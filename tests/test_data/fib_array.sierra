@@ -240,10 +240,9 @@ F2:
 disable_ap_tracking() -> ();
 const_as_immediate<Const<felt252, 1>>() -> ([2]);
 array_new<felt252>() -> ([3]);
-dup<felt252>([2]) -> ([2], [4]);
-store_temp<felt252>([4]) -> ([4]);
-array_append<felt252>([3], [4]) -> ([5]);
 store_temp<felt252>([2]) -> ([2]);
+dup<felt252>([2]) -> ([2], [4]);
+array_append<felt252>([3], [4]) -> ([5]);
 array_append<felt252>([5], [2]) -> ([6]);
 snapshot_take<Array<felt252>>([6]) -> ([7], [8]);
 drop<Snapshot<Array<felt252>>>([8]) -> ();
