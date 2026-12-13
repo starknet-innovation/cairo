@@ -836,13 +836,8 @@ impl ByteSpanPartialEq of PartialEq<ByteSpan> {
         if (*lhs).len() != (*rhs).len() {
             return false;
         }
-        // Unshifted spans with the same remainder can compare full words
-        // directly. With a start offset the prefix is not part of the view.
-        if lhs.first_char_start_offset == 0
-            && rhs.first_char_start_offset == 0
-            && lhs.remainder_word == rhs.remainder_word
-            && lhs.remainder_len == rhs.remainder_len {
-            return lhs.data == rhs.data;
+        if lhs.first_char_start_offset == rhs.first_char_start_offset {
+            return equal_aligned(*lhs, *rhs);
         }
         let mut lhs_iter = (*lhs).into_iter();
         let mut rhs_iter = (*rhs).into_iter();
@@ -857,6 +852,46 @@ impl ByteSpanPartialEq of PartialEq<ByteSpan> {
     }
 }
 
+/// Compare the visible low bytes, ignoring bytes outside either view.
+#[inline]
+fn equal_suffix(x: felt252, y: felt252, len: BoundedInt<0, 31>) -> bool {
+    let left = short_word(x, len);
+    let right = short_word(y, len);
+    left.head == right.head && left.tail == right.tail
+}
+
+/// Called with equal checked lengths and start offsets. Adding back
+/// the common offset gives 31 * data.len() + remainder_len on both
+/// sides. Since remainder_len is below 31, both the number of full
+/// words and the two remainder lengths agree.
+#[inline]
+fn equal_aligned(mut lhs: ByteSpan, mut rhs: ByteSpan) -> bool {
+    if let Some(offset) = helpers::index_non_zero(lhs.first_char_start_offset) {
+        let Some(first) = lhs.data.pop_front() else {
+            // The start offset lies inside the final partial word.
+            let Some(len) = helpers::index_checked_sub(
+                lhs.remainder_len, lhs.first_char_start_offset,
+            ) else {
+                return false;
+            };
+            return equal_suffix(lhs.remainder_word, rhs.remainder_word, upcast(len));
+        };
+        let Some(second) = rhs.data.pop_front() else {
+            return false;
+        };
+        if !equal_suffix(
+            (*first).into(), (*second).into(), upcast(helpers::complement_to_31(offset)),
+        ) {
+            return false;
+        }
+    }
+    // The raw words may differ only in bytes outside the view.
+    if lhs.remainder_word != rhs.remainder_word
+        && !equal_suffix(lhs.remainder_word, rhs.remainder_word, upcast(lhs.remainder_len)) {
+        return false;
+    }
+    lhs.data == rhs.data
+}
 
 impl ByteSpanGetRange of crate::ops::Get<ByteSpan, crate::ops::Range<usize>> {
     type Output = ByteSpan;
