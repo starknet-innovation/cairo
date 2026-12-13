@@ -4,6 +4,7 @@ use cairo_lang_diagnostics::Maybe;
 use salsa::Database;
 
 use super::config::{Scalar, reusable_scalars};
+use super::const_folding::arithmetic::fusion::indexed;
 use super::var_renamer::VarRenamer;
 use crate::analysis::UseLocation;
 use crate::analysis::use_sites::UseSites;
@@ -104,8 +105,9 @@ pub(super) fn redundant_parameter(
     plan(db, f)?.redundant
 }
 
-/// Apply once immediately before trimming. Both transformations use positions
-/// in the PostBaseline parameter list. The two scalar inputs are live there.
+/// Apply once immediately before trimming. Choose an invariant expression
+/// or a bounded indexed accumulator on both sides of the private call.
+/// Both transformations use the PostBaseline parameter list.
 pub(super) fn hoist<'db>(
     db: &'db dyn Database,
     function: ConcreteFunctionWithBodyId<'db>,
@@ -121,6 +123,10 @@ pub(super) fn hoist<'db>(
         for block in lowered.blocks.iter_mut() {
             *block = rename.rebuild_block(block);
         }
+    } else if is_loop(db, function)
+        && let Some((_, body)) = indexed::proposed(db, function)
+    {
+        *lowered = body.clone();
     }
     for block in lowered.blocks.iter_mut() {
         let mut entries = vec![];
@@ -130,7 +136,15 @@ pub(super) fn hoist<'db>(
             if callee == function || !is_loop(db, callee) {
                 continue;
             }
-            let Some(p) = plan(db, callee) else { continue };
+            let Some(p) = plan(db, callee) else {
+                if let Some((slot, _)) = indexed::proposed(db, callee) {
+                    entries.push((
+                        i,
+                        indexed::enter(db, &mut lowered.variables, &mut call.inputs[*slot]),
+                    ));
+                }
+                continue;
+            };
             let location = call.location;
             let inputs = p.args.map(|pos| call.inputs[pos]).to_vec();
             let mut var = lowered.variables[call.inputs[p.slot].var_id].clone();

@@ -24,6 +24,8 @@ use crate::{
     Variable, VariableId,
 };
 
+#[path = "indexed.rs"]
+pub(crate) mod indexed;
 #[path = "wide_region.rs"]
 mod wide;
 #[path = "word_regions.rs"]

@@ -1,0 +1,354 @@
+//! Promote a zero-based checked accumulation to a field value in a private loop.
+//!
+//! A checked unsigned counter increment on every back edge bounds the number of
+//! updates by max(counter)+1. Count even the update before a failing increment.
+//! No assumption about array lengths, available gas, or the number of back edges
+//! actually taken is needed for this arithmetic bound. Convert back on exit.
+use cairo_lang_semantic::corelib::{self, CorelibSemantic};
+use cairo_lang_semantic::helper::ModuleHelper;
+use cairo_lang_semantic::items::functions::GenericFunctionId;
+use cairo_lang_semantic::{GenericArgumentId, MatchArmSelector, TypeId};
+use num_traits::{One, Zero};
+use salsa::Database;
+
+use super::{Target, checked, priv_const_folding_info, wide};
+use crate::analysis::DefLocation;
+use crate::analysis::def_site::{DefSiteAnalysis, DefSites};
+use crate::analysis::use_sites::UseSites;
+use crate::db::LoweringGroup;
+use crate::ids::{
+    ConcreteFunctionWithBodyId, ConcreteFunctionWithBodyLongId, FunctionId, GeneratedFunction,
+    GeneratedFunctionKey, SemanticFunctionIdEx,
+};
+use crate::optimizations::validate::validate;
+use crate::reorganize_blocks::reorganize_blocks;
+use crate::{
+    BlockEnd, BlockId, Lowered, LoweringStage, MatchInfo, Statement, StatementCall, VarUsage,
+    Variable, VariableArena, VariableId,
+};
+
+fn plain(c: &StatementCall<'_>) -> bool {
+    !c.with_coupon && !c.is_specialization_base_call
+}
+
+/// Generated functions are only addressable through the lowering of their
+/// source function. Require one external entry and no sibling generated units.
+fn starts_at_zero<'db>(
+    db: &'db dyn Database,
+    f: ConcreteFunctionWithBodyId<'db>,
+    slot: usize,
+) -> Option<()> {
+    let ConcreteFunctionWithBodyLongId::Generated(GeneratedFunction {
+        parent,
+        key: GeneratedFunctionKey::Loop(_),
+    }) = f.long(db)
+    else {
+        return None;
+    };
+    let id = ConcreteFunctionWithBodyId::from_semantic(db, *parent);
+    let raw = db
+        .priv_function_with_body_multi_lowering(id.generic(db)?.base_semantic_function(db))
+        .ok()?;
+    if raw.generated_lowerings.len() != 1 {
+        return None;
+    }
+    let parent = db.lowered_body(id, LoweringStage::Monomorphized).ok()?;
+    let target = f.function_id(db).ok()?;
+    let mut found = false;
+    for (_, block) in parent.blocks.iter() {
+        for (i, stmt) in block.statements.iter().enumerate() {
+            let Statement::Call(call) = stmt else { continue };
+            if call.function != target {
+                continue;
+            }
+            let start = call.inputs.get(slot)?.var_id;
+            let zero = block.statements[..i].iter().any(|s| {
+                let Statement::Const(c) = s else { return false };
+                !c.boxed && c.output == start && c.value.to_int(db).is_some_and(Zero::is_zero)
+            });
+            if found || !plain(call) || !zero {
+                return None;
+            }
+            found = true;
+        }
+    }
+    found.then_some(())
+}
+
+fn tail<'a, 'db>(
+    db: &'db dyn Database,
+    f: ConcreteFunctionWithBodyId<'db>,
+    body: &'a Lowered<'db>,
+) -> Option<&'a StatementCall<'db>> {
+    let target = f.function_id(db).ok()?;
+    let mut back = None;
+    for (_, block) in body.blocks.iter() {
+        for (i, s) in block.statements.iter().enumerate() {
+            let Statement::Call(call) = s else { continue };
+            if call.function != target {
+                // No indirect recursion through another generated specialization.
+                if let Some(other) = call.function.body(db).ok()?
+                    && other.base_semantic_function(db) == f.base_semantic_function(db)
+                {
+                    return None;
+                }
+                continue;
+            }
+            let BlockEnd::Return(ret, _) = &block.end else { return None };
+            if back.is_some()
+                || !plain(call)
+                || call.inputs.len() != body.parameters.len()
+                || i + 1 != block.statements.len()
+                || !ret.iter().map(|v| v.var_id).eq(call.outputs.iter().copied())
+            {
+                return None;
+            }
+            back = Some(call);
+        }
+    }
+    back
+}
+
+fn definition<'a, 'db>(
+    body: &'a Lowered<'db>,
+    defs: &DefSites,
+    id: VariableId,
+) -> Option<&'a Statement<'db>> {
+    let DefLocation::Statement((b, i)) = defs[id.index()]? else { return None };
+    Some(&body.blocks[b].statements[i])
+}
+
+fn widened<'db>(
+    db: &'db dyn Database,
+    body: &Lowered<'db>,
+    defs: &DefSites,
+    v: VariableId,
+) -> Option<VariableId> {
+    let Statement::Call(c) = definition(body, defs, v)? else { return None };
+    let [from] = c.inputs.as_slice() else { return None };
+    (plain(c)
+        && c.outputs.as_slice() == [v]
+        && GenericFunctionId::Extern(c.function.get_extern(db)?.0) == db.core_info().upcast_fn)
+        .then_some(from.var_id)
+}
+
+/// Require the recurrence to be exactly upcast(trim_max(counter) + 1).
+/// The counter can start at any unsigned value. Zero maximizes headroom.
+fn iterations<'db>(
+    db: &'db dyn Database,
+    body: &Lowered<'db>,
+    defs: &DefSites,
+    index: VariableId,
+    next: VariableId,
+) -> Option<u128> {
+    let lib = priv_const_folding_info(db);
+    let ty = body.variables[index].ty;
+    let core = db.core_info();
+    if ![core.u8, core.u16, core.u32, core.u64].contains(&ty) {
+        return None;
+    }
+    let update = widened(db, body, defs, next)?;
+    let Statement::Call(add) = definition(body, defs, update)? else { return None };
+    let [prior, step] = add.inputs.as_slice() else { return None };
+    let Statement::Const(one) = definition(body, defs, step.var_id)? else { return None };
+    if !plain(add)
+        || add.function.get_extern(db)?.0 != lib.bounded_int_add
+        || add.outputs.as_slice() != [update]
+        || one.boxed
+        || !one.value.to_int(db)?.is_one()
+    {
+        return None;
+    }
+    for (_, block) in body.blocks.iter() {
+        let BlockEnd::Match { info: MatchInfo::Extern(info) } = &block.end else { continue };
+        if info.function.get_extern(db).is_some_and(|(id, _)| id == lib.bounded_int_trim_max)
+            && info.inputs.len() == 1
+            && info.inputs[0].var_id == index
+            && info.arms.len() == 2
+            && info.arms[1].var_ids.as_slice() == [prior.var_id]
+        {
+            return lib.unsigned_interval(db, ty)?.hi.checked_add(1);
+        }
+    }
+    None
+}
+
+/// Reuse only a closed failure block, since its incoming edge will move
+/// from the loop body to the exit and no local state may leak through it.
+fn closed_failure(body: &Lowered<'_>, b: BlockId) -> bool {
+    let block = &body.blocks[b];
+    let [Statement::Call(f), Statement::EnumConstruct(e)] = block.statements.as_slice() else {
+        return false;
+    };
+    let BlockEnd::Return(ret, _) = &block.end else { return false };
+    plain(f)
+        && f.inputs.is_empty()
+        && f.outputs.as_slice() == [e.input.var_id]
+        && ret.len() == 1
+        && ret[0].var_id == e.output
+}
+
+fn lift<'db>(db: &'db dyn Database, ty: TypeId<'db>) -> FunctionId<'db> {
+    let core = db.core_info();
+    let args = [ty, core.felt252].map(GenericArgumentId::Type).to_vec();
+    core.upcast_fn.concretize(db, args).lowered(db)
+}
+
+/// All ordinary entries, including inlined and specialized callers, use
+/// the same PostBaseline slot. Only direct recursion already has a field.
+pub(crate) fn enter<'db>(
+    db: &'db dyn Database,
+    vars: &mut VariableArena<'db>,
+    arg: &mut VarUsage<'db>,
+) -> Statement<'db> {
+    let location = arg.location;
+    let function = lift(db, vars[arg.var_id].ty);
+    let out = vars.alloc(Variable::with_default_context(db, db.core_info().felt252, location));
+    let statement = Statement::Call(StatementCall {
+        function,
+        inputs: vec![*arg],
+        outputs: vec![out],
+        location,
+        with_coupon: false,
+        is_specialization_base_call: false,
+    });
+    arg.var_id = out;
+    statement
+}
+
+fn propose<'db>(
+    db: &'db dyn Database,
+    f: ConcreteFunctionWithBodyId<'db>,
+    body: &Lowered<'db>,
+    b: BlockId,
+    back: &StatementCall<'db>,
+) -> Option<(usize, Lowered<'db>)> {
+    let cast = checked(body, b)?;
+    let lib = priv_const_folding_info(db);
+    if !lib.uadd_fns.contains(&cast.function.get_extern(db)?.0) {
+        return None;
+    }
+    // The recurrent result must be passed directly at the same argument
+    // position. This also supports term + total and ignores incidental
+    // parameters that may themselves supply the term.
+    let next = cast.arms[0].var_ids[0];
+    let slot = back.inputs.iter().position(|x| x.var_id == next)?;
+    let param = body.parameters[slot];
+    let (total, term) = match cast.inputs.as_slice() {
+        [total, term] if total.var_id == param => (*total, *term),
+        [term, total] if total.var_id == param => (*total, *term),
+        _ => return None,
+    };
+    let ty = body.variables[total.var_id].ty;
+    let core = db.core_info();
+    if ![core.u64, core.u128].contains(&ty) || (ty == core.u64 && !Target::get(db).downcast) {
+        return None;
+    }
+    if !closed_failure(body, cast.arms[1].block_id) {
+        return None;
+    }
+    let uses = UseSites::analyze(body);
+    if uses.use_count(total.var_id) != 2
+        || uses.use_count(next) != 1
+        || uses.use_count(cast.arms[1].var_ids[0]) != 0
+    {
+        return None;
+    }
+    let defs = DefSiteAnalysis::analyze(body);
+    let source = widened(db, body, &defs, term.var_id)?;
+    let amount = lib.unsigned_interval(db, body.variables[source].ty)?.hi;
+    let limit = lib.unsigned_interval(db, ty)?.hi;
+    if !body.parameters.iter().zip(&back.inputs).any(|(&index, arg)| {
+        iterations(db, body, &defs, index, arg.var_id).is_some_and(|count| amount <= limit / count)
+    }) {
+        return None;
+    }
+    starts_at_zero(db, f, slot)?;
+    // These are the only two uses of the old total. On the back edge
+    // the new field result is forwarded. At the terminal use we project
+    // the field back to the original integer before constructing the tuple.
+    let exit = body.blocks.iter().find_map(|(id, block)| {
+        let terminal = matches!(block.end, BlockEnd::Return(..));
+        let observes_total = block.statements.iter().any(|stmt| {
+            let Statement::StructConstruct(s) = stmt else { return false };
+            s.inputs.iter().any(|v| v.var_id == total.var_id)
+        });
+        (terminal && observes_total).then_some(id)
+    })?;
+    let mut cast = cast.clone();
+    let mut out = body.clone();
+    let field = core.felt252;
+    out.signature.params[slot] = field;
+    out.variables[total.var_id] = Variable::with_default_context(db, field, total.location);
+    out.variables[next] = Variable::with_default_context(db, field, cast.location);
+    let add = ModuleHelper::core(db).function_id("felt252_add", vec![]).lowered(db);
+    let site = (b, cast.location);
+    let delta = wide::call(db, &mut out, site, lift(db, ty), vec![term], field);
+    out.blocks[b].statements.push(Statement::Call(StatementCall {
+        function: add,
+        inputs: vec![total, delta],
+        outputs: vec![next],
+        location: cast.location,
+        with_coupon: false,
+        is_specialization_base_call: false,
+    }));
+    out.blocks[b].end = BlockEnd::Goto(cast.arms[0].block_id, Default::default());
+
+    let restored = out.variables.alloc(body.variables[total.var_id].clone());
+    let mut success = std::mem::take(&mut out.blocks[exit]);
+    for stmt in &mut success.statements {
+        if let Statement::StructConstruct(s) = stmt {
+            for input in &mut s.inputs {
+                if input.var_id == total.var_id {
+                    input.var_id = restored;
+                }
+            }
+        }
+    }
+    cast.inputs = vec![total];
+    cast.arms[0].block_id = out.blocks.push(success);
+    cast.arms[0].var_ids[0] = restored;
+    if ty == core.u128 {
+        let (split, selectors) = wide::split(db);
+        cast.function = split;
+        for (arm, selector) in cast.arms.iter_mut().zip(selectors) {
+            arm.arm_selector = selector;
+        }
+        cast.arms[1].var_ids.push(out.variables.alloc(body.variables[total.var_id].clone()));
+    } else {
+        let args = [field, ty].map(GenericArgumentId::Type).to_vec();
+        cast.function = core.downcast_fn.concretize(db, args).lowered(db);
+        cast.arms[0].arm_selector =
+            MatchArmSelector::VariantId(corelib::option_some_variant(db, ty));
+        cast.arms[1].arm_selector =
+            MatchArmSelector::VariantId(corelib::option_none_variant(db, ty));
+        cast.arms[1].var_ids.clear();
+    }
+    out.blocks[exit].end = BlockEnd::Match { info: MatchInfo::Extern(cast) };
+    reorganize_blocks(&mut out);
+    validate(&out).ok()?;
+    Some((slot, out))
+}
+
+/// Both sides of the private signature change consult this query.
+#[salsa::tracked(returns(ref))]
+pub(crate) fn proposed<'db>(
+    db: &'db dyn Database,
+    f: ConcreteFunctionWithBodyId<'db>,
+) -> Option<(usize, Lowered<'db>)> {
+    let target = Target::get(db);
+    if db.optimizations().skip_const_folding()
+        || !target.upcast
+        || !target.field_sum
+        || target.max_materializations > 2
+    {
+        return None;
+    }
+    let body = db.lowered_body(f, LoweringStage::PostBaseline).ok()?;
+    let core = db.core_info();
+    if !body.parameters.iter().any(|&x| [core.u64, core.u128].contains(&body.variables[x].ty)) {
+        return None;
+    }
+    let back = tail(db, f, body)?;
+    body.blocks.iter().find_map(|(b, _)| propose(db, f, body, b, back))
+}
