@@ -1,5 +1,6 @@
 pub(super) mod arithmetic;
 pub use arithmetic::affine::affine_candidate;
+pub(crate) use arithmetic::returns::narrowed_body;
 mod divisor;
 pub(super) mod guards;
 mod joins;
@@ -860,6 +861,13 @@ impl<'db, 'mt> ConstFoldingContext<'db, 'mt> {
             return None;
         };
 
+        // A return variant already has a different optimized result type.
+        // Reverting it to a parameter variant would lose that contract.
+        if matches!(called_function.long(self.db), ConcreteFunctionWithBodyLongId::Specialized(s)
+            if s.long(self.db).narrow_result)
+        {
+            return None;
+        }
         let extract_base = |function: ConcreteFunctionWithBodyId<'db>| match function.long(self.db)
         {
             ConcreteFunctionWithBodyLongId::Specialized(specialized) => {
@@ -997,8 +1005,12 @@ impl<'db, 'mt> ConstFoldingContext<'db, 'mt> {
             }
             specialization_args = old_args;
         }
-        let specialized = SpecializedFunction { base: called_function, args: specialization_args }
-            .intern(self.db);
+        let specialized = SpecializedFunction {
+            base: called_function,
+            args: specialization_args,
+            narrow_result: false,
+        }
+        .intern(self.db);
         let specialized_func_id =
             ConcreteFunctionWithBodyLongId::Specialized(specialized).intern(self.db);
 

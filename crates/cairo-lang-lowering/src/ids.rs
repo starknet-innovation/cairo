@@ -567,6 +567,9 @@ pub struct SpecializedFunction<'db> {
     pub base: crate::ids::ConcreteFunctionWithBodyId<'db>,
     /// Optional const assignments for the arguments.
     pub args: Vec<SpecializationArg<'db>>,
+    /// A result-only variant has the base signature until PostBaseline.
+    /// All parameters are unspecialized and the base remains callable.
+    pub narrow_result: bool,
 }
 define_short_id!(SpecializedFunctionId, SpecializedFunction<'db>);
 
@@ -579,7 +582,12 @@ impl<'db> SpecializedFunction<'db> {
 impl<'a> SpecializedFunction<'a> {
     /// The base's key name, then a hash of the args' key names.
     fn key_name(&self, db: &'a dyn Database) -> String {
-        let hash = names_hash(|names| self.args.iter().for_each(|arg| names.add(arg.key_name(db))));
+        let hash = names_hash(|names| {
+            if self.narrow_result {
+                names.add("narrow_result");
+            }
+            self.args.iter().for_each(|arg| names.add(arg.key_name(db)));
+        });
         format!("{}{{{hash}}}", self.base.key_name(db))
     }
 }
@@ -587,6 +595,9 @@ impl<'a> DebugWithDb<'a> for SpecializedFunction<'a> {
     type Db = dyn Database;
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>, db: &'a dyn Database) -> std::fmt::Result {
         write!(f, "{}{{", self.base.full_path(db))?;
+        if self.narrow_result {
+            write!(f, "narrow_result")?;
+        }
         for arg in self.args.iter() {
             write!(f, "{:?}, ", arg.debug(db))?;
         }

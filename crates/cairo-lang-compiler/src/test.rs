@@ -250,3 +250,49 @@ fn transport_nested_argument_ranges() {
         assert_eq!(compile(&db, &mixed), (5, 2));
     }
 }
+
+#[test]
+fn check_all_return_edges_before_replacing_a_call() {
+    use cairo_lang_lowering::db::set_parameter_specialization;
+    use cairo_lang_lowering::optimizations::OptimizationTarget;
+
+    use crate::compile_prepared_db_program;
+    let mut db = RootDatabase::builder().detect_corelib().build().unwrap();
+    let params = |db: &RootDatabase, src: &str| {
+        let id = setup_test_crate(db, src);
+        let program = compile_prepared_db_program(db, vec![id], Default::default()).unwrap();
+        program.funcs[0].params.len()
+    };
+    let direct = indoc! {r#"
+        pub fn caller(a:u8,b:u16,flag:bool)->u32 {
+            (pick(a,b,flag)+65535).try_into().unwrap()
+        }
+        #[inline(never)]
+        fn pick(a:u8,b:u16,flag:bool)->u64 {
+            if flag {return a.into();}
+            b.into()
+        }
+    "#};
+    // Absence of the additional range-check parameter requires both
+    // the checked addition and the checked conversion to disappear.
+    assert_eq!(params(&db, direct), 3);
+    set_parameter_specialization(&mut db, false);
+    assert_eq!(params(&db, direct), 4);
+    set_parameter_specialization(&mut db, true);
+    for target in [
+        OptimizationTarget { upcast: false, ..OptimizationTarget::SIERRA },
+        OptimizationTarget { bounded_add: false, ..OptimizationTarget::SIERRA },
+    ] {
+        target.install(&mut db);
+        assert_eq!(params(&db, direct), 4);
+    }
+    OptimizationTarget::SIERRA.install(&mut db);
+    assert_eq!(params(&db, direct), 3);
+    // Invalidate just one return witness. Preserve checks for wide
+    // values, then recover the narrower layout after undoing the edit.
+    let wide = direct.replace("b:u16", "b:u64").replace("b.into()", "b");
+    assert_eq!(params(&db, &wide), 4);
+    let overflow = direct.replace("b.into()", "0xffffffffffffffff");
+    assert_eq!(params(&db, &overflow), 4);
+    assert_eq!(params(&db, direct), 3);
+}

@@ -57,7 +57,10 @@ pub fn gas_redeposit<'db>(
     if original_return_ty == corelib::never_ty(db) {
         return;
     }
-    let has_panic_wrapper = original_return_ty != lowered.signature.return_type;
+    // Only panic lowering introduces the wrapper. A later specialized
+    // return may also change type, without a panic discriminant.
+    let has_panic_wrapper = original_return_ty
+        != function_id.signature(db, LoweringStage::PreOptimizations).unwrap().return_type;
     let mut ctx = GasRedepositContext { has_panic_wrapper, fixes: vec![] };
     DataflowBackAnalysis::new(lowered, &mut ctx).run();
 

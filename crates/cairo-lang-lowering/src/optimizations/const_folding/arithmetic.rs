@@ -5,6 +5,7 @@ mod field;
 pub(crate) mod fusion;
 mod merge;
 mod refine;
+pub(crate) mod returns;
 
 use cairo_lang_filesystem::ids::SmolStrId;
 use cairo_lang_semantic::corelib::{CorelibSemantic, bounded_int_ty, try_extract_bounded_int_type};
@@ -78,6 +79,11 @@ impl Demand {
     ) -> Vec<bool> {
         let mut needed = vec![false; ctx.variables.len()];
         for (_, block) in blocks.iter() {
+            if let BlockEnd::Return(values, _) = &block.end {
+                for input in values {
+                    needed[input.var_id.index()] = true;
+                }
+            }
             if let BlockEnd::Match { info } = &block.end {
                 for input in info.inputs() {
                     needed[input.var_id.index()] = true;
@@ -309,30 +315,7 @@ pub(crate) fn fold<'db>(
         merges.analyze(&mut ctx, &lowered.blocks, BlockId(i), &mut demand);
         guards.enter(&mut ctx, BlockId(i));
         let block = &mut lowered.blocks[BlockId(i)];
-        for stmt in &block.statements {
-            match stmt {
-                Statement::Const(c) if !c.boxed => {
-                    ctx.var_info.insert(c.output, super::VarInfo::Const(c.value).into());
-                }
-                Statement::Call(c)
-                    if c.inputs.len() == 1
-                        && c.outputs.len() == 1
-                        && c.function
-                            .get_extern(db)
-                            .is_some_and(|(id, _)| lib.upcast_fns.contains(&id)) =>
-                {
-                    let src =
-                        ctx.widened_from.get(&c.inputs[0].var_id).copied().unwrap_or(c.inputs[0]);
-                    if ctx.unsigned_interval(ctx.variables[src.var_id].ty).is_some() {
-                        ctx.widened_from.insert(c.outputs[0], src);
-                    }
-                }
-                Statement::Call(c) => {
-                    fields.plan(&mut ctx, c, &mut demand);
-                }
-                _ => {}
-            }
-        }
+        observe(&mut ctx, &block.statements, &mut fields, &mut demand);
         let BlockEnd::Match { info: MatchInfo::Extern(info) } = &mut block.end else { continue };
         let Some((id, _)) = info.function.get_extern(db) else { continue };
         let replacement = if id == lib.bounded_int_trim_min || id == lib.bounded_int_trim_max {
@@ -387,5 +370,38 @@ pub(crate) fn fold<'db>(
         merges.finish(&mut ctx, &mut lowered.blocks, &needed);
         guards.finish(&ctx, &mut lowered.blocks, &needed);
         crate::reorganize_blocks::reorganize_blocks(lowered);
+    }
+}
+
+fn observe<'db>(
+    ctx: &mut ConstFoldingContext<'db, '_>,
+    statements: &[Statement<'db>],
+    fields: &mut field::Fields<'db>,
+    demand: &mut Demand,
+) {
+    let db = ctx.db;
+    let lib = ctx.libfunc_info;
+    for stmt in statements {
+        match stmt {
+            Statement::Const(c) if !c.boxed => {
+                ctx.var_info.insert(c.output, super::VarInfo::Const(c.value).into());
+            }
+            Statement::Call(c)
+                if c.inputs.len() == 1
+                    && c.outputs.len() == 1
+                    && c.function
+                        .get_extern(db)
+                        .is_some_and(|(id, _)| lib.upcast_fns.contains(&id)) =>
+            {
+                let src = ctx.widened_from.get(&c.inputs[0].var_id).copied().unwrap_or(c.inputs[0]);
+                if ctx.unsigned_interval(ctx.variables[src.var_id].ty).is_some() {
+                    ctx.widened_from.insert(c.outputs[0], src);
+                }
+            }
+            Statement::Call(c) => {
+                fields.plan(ctx, c, demand);
+            }
+            _ => {}
+        }
     }
 }

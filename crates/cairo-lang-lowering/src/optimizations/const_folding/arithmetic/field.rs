@@ -22,6 +22,10 @@ impl<'db> Fields<'db> {
         call: &StatementCall<'db>,
         demand: &mut Demand,
     ) -> Option<()> {
+        if let Some((out, narrow, code)) = super::returns::plan(ctx, call) {
+            self.plans.insert(out, (narrow, code));
+            return Some(());
+        }
         let [a, b] = call.inputs.as_slice() else { return None };
         let &[out] = call.outputs.as_slice() else { return None };
         if call.with_coupon
@@ -64,7 +68,7 @@ impl<'db> Fields<'db> {
         for block in blocks.iter_mut() {
             if !block.statements.iter().any(|stmt| {
                 let Statement::Call(call) = stmt else { return false };
-                let &[out] = call.outputs.as_slice() else { return false };
+                let Some(&out) = call.outputs.last() else { return false };
                 self.plans.get(&out).is_some_and(|(value, _)| needed[value.index()])
             }) {
                 continue;
@@ -72,7 +76,7 @@ impl<'db> Fields<'db> {
             let old = std::mem::take(&mut block.statements);
             for stmt in old {
                 if let Statement::Call(call) = &stmt
-                    && let &[out] = call.outputs.as_slice()
+                    && let Some(&out) = call.outputs.last()
                     && let Some((value, code)) = self.plans.remove(&out)
                     && needed[value.index()]
                 {

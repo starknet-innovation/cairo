@@ -84,12 +84,9 @@ impl<'db> Merges<'db> {
         let dest = &ctx.variables[wide];
         // A field join has no useful bound on its own. Every incoming
         // edge must supply an independent, non-wrapping unsigned witness.
-        let limit = if dest.ty == ctx.felt252 {
-            Interval { lo: 0, hi: u128::MAX }
-        } else {
-            ctx.unsigned_interval(dest.ty)?
-        };
-        if dest.info.copyable.is_err() || limit.lo != 0 {
+        let limit =
+            if dest.ty == ctx.felt252 { None } else { Some(ctx.unsigned_interval(dest.ty)?) };
+        if dest.info.copyable.is_err() || limit.is_some_and(|l| l.lo != 0) {
             return None;
         }
         let mut edges = Vec::with_capacity(preds.len());
@@ -100,12 +97,16 @@ impl<'db> Merges<'db> {
                 return None;
             }
             let operand = ctx.operand(src)?;
-            if operand.bounds == limit {
+            if Some(operand.bounds) == limit {
                 return None;
             }
             edges.push((pred, operand));
         }
-        let bounds = Interval::merge(edges.iter().map(|(_, src)| src.bounds), limit)?;
+        let ranges = edges.iter().map(|(_, src)| src.bounds);
+        let bounds = match limit {
+            Some(wide) => Interval::merge(ranges, wide)?,
+            None => Interval::hull(ranges)?,
+        };
         let ty = bounded_int_ty(ctx.db, bounds.lo.into(), bounds.hi.into());
         let location = dest.location;
         let var_id = ctx.variables.alloc(Variable::with_default_context(ctx.db, ty, location));

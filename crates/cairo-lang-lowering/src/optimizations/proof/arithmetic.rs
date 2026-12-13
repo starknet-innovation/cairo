@@ -19,16 +19,16 @@ impl Interval {
 
     /// Compute the smallest closed interval containing every edge and
     /// independently check inclusion before using it as a Sierra signature.
-    pub(crate) fn merge(
-        mut values: impl Iterator<Item = Self> + Clone,
-        wide: Self,
-    ) -> Option<Self> {
+    pub(crate) fn hull(mut values: impl Iterator<Item = Self> + Clone) -> Option<Self> {
         let result =
             values.clone().reduce(|a, b| Self { lo: a.lo.min(b.lo), hi: a.hi.max(b.hi) })?;
-        if result == wide || result.lo < wide.lo || result.hi > wide.hi {
-            return None;
-        }
         values.all(|v| v.lo <= v.hi && result.lo <= v.lo && v.hi <= result.hi).then_some(result)
+    }
+
+    /// Require a strict refinement of an existing unsigned representation.
+    pub(crate) fn merge(values: impl Iterator<Item = Self> + Clone, wide: Self) -> Option<Self> {
+        let result = Self::hull(values)?;
+        (result != wide && wide.lo <= result.lo && result.hi <= wide.hi).then_some(result)
     }
 }
 
@@ -117,6 +117,9 @@ mod tests {
         let b = Interval { lo: 512, hi: 512 };
         let bad = Interval { lo: 3, hi: 2 };
         let merged = Interval { lo: 19, hi: 512 };
+        assert_eq!(Interval::hull([wide, a].into_iter()), Some(wide));
+        assert_eq!(Interval::hull([wide, bad].into_iter()), None);
+        assert_eq!(Interval::hull([].into_iter()), None);
         assert_eq!(Interval::merge([a, b, a].into_iter(), wide), Some(merged));
         assert_eq!(Interval::merge([b, a].into_iter(), wide), Some(merged));
         assert_eq!(Interval::merge([a, wide, b].into_iter(), wide), None);

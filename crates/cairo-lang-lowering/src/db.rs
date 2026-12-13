@@ -524,6 +524,16 @@ fn lowered_body<'db>(
             lowered
         }
         LoweringStage::PostBaseline => {
+            // The result variant is created only from a checked copy of
+            // this exact optimized graph. Re-running inlining on a wrapper
+            // could choose different witnesses or change panic lowering.
+            if let ids::ConcreteFunctionWithBodyLongId::Specialized(id) = function.long(db)
+                && id.long(db).narrow_result
+            {
+                return crate::optimizations::const_folding::narrowed_body(db, id.long(db).base)
+                    .clone()
+                    .ok_or_else(cairo_lang_diagnostics::skip_diagnostic);
+            }
             let mut lowered = db.lowered_body(function, LoweringStage::PreOptimizations)?.clone();
             db.baseline_optimization_strategy().apply(db, function, &mut lowered)?;
             lowered
