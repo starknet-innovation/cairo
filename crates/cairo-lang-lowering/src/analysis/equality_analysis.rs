@@ -452,6 +452,8 @@ pub struct EqualityAnalysis<'a, 'db> {
     next_placeholder: usize,
     /// Scratch indexed by SSA ID. Each merge resets the bits it marked.
     seen: Vec<bool>,
+    /// Relation-only singleton marks to clear after the join.
+    singletons: Vec<VariableId>,
     /// The `array_new` extern function id.
     array_new: ExternFunctionId<'db>,
     /// The `array_append` extern function id.
@@ -475,6 +477,7 @@ impl<'a, 'db> EqualityAnalysis<'a, 'db> {
             lowered,
             next_placeholder: 0,
             seen: vec![],
+            singletons: vec![],
             array_new: array_module.extern_function_id("array_new"),
             array_append: array_module.extern_function_id("array_append"),
             array_pop_front: array_module.extern_function_id("array_pop_front"),
@@ -660,24 +663,20 @@ impl<'a, 'db> EqualityAnalysis<'a, 'db> {
     }
 }
 
-/// Returns an iterator over all variables with equality or relationship information in the equality
-/// states.
-fn merge_referenced_vars<'db, 'a>(
+/// References in forward insertion order, after the parent keys have been handled.
+fn relation_vars<'db, 'a>(
     info1: &'a EqualityState<'db>,
     info2: &'a EqualityState<'db>,
 ) -> impl Iterator<Item = VariableId> + 'a {
-    let union_find_vars = info1.union_find.keys().chain(info2.union_find.keys()).copied();
-
-    let forward_vars =
-        info1.forward.iter().chain(info2.forward.iter()).flat_map(|(relation, &output)| {
-            relation.referenced_vars().chain(std::iter::once(output))
-        });
-
-    // Every reverse entry refers to a key already scanned above. Its
+    // Every reverse entry refers to a key scanned here. Its
     // output is either still stored there or was replaced by its own
     // representative, in which case it is already a union-find key.
     // The old trailing reverse scan thus only repeated seen variables.
-    union_find_vars.chain(forward_vars)
+    info1
+        .forward
+        .iter()
+        .chain(info2.forward.iter())
+        .flat_map(|(relation, &output)| relation.referenced_vars().chain(std::iter::once(output)))
 }
 
 /// Meets two field variables at a merge: kept when both cite the same representative in
@@ -732,6 +731,24 @@ fn merge_array_items(
 /// Left representative to right and merged representatives.
 type Intersections = OrderedHashMap<VariableId, Vec<(VariableId, VariableId)>>;
 
+/// Newly encountered roots that had no existing pair form a suffix
+/// of the group order. At most one of these is keyed by a given left root.
+struct IntersectionLookup<'a> {
+    groups: &'a Intersections,
+    singletons: &'a [bool],
+}
+
+impl IntersectionLookup<'_> {
+    fn pairs(&self, left: VariableId) -> impl Iterator<Item = (VariableId, VariableId)> + '_ {
+        self.groups
+            .get(&left)
+            .into_iter()
+            .flatten()
+            .copied()
+            .chain(self.singletons[left.index()].then_some((left, left)))
+    }
+}
+
 /// Keeps relational edges that survive the join **without** mapping variables across mismatched
 /// branch equivalence roots: struct fields become placeholders and array runs lose their
 /// identity unless both sides cite the same SSA `VariableId` / prefix id. Box/Snapshot/Enum reuse
@@ -739,7 +756,7 @@ type Intersections = OrderedHashMap<VariableId, Vec<(VariableId, VariableId)>>;
 fn merge_relations<'db>(
     info1: &EqualityState<'db>,
     info2: &EqualityState<'db>,
-    intersections: &Intersections,
+    intersections: IntersectionLookup<'_>,
     result: &mut EqualityState<'db>,
     next_placeholder: &mut usize,
 ) {
@@ -766,8 +783,7 @@ fn merge_relations<'db>(
     for (relation, &output1) in info1.forward.iter() {
         match relation {
             Relation::Box(source1) | Relation::Snapshot(source1) => {
-                for &(source2, intersection_var) in intersections.get(source1).into_iter().flatten()
-                {
+                for (source2, intersection_var) in intersections.pairs(*source1) {
                     let relation2 = match relation {
                         Relation::Box(_) => Relation::Box(source2),
                         Relation::Snapshot(_) => Relation::Snapshot(source2),
@@ -791,9 +807,7 @@ fn merge_relations<'db>(
                 }
             }
             Relation::EnumConstruct(variant, input1) => {
-                for &(input2, input_intersection) in
-                    intersections.get(&info1.find_immut(*input1)).into_iter().flatten()
-                {
+                for (input2, input_intersection) in intersections.pairs(info1.find_immut(*input1)) {
                     let relation2 = Relation::EnumConstruct(*variant, input2);
                     let Some(&output2) = info2.forward.get(&relation2) else { continue };
                     let output_rep = result.find(output1);
@@ -808,9 +822,7 @@ fn merge_relations<'db>(
             }
             Relation::StructConstruct(ty, fields1) => {
                 let output1_rep = info1.find_immut(output1);
-                for &(output2_rep, output_intersection) in
-                    intersections.get(&output1_rep).into_iter().flatten()
-                {
+                for (output2_rep, output_intersection) in intersections.pairs(output1_rep) {
                     let Some((ty2, fields2)) = info2_structs_by_output.get(&output2_rep) else {
                         continue;
                     };
@@ -835,9 +847,7 @@ fn merge_relations<'db>(
             }
             Relation::Array(ty, items1) => {
                 let output1_rep = info1.find_immut(output1);
-                for &(output2_rep, output_intersection) in
-                    intersections.get(&output1_rep).into_iter().flatten()
-                {
+                for (output2_rep, output_intersection) in intersections.pairs(output1_rep) {
                     let Some((ty2, items2)) = info2_arrays_by_output.get(&output2_rep) else {
                         continue;
                     };
@@ -881,12 +891,27 @@ impl<'db, 'a> DataflowAnalyzer<'db, 'a> for EqualityAnalysis<'a, 'db> {
         // allocation. First appearances preserve group and member order.
         let mut groups = OrderedHashMap::<_, (VariableId, Vec<VariableId>)>::default();
         self.seen.resize(self.lowered.variables.len(), false);
-        for var in merge_referenced_vars(&info1, &info2) {
+        for &var in info1.union_find.keys().chain(info2.union_find.keys()) {
             if std::mem::replace(&mut self.seen[var.index()], true) {
                 continue;
             }
             let key = (info1.find_immut(var), info2.find_immut(var));
             groups.entry(key).and_modify(|(_, rest)| rest.push(var)).or_insert((var, vec![]));
+        }
+
+        // Every parent key was marked above. A newly encountered variable
+        // is a root in both inputs. It can still change an existing group's
+        // minimum. Otherwise it is a permanent singleton: every later new
+        // variable w also has key (w, w), distinct from (var, var).
+        for var in relation_vars(&info1, &info2) {
+            if std::mem::replace(&mut self.seen[var.index()], true) {
+                continue;
+            }
+            if let Some((_, rest)) = groups.get_mut(&(var, var)) {
+                rest.push(var);
+            } else {
+                self.singletons.push(var);
+            }
         }
 
         let mut intersections = OrderedHashMap::<_, Vec<_>>::default();
@@ -904,14 +929,27 @@ impl<'db, 'a> DataflowAnalyzer<'db, 'a> for EqualityAnalysis<'a, 'db> {
             intersections.entry(rep1).or_default().push((rep2, keep));
         }
 
+        // All explicit members are now unmarked. Only the omitted
+        // singleton groups still have a bit set.
+        let lookup = IntersectionLookup { groups: &intersections, singletons: &self.seen };
         #[cfg(test)]
         {
             let expected = reference_meet(&info1, &info2);
             assert_eq!(result.union_find, expected.0);
-            assert_eq!(intersections, expected.1);
+            let mut complete = intersections.clone();
+            for &v in &self.singletons {
+                complete.entry(v).or_default().push((v, v));
+            }
+            assert_eq!(complete, expected.1);
+            for (v, _) in &self.lowered.variables {
+                assert!(lookup.pairs(v).eq(expected.1.get(&v).into_iter().flatten().copied()));
+            }
         }
 
-        merge_relations(&info1, &info2, &intersections, &mut result, &mut self.next_placeholder);
+        merge_relations(&info1, &info2, lookup, &mut result, &mut self.next_placeholder);
+        for var in self.singletons.drain(..) {
+            self.seen[var.index()] = false;
+        }
 
         result
     }
@@ -1070,6 +1108,18 @@ impl<'a, 'db> EqualityAnalysis<'a, 'db> {
         }
         new_info
     }
+}
+
+#[cfg(test)]
+fn merge_referenced_vars<'db, 'a>(
+    info1: &'a EqualityState<'db>,
+    info2: &'a EqualityState<'db>,
+) -> impl Iterator<Item = VariableId> + 'a {
+    info1.union_find.keys().chain(info2.union_find.keys()).copied().chain(
+        info1.forward.iter().chain(info2.forward.iter()).flat_map(|(relation, &output)| {
+            relation.referenced_vars().chain(std::iter::once(output))
+        }),
+    )
 }
 
 /// Full scan with repeated references as an independent oracle for the new grouping.
@@ -1235,5 +1285,54 @@ fn terminal_projection_requires_fresh_relations() {
         changed.blocks[none.block_id].statements.push(extra);
         let analyzer = EqualityAnalysis::new(db, &changed);
         assert!(!analyzer.preserves_terminal_reps(&state, branch, none));
+    }
+}
+
+#[test]
+fn singleton_joins_match_full_groups() {
+    use cairo_lang_semantic::test_utils::setup_test_function_from_content;
+
+    use crate::LoweringStage;
+    use crate::db::LoweringGroup;
+    use crate::ids::ConcreteFunctionWithBodyId;
+    use crate::test_utils::LoweringDatabaseForTesting;
+
+    let db = &LoweringDatabaseForTesting::default();
+    let source = r#"
+        #[target_function]
+        fn f(a: u32, b: u32, c: u32, d: u32, e: u32) -> (u32,u32,u32,u32,u32) {
+            (a,b,c,d,e)
+        }
+    "#;
+    let test = setup_test_function_from_content(db, source, None, None).unwrap();
+    let function = ConcreteFunctionWithBodyId::from_semantic(db, test.concrete_function_id);
+    let lowered = db.lowered_body(function, LoweringStage::PostBaseline).unwrap();
+    let mut analyzer = EqualityAnalysis::new(db, lowered);
+    let ids = &lowered.parameters;
+    assert!(ids.len() >= 5);
+    // Synthetic map states: all single-parent links (including identity)
+    // across four variables, and every subset of relation references.
+    // Populate the two inputs with different key kinds so no relation
+    // survives. Every merge checks the complete parent map, ordered
+    // intersections and all lookups against the full reference.
+    for left in 0..16 {
+        for right in 0..16 {
+            for mask in 0..16 {
+                let mut a = EqualityState::default();
+                let mut b = EqualityState::default();
+                for (i, &v) in ids.iter().take(4).enumerate() {
+                    if mask & (1 << i) != 0 {
+                        a.set_relation(Relation::Box(v), ids[4]);
+                        b.set_relation(Relation::Snapshot(v), ids[4]);
+                    }
+                }
+                a.add_equality(ids[left / 4], ids[left % 4]);
+                b.add_equality(ids[right / 4], ids[right % 4]);
+                let out = analyzer.merge(lowered, (BlockId::root(), 0), a, b);
+                assert!(out.forward.is_empty());
+                assert!(analyzer.singletons.is_empty());
+                assert!(analyzer.seen.iter().all(|mark| !mark));
+            }
+        }
     }
 }
