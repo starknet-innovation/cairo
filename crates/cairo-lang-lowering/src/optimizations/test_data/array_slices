@@ -1,0 +1,457 @@
+//! > Nested nonzero offsets select only the visible element.
+
+//! > test_runner_name
+test_array_reads
+
+//! > cairo_code
+#[target_function]
+fn read(a: u32, b: u32, c: u32, d: u32) -> u32 {
+    let span = array![a, b, c, d].span();
+    *span.slice(1, 2).slice(1, 1).at(0)
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::integer::u32, v1: core::integer::u32, v2: core::integer::u32, v3: core::integer::u32
+blk0 (root):
+Statements:
+  (v4: core::array::Array::<core::integer::u32>) <- core::array::array_new::<core::integer::u32>()
+  (v5: core::array::Array::<core::integer::u32>) <- core::array::array_append::<core::integer::u32>(v4, v0)
+  (v6: core::array::Array::<core::integer::u32>) <- core::array::array_append::<core::integer::u32>(v5, v1)
+  (v7: core::array::Array::<core::integer::u32>) <- core::array::array_append::<core::integer::u32>(v6, v2)
+  (v8: core::array::Array::<core::integer::u32>) <- core::array::array_append::<core::integer::u32>(v7, v3)
+  (v9: core::array::Array::<core::integer::u32>, v10: @core::array::Array::<core::integer::u32>) <- snapshot(v8)
+  (v11: core::integer::u32) <- 1
+  (v12: core::integer::u32) <- 2
+End:
+  Match(match core::array::array_slice::<core::integer::u32>(v10, v11, v12) {
+    Option::Some(v13) => blk1,
+    Option::None => blk6,
+  })
+
+blk1:
+Statements:
+  (v14: core::array::Span::<core::integer::u32>) <- struct_construct(v13)
+  (v15: (core::array::Span::<core::integer::u32>,)) <- struct_construct(v14)
+  (v16: core::array::Span::<core::integer::u32>) <- struct_destructure(v15)
+  (v17: core::integer::u32) <- 1
+  (v18: core::integer::u32) <- 1
+  (v19: core::panics::PanicResult::<(core::array::Span::<core::integer::u32>,)>) <- core::array::SpanImpl::<core::integer::u32>::slice(v16, v17, v18)
+End:
+  Match(match_enum(v19) {
+    PanicResult::Ok(v20) => blk2,
+    PanicResult::Err(v21) => blk5,
+  })
+
+blk2:
+Statements:
+  (v22: core::array::Span::<core::integer::u32>) <- struct_destructure(v20)
+  (v23: core::integer::u32) <- 0
+  (v24: core::panics::PanicResult::<(@core::integer::u32,)>) <- core::array::SpanImpl::<core::integer::u32>::at(v22, v23)
+End:
+  Match(match_enum(v24) {
+    PanicResult::Ok(v25) => blk3,
+    PanicResult::Err(v26) => blk4,
+  })
+
+blk3:
+Statements:
+  (v27: @core::integer::u32) <- struct_destructure(v25)
+  (v28: core::integer::u32) <- desnap(v27)
+  (v29: (core::integer::u32,)) <- struct_construct(v28)
+  (v30: core::panics::PanicResult::<(core::integer::u32,)>) <- PanicResult::Ok(v29)
+End:
+  Return(v30)
+
+blk4:
+Statements:
+  (v31: core::panics::PanicResult::<(core::integer::u32,)>) <- PanicResult::Err(v26)
+End:
+  Return(v31)
+
+blk5:
+Statements:
+  (v32: core::panics::PanicResult::<(core::integer::u32,)>) <- PanicResult::Err(v21)
+End:
+  Return(v32)
+
+blk6:
+Statements:
+  (v33: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<1637570914057682275393755530660268060279989363>()
+  (v34: core::panics::PanicResult::<(core::integer::u32,)>) <- PanicResult::Err(v33)
+End:
+  Return(v34)
+
+//! > after
+Parameters: v0: core::integer::u32, v1: core::integer::u32, v2: core::integer::u32, v3: core::integer::u32
+blk0 (root):
+Statements:
+  (v4: core::array::Array::<core::integer::u32>) <- core::array::array_new::<core::integer::u32>()
+  (v5: core::array::Array::<core::integer::u32>) <- core::array::array_append::<core::integer::u32>(v4, v0)
+  (v6: core::array::Array::<core::integer::u32>) <- core::array::array_append::<core::integer::u32>(v5, v1)
+  (v7: core::array::Array::<core::integer::u32>) <- core::array::array_append::<core::integer::u32>(v6, v2)
+  (v8: core::array::Array::<core::integer::u32>) <- core::array::array_append::<core::integer::u32>(v7, v3)
+  (v9: core::array::Array::<core::integer::u32>, v10: @core::array::Array::<core::integer::u32>) <- snapshot(v8)
+  (v11: core::integer::u32) <- 1
+  (v12: core::integer::u32) <- 2
+End:
+  Match(match core::array::array_slice::<core::integer::u32>(v10, v11, v12) {
+    Option::Some(v13) => blk1,
+    Option::None => blk6,
+  })
+
+blk1:
+Statements:
+  (v14: core::integer::u32) <- 1
+  (v15: core::integer::u32) <- 1
+  (v16: core::array::Span::<core::integer::u32>) <- struct_construct(v13)
+  (v17: core::panics::PanicResult::<(core::array::Span::<core::integer::u32>,)>) <- core::array::SpanImpl::<core::integer::u32>::slice(v16, v14, v15)
+End:
+  Match(match_enum(v17) {
+    PanicResult::Ok(v18) => blk2,
+    PanicResult::Err(v19) => blk5,
+  })
+
+blk2:
+Statements:
+  (v20: core::array::Span::<core::integer::u32>) <- struct_destructure(v18)
+  (v21: core::integer::u32) <- 0
+  (v22: core::panics::PanicResult::<(@core::integer::u32,)>) <- core::array::SpanImpl::<core::integer::u32>::at(v20, v21)
+End:
+  Match(match_enum(v22) {
+    PanicResult::Ok(v23) => blk3,
+    PanicResult::Err(v24) => blk4,
+  })
+
+blk3:
+Statements:
+  (v25: @core::integer::u32) <- struct_destructure(v23)
+  (v26: core::integer::u32) <- desnap(v25)
+  (v27: (core::integer::u32,)) <- struct_construct(v26)
+  (v28: core::panics::PanicResult::<(core::integer::u32,)>) <- PanicResult::Ok(v27)
+End:
+  Return(v28)
+
+blk4:
+Statements:
+  (v29: core::panics::PanicResult::<(core::integer::u32,)>) <- PanicResult::Err(v24)
+End:
+  Return(v29)
+
+blk5:
+Statements:
+  (v30: core::panics::PanicResult::<(core::integer::u32,)>) <- PanicResult::Err(v19)
+End:
+  Return(v30)
+
+blk6:
+Statements:
+  (v31: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<1637570914057682275393755530660268060279989363>()
+  (v32: core::panics::PanicResult::<(core::integer::u32,)>) <- PanicResult::Err(v31)
+End:
+  Return(v32)
+
+//! > lowering_diagnostics
+
+//! > ==========================================================================
+
+//! > The measured range of a dynamic snapshot is itself.
+
+//! > test_runner_name
+test_array_reads
+
+//! > cairo_code
+#[target_function]
+fn whole(input: Span<u32>) -> Span<u32> {
+    input.slice(0, input.len())
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::array::Span::<core::integer::u32>
+blk0 (root):
+Statements:
+  (v1: @core::array::Array::<core::integer::u32>) <- struct_destructure(v0)
+  (v2: core::integer::u32) <- core::array::array_len::<core::integer::u32>(v1)
+  (v3: core::integer::u32) <- 0
+End:
+  Match(match core::array::array_slice::<core::integer::u32>(v1, v3, v2) {
+    Option::Some(v4) => blk1,
+    Option::None => blk2,
+  })
+
+blk1:
+Statements:
+  (v5: core::array::Span::<core::integer::u32>) <- struct_construct(v4)
+  (v6: (core::array::Span::<core::integer::u32>,)) <- struct_construct(v5)
+  (v7: core::panics::PanicResult::<(core::array::Span::<core::integer::u32>,)>) <- PanicResult::Ok(v6)
+End:
+  Return(v7)
+
+blk2:
+Statements:
+  (v8: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<1637570914057682275393755530660268060279989363>()
+  (v9: core::panics::PanicResult::<(core::array::Span::<core::integer::u32>,)>) <- PanicResult::Err(v8)
+End:
+  Return(v9)
+
+//! > after
+Parameters: v0: core::array::Span::<core::integer::u32>
+blk0 (root):
+Statements:
+  (v1: @core::array::Array::<core::integer::u32>) <- struct_destructure(v0)
+  (v2: core::integer::u32) <- core::array::array_len::<core::integer::u32>(v1)
+  (v3: (core::array::Span::<core::integer::u32>,)) <- struct_construct(v0)
+  (v4: core::panics::PanicResult::<(core::array::Span::<core::integer::u32>,)>) <- PanicResult::Ok(v3)
+End:
+  Return(v4)
+
+//! > lowering_diagnostics
+
+//! > ==========================================================================
+
+//! > Another span's length cannot establish this range.
+
+//! > test_runner_name
+test_array_reads
+
+//! > cairo_code
+#[target_function]
+fn different(input: Span<u32>, other: Span<u32>) -> Span<u32> {
+    input.slice(0, other.len())
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::array::Span::<core::integer::u32>, v1: core::array::Span::<core::integer::u32>
+blk0 (root):
+Statements:
+  (v2: @core::array::Array::<core::integer::u32>) <- struct_destructure(v1)
+  (v3: core::integer::u32) <- core::array::array_len::<core::integer::u32>(v2)
+  (v4: core::integer::u32) <- 0
+  (v5: @core::array::Array::<core::integer::u32>) <- struct_destructure(v0)
+End:
+  Match(match core::array::array_slice::<core::integer::u32>(v5, v4, v3) {
+    Option::Some(v6) => blk1,
+    Option::None => blk2,
+  })
+
+blk1:
+Statements:
+  (v7: core::array::Span::<core::integer::u32>) <- struct_construct(v6)
+  (v8: (core::array::Span::<core::integer::u32>,)) <- struct_construct(v7)
+  (v9: core::panics::PanicResult::<(core::array::Span::<core::integer::u32>,)>) <- PanicResult::Ok(v8)
+End:
+  Return(v9)
+
+blk2:
+Statements:
+  (v10: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<1637570914057682275393755530660268060279989363>()
+  (v11: core::panics::PanicResult::<(core::array::Span::<core::integer::u32>,)>) <- PanicResult::Err(v10)
+End:
+  Return(v11)
+
+//! > after
+Parameters: v0: core::array::Span::<core::integer::u32>, v1: core::array::Span::<core::integer::u32>
+blk0 (root):
+Statements:
+  (v2: @core::array::Array::<core::integer::u32>) <- struct_destructure(v1)
+  (v3: core::integer::u32) <- core::array::array_len::<core::integer::u32>(v2)
+  (v4: core::integer::u32) <- 0
+  (v5: @core::array::Array::<core::integer::u32>) <- struct_destructure(v0)
+End:
+  Match(match core::array::array_slice::<core::integer::u32>(v5, v4, v3) {
+    Option::Some(v6) => blk1,
+    Option::None => blk2,
+  })
+
+blk1:
+Statements:
+  (v7: core::array::Span::<core::integer::u32>) <- struct_construct(v6)
+  (v8: (core::array::Span::<core::integer::u32>,)) <- struct_construct(v7)
+  (v9: core::panics::PanicResult::<(core::array::Span::<core::integer::u32>,)>) <- PanicResult::Ok(v8)
+End:
+  Return(v9)
+
+blk2:
+Statements:
+  (v10: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<1637570914057682275393755530660268060279989363>()
+  (v11: core::panics::PanicResult::<(core::array::Span::<core::integer::u32>,)>) <- PanicResult::Err(v10)
+End:
+  Return(v11)
+
+//! > lowering_diagnostics
+
+//! > ==========================================================================
+
+//! > A hidden suffix cannot satisfy a second slice.
+
+//! > test_runner_name
+test_array_reads
+
+//! > cairo_code
+#[target_function]
+fn invalid(a: u32, b: u32, c: u32) -> Span<u32> {
+    array![a, b, c].span().slice(0, 1).slice(0, 2)
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::integer::u32, v1: core::integer::u32, v2: core::integer::u32
+blk0 (root):
+Statements:
+  (v3: core::array::Array::<core::integer::u32>) <- core::array::array_new::<core::integer::u32>()
+  (v4: core::array::Array::<core::integer::u32>) <- core::array::array_append::<core::integer::u32>(v3, v0)
+  (v5: core::array::Array::<core::integer::u32>) <- core::array::array_append::<core::integer::u32>(v4, v1)
+  (v6: core::array::Array::<core::integer::u32>) <- core::array::array_append::<core::integer::u32>(v5, v2)
+  (v7: core::array::Array::<core::integer::u32>, v8: @core::array::Array::<core::integer::u32>) <- snapshot(v6)
+  (v9: core::integer::u32) <- 0
+  (v10: core::integer::u32) <- 1
+End:
+  Match(match core::array::array_slice::<core::integer::u32>(v8, v9, v10) {
+    Option::Some(v11) => blk1,
+    Option::None => blk2,
+  })
+
+blk1:
+Statements:
+  (v12: core::array::Span::<core::integer::u32>) <- struct_construct(v11)
+  (v13: (core::array::Span::<core::integer::u32>,)) <- struct_construct(v12)
+  (v14: core::array::Span::<core::integer::u32>) <- struct_destructure(v13)
+  (v15: core::integer::u32) <- 0
+  (v16: core::integer::u32) <- 2
+  (v17: core::panics::PanicResult::<(core::array::Span::<core::integer::u32>,)>) <- core::array::SpanImpl::<core::integer::u32>::slice(v14, v15, v16)
+End:
+  Return(v17)
+
+blk2:
+Statements:
+  (v18: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<1637570914057682275393755530660268060279989363>()
+  (v19: core::panics::PanicResult::<(core::array::Span::<core::integer::u32>,)>) <- PanicResult::Err(v18)
+End:
+  Return(v19)
+
+//! > after
+Parameters: v0: core::integer::u32, v1: core::integer::u32, v2: core::integer::u32
+blk0 (root):
+Statements:
+  (v3: core::array::Array::<core::integer::u32>) <- core::array::array_new::<core::integer::u32>()
+  (v4: core::array::Array::<core::integer::u32>) <- core::array::array_append::<core::integer::u32>(v3, v0)
+  (v5: core::array::Array::<core::integer::u32>) <- core::array::array_append::<core::integer::u32>(v4, v1)
+  (v6: core::array::Array::<core::integer::u32>) <- core::array::array_append::<core::integer::u32>(v5, v2)
+  (v7: core::array::Array::<core::integer::u32>, v8: @core::array::Array::<core::integer::u32>) <- snapshot(v6)
+  (v9: core::integer::u32) <- 0
+  (v10: core::integer::u32) <- 1
+End:
+  Match(match core::array::array_slice::<core::integer::u32>(v8, v9, v10) {
+    Option::Some(v11) => blk1,
+    Option::None => blk2,
+  })
+
+blk1:
+Statements:
+  (v12: core::integer::u32) <- 0
+  (v13: core::integer::u32) <- 2
+  (v14: core::array::Span::<core::integer::u32>) <- struct_construct(v11)
+  (v15: core::panics::PanicResult::<(core::array::Span::<core::integer::u32>,)>) <- core::array::SpanImpl::<core::integer::u32>::slice(v14, v12, v13)
+End:
+  Return(v15)
+
+blk2:
+Statements:
+  (v16: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<1637570914057682275393755530660268060279989363>()
+  (v17: core::panics::PanicResult::<(core::array::Span::<core::integer::u32>,)>) <- PanicResult::Err(v16)
+End:
+  Return(v17)
+
+//! > lowering_diagnostics
+
+//! > ==========================================================================
+
+//! > Typed reader of an exact local subspan.
+
+//! > test_runner_name
+test_array_reads
+
+//! > cairo_code
+#[derive(Copy, Drop, Serde)]
+struct Row {
+    key: u32,
+    delta: i64,
+}
+#[target_function]
+fn read(row: Row, before: felt252, after: felt252) -> Option<Row> {
+    let mut data = array![before];
+    row.serialize(ref data);
+    data.append(after);
+    let mut span = data.span().slice(1, 2);
+    Serde::deserialize(ref span)
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: test::Row, v1: core::felt252, v2: core::felt252
+blk0 (root):
+Statements:
+  (v3: test::Row, v4: @test::Row) <- snapshot(v0)
+  (v5: @core::integer::u32, v6: @core::integer::i64) <- struct_destructure(v4)
+  (v7: core::integer::u32) <- desnap(v5)
+  (v8: core::felt252) <- core::integer::u32_to_felt252(v7)
+  (v9: core::integer::i64) <- desnap(v6)
+  (v10: core::felt252) <- core::integer::i64_to_felt252(v9)
+  (v11: core::array::Array::<core::felt252>) <- core::array::array_new::<core::felt252>()
+  (v12: core::array::Array::<core::felt252>) <- core::array::array_append::<core::felt252>(v11, v1)
+  (v13: core::array::Array::<core::felt252>) <- core::array::array_append::<core::felt252>(v12, v8)
+  (v14: core::array::Array::<core::felt252>) <- core::array::array_append::<core::felt252>(v13, v10)
+  (v15: core::array::Array::<core::felt252>) <- core::array::array_append::<core::felt252>(v14, v2)
+  (v16: core::array::Array::<core::felt252>, v17: @core::array::Array::<core::felt252>) <- snapshot(v15)
+  (v18: core::integer::u32) <- 1
+  (v19: core::integer::u32) <- 2
+End:
+  Match(match core::array::array_slice::<core::felt252>(v17, v18, v19) {
+    Option::Some(v20) => blk1,
+    Option::None => blk2,
+  })
+
+blk1:
+Statements:
+  (v21: core::array::Span::<core::felt252>) <- struct_construct(v20)
+  (v22: (core::array::Span::<core::felt252>,)) <- struct_construct(v21)
+  (v23: core::array::Span::<core::felt252>) <- struct_destructure(v22)
+  (v24: core::array::Span::<core::felt252>, v25: core::option::Option::<test::Row>) <- test::RowSerde::deserialize(v23)
+  (v26: (core::option::Option::<test::Row>,)) <- struct_construct(v25)
+  (v27: core::panics::PanicResult::<(core::option::Option::<test::Row>,)>) <- PanicResult::Ok(v26)
+End:
+  Return(v27)
+
+blk2:
+Statements:
+  (v28: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<1637570914057682275393755530660268060279989363>()
+  (v29: core::panics::PanicResult::<(core::option::Option::<test::Row>,)>) <- PanicResult::Err(v28)
+End:
+  Return(v29)
+
+//! > after
+Parameters: v0: test::Row, v1: core::felt252, v2: core::felt252
+blk0 (root):
+Statements:
+  (v3: test::Row, v4: @test::Row) <- snapshot(v0)
+  (v5: @core::integer::u32, v6: @core::integer::i64) <- struct_destructure(v4)
+  (v7: core::integer::u32) <- desnap(v5)
+  (v8: core::felt252) <- core::integer::u32_to_felt252(v7)
+  (v9: core::integer::i64) <- desnap(v6)
+  (v10: core::felt252) <- core::integer::i64_to_felt252(v9)
+  (v11: core::integer::u32) <- core::internal::bounded_int::upcast::<core::integer::u32, core::integer::u32>(v7)
+  (v12: test::Row) <- struct_construct(v11, v9)
+  (v13: core::option::Option::<test::Row>) <- Option::Some(v12)
+  (v14: (core::option::Option::<test::Row>,)) <- struct_construct(v13)
+  (v15: core::panics::PanicResult::<(core::option::Option::<test::Row>,)>) <- PanicResult::Ok(v14)
+End:
+  Return(v15)
+
+//! > lowering_diagnostics

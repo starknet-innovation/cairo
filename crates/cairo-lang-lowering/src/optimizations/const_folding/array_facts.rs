@@ -6,11 +6,25 @@
 //! context avoids strong reference cycles when an element holds a snapshot
 //! of the array itself.
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) struct Window {
     buffer: usize,
     start: usize,
     end: usize,
+}
+
+impl Window {
+    pub(super) fn len(self) -> usize {
+        self.end - self.start
+    }
+
+    /// Both offsets are relative to the current window, even when its
+    /// backing buffer was subsequently extended.
+    pub(super) fn slice(self, start: usize, size: usize) -> Option<Window> {
+        let start = self.start.checked_add(start)?;
+        let end = start.checked_add(size)?;
+        (end <= self.end).then_some(Window { buffer: self.buffer, start, end })
+    }
 }
 
 #[derive(Default)]
@@ -91,6 +105,26 @@ mod tests {
                 assert_eq!(facts.elements(*view), expected);
             }
         }
+    }
+
+    #[test]
+    fn slices_hide_unrelated_cells_and_reject_overflow() {
+        let mut facts = ArrayFacts::default();
+        let mut view = facts.empty();
+        for i in 0..12 {
+            view = facts.append(view, i);
+        }
+        let inner = view.slice(2, 7).unwrap().slice(1, 4).unwrap();
+        assert_eq!(facts.elements(inner), [3, 4, 5, 6]);
+        assert!(inner.slice(4, 0).is_some());
+        assert!(inner.slice(4, 1).is_none());
+        assert!(inner.slice(5, 0).is_none());
+        assert!(inner.slice(usize::MAX, 0).is_none());
+        assert!(inner.slice(1, usize::MAX).is_none());
+        let fork = facts.append(inner, 99);
+        assert_eq!(facts.elements(fork), [3, 4, 5, 6, 99]);
+        assert_eq!(facts.elements(inner), [3, 4, 5, 6]);
+        assert_eq!(facts.elements(view)[7], 7);
     }
 
     #[test]

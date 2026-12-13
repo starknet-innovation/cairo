@@ -13,6 +13,7 @@ mod joins;
 pub(super) mod order;
 mod parameters;
 pub(super) mod relations;
+mod slices;
 
 #[cfg(test)]
 #[path = "const_folding_test.rs"]
@@ -162,13 +163,25 @@ pub fn const_folding<'db>(
         return;
     }
 
+    if fold_once(db, function_id, lowered, true) {
+        // Bound specialization to one extra sliced reader and one follow-up pass.
+        fold_once(db, function_id, lowered, false);
+    }
+}
+
+fn fold_once<'db>(
+    db: &'db dyn Database,
+    function_id: ConcreteFunctionWithBodyId<'db>,
+    lowered: &mut Lowered<'db>,
+    expose_slice: bool,
+) -> bool {
     let mut guarantees = arithmetic::guarantee::Pairs::analyze(db, lowered);
     // Note that we can keep the var_info across blocks because the lowering
     // is in static single assignment form.
     let mut ctx = ConstFoldingContext::new(db, function_id, &mut lowered.variables);
 
     if ctx.should_skip_const_folding(db) {
-        return;
+        return false;
     }
 
     for block_id in (0..lowered.blocks.len()).map(BlockId) {
@@ -248,12 +261,17 @@ pub fn const_folding<'db>(
             }
         }
     }
-    if (!ctx.widened_from.is_empty() || !ctx.var_info.is_empty())
+    let ConstFoldingContext { widened_from, var_info, lengths, .. } = ctx;
+    if (!widened_from.is_empty() || !var_info.is_empty())
         && super::OptimizationTarget::get(db).upcast
     {
-        let ConstFoldingContext { widened_from, var_info, .. } = ctx;
         joins::fold(db, lowered, &widened_from, &var_info);
     }
+    expose_slice
+        && lengths.has_local()
+        && cursor::local::expose_if(db, function_id, lowered, |_, input| {
+            lengths.reader_extent(var_info.get(&input)?)
+        })
 }
 
 pub struct ConstFoldingContext<'db, 'mt> {
@@ -265,6 +283,7 @@ pub struct ConstFoldingContext<'db, 'mt> {
     var_info: UnorderedHashMap<VariableId, Rc<VarInfo<'db>>>,
     /// Backing storage for every array window in `var_info`.
     array_facts: array_facts::ArrayFacts<Option<Rc<VarInfo<'db>>>>,
+    lengths: slices::Lengths<'db>,
     /// The narrowest known unsigned representation before a sequence of lossless casts.
     /// Retain the SSA operand: a Sierra upcast needs a source type proving the bound.
     widened_from: UnorderedHashMap<VariableId, VarUsage<'db>>,
@@ -298,6 +317,7 @@ impl<'db, 'mt> ConstFoldingContext<'db, 'mt> {
             db,
             var_info: UnorderedHashMap::default(),
             array_facts: Default::default(),
+            lengths: Default::default(),
             widened_from: UnorderedHashMap::default(),
             signed_parameters: UnorderedHashMap::default(),
             variables,
@@ -894,11 +914,7 @@ impl<'db, 'mt> ConstFoldingContext<'db, 'mt> {
             self.var_info.insert(stmt.outputs[0], VarInfo::Array(result).into());
             None
         } else if id == self.array_len {
-            let info = self.var_info.get(&stmt.inputs[0].var_id)?;
-            let desnapped = try_extract_matches!(info.as_ref(), VarInfo::Snapshot)?;
-            let window = try_extract_matches!(desnapped.as_ref(), VarInfo::Array)?;
-            let length = self.array_facts.elements(*window).len();
-            Some(self.propagate_const_and_get_statement(length.into(), stmt.outputs[0]))
+            self.array_length(stmt)
         } else {
             None
         }
@@ -1567,6 +1583,8 @@ impl<'db, 'mt> ConstFoldingContext<'db, 'mt> {
                 1
             };
             Some(BlockEnd::Goto(info.arms[arm_idx].block_id, Default::default()))
+        } else if id == self.array_slice {
+            self.slice(info)
         } else if id == self.array_get {
             let index = self.as_int(info.inputs[1].var_id)?.to_usize()?;
             if let Some(arr_info) = self.var_info.get(&info.inputs[0].var_id)
@@ -2018,6 +2036,8 @@ pub struct ConstFoldingLibfuncInfo<'db> {
     bounded_int_trim_min: ExternFunctionId<'db>,
     /// The `bounded_int_trim_max` libfunc.
     bounded_int_trim_max: ExternFunctionId<'db>,
+    /// The `array_slice` libfunc.
+    array_slice: ExternFunctionId<'db>,
     /// The `array_get` libfunc.
     array_get: ExternFunctionId<'db>,
     /// The `array_snapshot_pop_front` libfunc.
@@ -2167,6 +2187,7 @@ impl<'db> ConstFoldingLibfuncInfo<'db> {
             bounded_int_constrain: bounded_int_module.extern_function_id("bounded_int_constrain"),
             bounded_int_trim_min: bounded_int_module.extern_function_id("bounded_int_trim_min"),
             bounded_int_trim_max: bounded_int_module.extern_function_id("bounded_int_trim_max"),
+            array_slice: array_module.extern_function_id("array_slice"),
             array_get: array_module.extern_function_id("array_get"),
             array_snapshot_pop_front: array_module.extern_function_id("array_snapshot_pop_front"),
             array_snapshot_pop_back: array_module.extern_function_id("array_snapshot_pop_back"),

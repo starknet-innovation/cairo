@@ -30,7 +30,9 @@ pub(crate) fn fold<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>) -> bo
     };
     if !lowered.blocks.iter().any(|(_, block)| {
         let BlockEnd::Match { info: MatchInfo::Extern(info) } = &block.end else { return false };
-        info.function.get_extern(db).is_some_and(|(op, _)| op == lib.array_get || pop(op))
+        info.function
+            .get_extern(db)
+            .is_some_and(|(op, _)| op == lib.array_get || op == lib.array_slice || pop(op))
     }) {
         return false;
     }
@@ -84,19 +86,31 @@ pub(crate) fn fold<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>) -> bo
         let BlockEnd::Match { info: MatchInfo::Extern(info) } = &block.end else { continue };
         let [hit, miss] = info.arms.as_slice() else { continue };
         let [input, rest @ ..] = info.inputs.as_slice() else { continue };
-        let Fact::Length(n) = facts[input.var_id.index()] else { continue };
         let Some((op, _)) = info.function.get_extern(db) else { continue };
-        let arm = match rest {
+        let length = facts[input.var_id.index()];
+        let (arm, residual) = match rest {
+            [from, size]
+                if op == lib.array_slice && hit.var_ids.len() == 1 && miss.var_ids.is_empty() =>
+            {
+                let Fact::Index(start) = facts[from.var_id.index()] else { continue };
+                let Fact::Index(count) = facts[size.var_id.index()] else { continue };
+                let Some(end) = start.checked_add(count) else { continue };
+                if end == 0 || matches!(length, Fact::Length(n) if end <= n) {
+                    (hit, Some(count))
+                } else if matches!(length, Fact::Length(_)) {
+                    (miss, None)
+                } else {
+                    continue;
+                }
+            }
             [at] if op == lib.array_get && hit.var_ids.len() == 1 && miss.var_ids.is_empty() => {
+                let Fact::Length(n) = length else { continue };
                 let Fact::Index(i) = facts[at.var_id.index()] else { continue };
-                if i < n { hit } else { miss }
+                (if i < n { hit } else { miss }, None)
             }
             [] if pop(op) && hit.var_ids.len() == 2 && miss.var_ids.len() == 1 => {
-                if n > 0 {
-                    hit
-                } else {
-                    miss
-                }
+                let Fact::Length(n) = length else { continue };
+                (if n > 0 { hit } else { miss }, Some(n.saturating_sub(1)))
             }
             _ => continue,
         };
@@ -105,8 +119,8 @@ pub(crate) fn fold<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>) -> bo
         {
             continue;
         }
-        if pop(op) {
-            facts[arm.var_ids[0].index()] = Fact::Length(n.saturating_sub(1));
+        if let Some(n) = residual {
+            facts[arm.var_ids[0].index()] = Fact::Length(n);
         }
         candidates.push((id, input.var_id, arm));
     }

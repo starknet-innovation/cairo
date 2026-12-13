@@ -169,7 +169,7 @@ fn test_cast_witnesses(
 cairo_lang_test_utils::test_file_test!(
     array_reads,
     "src/optimizations/test_data",
-    { array_reads: "array_reads", },
+    { array_reads: "array_reads", array_slices: "array_slices", },
     test_array_reads
 );
 

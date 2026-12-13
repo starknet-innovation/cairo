@@ -15,6 +15,8 @@ use crate::{
     StatementCall, VariableId,
 };
 
+pub(in super::super) const MAX_LOCAL_READS: usize = 12;
+
 /// Recover an exact locally constructed span. This bounded search is a
 /// profitability test only. Inlining keeps the complete callee body.
 fn local_span<'db>(
@@ -46,7 +48,7 @@ fn local_span<'db>(
         if op == lib.array_new {
             return (length > 0).then_some(length);
         }
-        if op != lib.array_append || length == 12 {
+        if op != lib.array_append || length == MAX_LOCAL_READS {
             return None;
         }
         let [prev, _] = call.inputs.as_slice() else { return None };
@@ -61,7 +63,7 @@ fn scalar_reader<'db>(
     caller: ConcreteFunctionWithBodyId<'db>,
     lowered: &Lowered<'db>,
     call: &StatementCall<'db>,
-    prior: &[Statement<'db>],
+    arity: impl FnOnce(VariableId) -> Option<usize>,
 ) -> Option<&'db Lowered<'db>> {
     let [input] = call.inputs.as_slice() else { return None };
     let &[state, _] = call.outputs.as_slice() else { return None };
@@ -71,7 +73,7 @@ fn scalar_reader<'db>(
     {
         return None;
     }
-    let length = local_span(db, prior, input.var_id)?;
+    let length = arity(input.var_id)?;
     let called = call.function.body(db).ok()??;
     if called == caller
         || !matches!(called.long(db), ConcreteFunctionWithBodyLongId::Semantic(_))
@@ -120,20 +122,32 @@ pub(crate) fn expose<'db>(
     caller: ConcreteFunctionWithBodyId<'db>,
     lowered: &mut Lowered<'db>,
 ) {
+    expose_if(db, caller, lowered, |prior, input| local_span(db, prior, input));
+}
+
+/// Inlining an entire reader only needs its input length for profitability.
+/// Membership in a particular codec family is never a correctness premise.
+pub(in super::super) fn expose_if<'db>(
+    db: &'db dyn Database,
+    caller: ConcreteFunctionWithBodyId<'db>,
+    lowered: &mut Lowered<'db>,
+    arity: impl Fn(&[Statement<'db>], VariableId) -> Option<usize>,
+) -> bool {
     if !matches!(db.optimizations().inlining_strategy(), InliningStrategy::Default)
         || db.optimizations().skip_const_folding()
         || !OptimizationTarget::get(db).cursor_pop
     {
-        return;
+        return false;
     }
     let plan = lowered.blocks.iter().find_map(|(id, b)| {
         b.statements.iter().enumerate().find_map(|(i, s)| {
             let Statement::Call(call) = s else { return None };
-            let callee = scalar_reader(db, caller, lowered, call, &b.statements[..i])?;
+            let callee =
+                scalar_reader(db, caller, lowered, call, |input| arity(&b.statements[..i], input))?;
             Some((id, i, callee))
         })
     });
-    let Some((id, pos, callee)) = plan else { return };
+    let Some((id, pos, callee)) = plan else { return false };
     let offset = lowered.blocks.len();
     let block = &mut lowered.blocks[id];
     let tail = block.statements.split_off(pos + 1);
@@ -146,4 +160,5 @@ pub(crate) fn expose<'db>(
     }
     lowered.blocks.push(Block { statements: tail, end });
     reorganize_blocks(lowered);
+    true
 }
