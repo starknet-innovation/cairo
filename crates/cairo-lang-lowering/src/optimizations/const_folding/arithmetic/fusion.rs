@@ -64,6 +64,8 @@ struct Node<'db> {
     inputs: [VarUsage<'db>; 2],
     deps: [Option<usize>; 2],
     width: u128,
+    /// Every use of a prior result is accounted for through this node.
+    closed: bool,
 }
 
 /// These existing calls may execute after what was formerly an early
@@ -108,7 +110,7 @@ fn region<'db>(
     max: u128,
 ) -> Option<Vec<Node<'db>>> {
     // Bound repeated searches in a long run of unrelated additions.
-    // Ordinary linear chains close after each operation and are unlimited.
+    // Ordinary linear chains close after each operation.
     const MAX_OPEN: usize = 64;
     let unit = if max == u128::MAX { 1 } else { max };
     let first = checked(lowered, start)?;
@@ -146,7 +148,14 @@ fn region<'db>(
         let ok = &current.arms[0];
         let value = ok.var_ids[0];
         producers.insert(value, nodes.len());
-        nodes.push(Node { block, location: current.location, inputs, deps, width });
+        nodes.push(Node {
+            block,
+            location: current.location,
+            inputs,
+            deps,
+            width,
+            closed: pending == 0,
+        });
         if pending == 0 {
             closed = nodes.len();
         }

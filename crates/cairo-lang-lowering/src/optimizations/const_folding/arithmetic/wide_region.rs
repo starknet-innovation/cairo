@@ -102,6 +102,7 @@ struct Add<'db> {
 }
 
 struct Subtotal<'db> {
+    count: usize,
     pivot: VarUsage<'db>,
     adds: Vec<Add<'db>>,
     result: Term<'db>,
@@ -124,6 +125,9 @@ impl<'db> Subtotal<'db> {
             return None;
         }
         let (helper, name) = names(Operation::Add);
+        // A later join with an unrestricted operand can invalidate the
+        // full plan. Retain the last closed prefix without copying its SSA.
+        let mut best = None;
         let mut adds = Vec::new();
         let mut results = Vec::<(Option<VarUsage<'db>>, Term<'db>)>::with_capacity(nodes.len());
         for node in nodes {
@@ -141,11 +145,15 @@ impl<'db> Subtotal<'db> {
                 (Some(x), None)
             });
             if p.is_some() && q.is_some() {
-                return None;
+                break;
             }
             let term = match (a, b) {
                 (Some(a), Some(b)) => {
-                    let bounds = select(target, Operation::Add, a.bounds, b.bounds, u128::MAX)?;
+                    let Some(bounds) =
+                        select(target, Operation::Add, a.bounds, b.bounds, u128::MAX)
+                    else {
+                        break;
+                    };
                     let ty = bounded_int_ty(db, bounds.lo.into(), bounds.hi.into());
                     let args = [a.ty, b.ty].map(GenericArgumentId::Type).to_vec();
                     let function = bounded_function(db, helper, name, args, &[("Result", ty)])?;
@@ -161,13 +169,18 @@ impl<'db> Subtotal<'db> {
                 (Some(t), None) | (None, Some(t)) => t,
                 _ => return None,
             };
-            results.push((p.or(q), term));
+            let pivot = p.or(q);
+            results.push((pivot, term));
+            if node.closed
+                && !adds.is_empty()
+                && let Some(p) = pivot
+            {
+                best = Some((results.len(), adds.len(), p, term));
+            }
         }
-        let (pivot, result) = results.pop()?;
-        if adds.is_empty() {
-            return None;
-        }
-        Some(Self { pivot: pivot?, adds, result })
+        let (count, len, pivot, result) = best?;
+        adds.truncate(len);
+        Some(Self { count, pivot, adds, result })
     }
 
     fn emit(
@@ -199,16 +212,24 @@ pub(super) fn fuse<'db>(
     defs: &DefSites,
     covered: &mut [bool],
 ) -> Option<()> {
-    let block = nodes.last()?.block;
-    let mut end = checked(lowered, block)?.clone();
-    if let Some(plan) = Subtotal::plan(db, lowered, nodes, op, defs) {
-        plan.emit(db, lowered, block, &mut end);
-    } else if op == Operation::Add && Target::get(db).prefers_field_sum(nodes.len()) {
-        field_sum(db, lowered, nodes, &mut end);
+    let field = op == Operation::Add && Target::get(db).prefers_field_sum(nodes.len());
+    let typed = Subtotal::plan(db, lowered, nodes, op, defs)
+        .filter(|plan| plan.count == nodes.len() || !field);
+    let chosen = if let Some(plan) = &typed {
+        &nodes[..plan.count]
+    } else if field {
+        nodes
     } else {
         return None;
+    };
+    let block = chosen.last()?.block;
+    let mut end = checked(lowered, block)?.clone();
+    if let Some(plan) = typed {
+        plan.emit(db, lowered, block, &mut end);
+    } else {
+        field_sum(db, lowered, chosen, &mut end);
     }
-    connect(lowered, nodes, end, covered);
+    connect(lowered, chosen, end, covered);
     Some(())
 }
 
