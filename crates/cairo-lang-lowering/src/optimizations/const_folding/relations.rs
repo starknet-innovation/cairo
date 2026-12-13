@@ -7,26 +7,47 @@
 use cairo_lang_utils::unordered_hash_map::UnorderedHashMap;
 use salsa::Database;
 
-use super::priv_const_folding_info;
+use super::{ConstFoldingLibfuncInfo, priv_const_folding_info};
 use crate::analysis::dominator::Dominators;
 use crate::analysis::forward::compute_predecessor_counts;
+use crate::optimizations::proof::{Operation, Signed, Target};
 use crate::reorganize_blocks::reorganize_blocks;
-use crate::{BlockEnd, BlockId, Lowered, MatchInfo, VarRemapping, VarUsage, VariableId};
+use crate::{
+    BlockEnd, BlockId, Lowered, MatchInfo, Statement, StatementCall, VarRemapping, VarUsage,
+    VariableId,
+};
+
+/// A product is only a symbolic key. A representative produced on a
+/// different path is never available merely because this key matches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Atom {
+    Value(VariableId),
+    Product(VariableId, VariableId),
+}
+
+impl Atom {
+    fn key(self) -> (usize, Option<usize>) {
+        match self {
+            Self::Value(x) => (x.index(), None),
+            Self::Product(x, y) => (x.index(), Some(y.index())),
+        }
+    }
+}
 
 /// Canonical nonzero coefficients sorted by SSA index. Coefficient overflow
 /// and term limits lose precision, never turn into modular identities.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-struct Form(Vec<(VariableId, i64)>);
+struct Form(Vec<(Atom, i64)>);
 
 impl Form {
     fn atom(x: VariableId) -> Self {
-        Self(vec![(x, 1)])
+        Self(vec![(Atom::Value(x), 1)])
     }
 
     fn combine(mut self, other: &Self, subtract: bool) -> Option<Self> {
         for &(id, value) in &other.0 {
             let value = if subtract { value.checked_neg()? } else { value };
-            match self.0.binary_search_by_key(&id.index(), |(v, _)| v.index()) {
+            match self.0.binary_search_by_key(&id.key(), |(v, _)| v.key()) {
                 Ok(i) => {
                     let coeff = self.0[i].1.checked_add(value)?;
                     if coeff == 0 {
@@ -43,6 +64,81 @@ impl Form {
     }
 }
 
+type Forms = UnorderedHashMap<VariableId, Form>;
+
+fn resolve(forms: &Forms, x: VariableId) -> Form {
+    forms.get(&x).cloned().unwrap_or_else(|| Form::atom(x))
+}
+
+/// Recover an equation only from exact integer operations. Use the
+/// endpoints on the actual lowered type, independently checking that
+/// the result is the complete arithmetic range. Reject field conversions.
+fn bounded<'db>(
+    db: &'db dyn Database,
+    lib: &ConstFoldingLibfuncInfo<'db>,
+    lowered: &Lowered<'db>,
+    forms: &Forms,
+    call: &StatementCall<'db>,
+) -> Option<(VariableId, Form)> {
+    let &[out] = call.outputs.as_slice() else { return None };
+    if call.with_coupon || call.is_specialization_base_call {
+        return None;
+    }
+    let (f, _) = call.function.get_extern(db)?;
+    let range = |x: VariableId| lib.signed_interval(db, lowered.variables[x].ty);
+    if let [src] = call.inputs.as_slice() {
+        if lib.upcast_fns.contains(&f) && range(out)?.includes(range(src.var_id)?) {
+            return Some((out, resolve(forms, src.var_id)));
+        }
+        return None;
+    }
+    let [a, b] = call.inputs.as_slice() else { return None };
+    let (x, y) = (a.var_id, b.var_id);
+    let op = if f == lib.bounded_int_add {
+        Operation::Add
+    } else if f == lib.bounded_int_sub {
+        Operation::Sub
+    } else if f == lib.bounded_int_mul {
+        Operation::Mul
+    } else {
+        return None;
+    };
+    let full = Signed { lo: i128::MIN, hi: i128::MAX };
+    if range(x)?.plan(op, range(y)?, full, Target::get(db))? != range(out)? {
+        return None;
+    }
+    let form = match op {
+        Operation::Mul => {
+            let (x, y) = if x.index() <= y.index() { (x, y) } else { (y, x) };
+            Form(vec![(Atom::Product(x, y), 1)])
+        }
+        Operation::Add | Operation::Sub => {
+            resolve(forms, x).combine(&resolve(forms, y), op == Operation::Sub)?
+        }
+    };
+    Some((out, form))
+}
+
+/// Avoid examining bounded statements for functions that cannot consume
+/// the additional evidence. Limit the cost on very large graphs.
+fn has_signed_checks<'db>(
+    db: &'db dyn Database,
+    lib: &ConstFoldingLibfuncInfo<'db>,
+    lowered: &Lowered<'db>,
+) -> bool {
+    lowered.blocks.len() <= 512
+        && lowered.blocks.iter().any(|(_, block)| {
+            let BlockEnd::Match { info: MatchInfo::Extern(info) } = &block.end else {
+                return false;
+            };
+            info.arms.len() == 3
+                && info
+                    .function
+                    .get_extern(db)
+                    .is_some_and(|(f, _)| lib.iadd_fns.contains(&f) || lib.isub_fns.contains(&f))
+        })
+}
+
 /// Run after CSE on a topologically ordered graph. Do not transport
 /// identities through phis: the merged variable is a fresh atom. An
 /// individual leaf dominates all transitive uses of its derived values.
@@ -52,12 +148,29 @@ pub(crate) fn fold<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>) {
         return;
     }
     let lib = priv_const_folding_info(db);
-    let mut forms = UnorderedHashMap::<VariableId, Form>::default();
+    let through_bounds = has_signed_checks(db, lib, lowered);
+    let mut forms = Forms::default();
     let mut available = UnorderedHashMap::<Form, Vec<(BlockId, VariableId)>>::default();
     let mut preds = None;
     let mut dominance = None;
     let mut edits = vec![];
     for (id, block) in lowered.blocks.iter() {
+        if through_bounds {
+            for stmt in &block.statements {
+                if let Statement::Call(call) = stmt
+                    && let Some((out, form)) = bounded(db, lib, lowered, &forms, call)
+                {
+                    if lib
+                        .type_value_ranges
+                        .get(&lowered.variables[out].ty)
+                        .is_some_and(|r| r.min.sign() == num_bigint::Sign::Minus)
+                    {
+                        available.entry(form.clone()).or_default().push((id, out));
+                    }
+                    forms.insert(out, form);
+                }
+            }
+        }
         let BlockEnd::Match { info: MatchInfo::Extern(info) } = &block.end else { continue };
         let [a, b] = info.inputs.as_slice() else { continue };
         let Some(ok) = info.arms.first() else { continue };
@@ -79,23 +192,28 @@ pub(crate) fn fold<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>) {
         {
             continue;
         }
-        let resolve = |x| forms.get(&x).cloned().unwrap_or_else(|| Form::atom(x));
-        let Some(form) = resolve(a.var_id).combine(&resolve(b.var_id), subtract) else {
+        let Some(form) = resolve(&forms, a.var_id).combine(&resolve(&forms, b.var_id), subtract)
+        else {
             continue;
         };
         let matches = available.entry(form.clone()).or_default();
         let witness = match form.0.as_slice() {
-            [(leaf, 1)] => Some(*leaf),
+            [(Atom::Value(leaf), 1)] if lowered.variables[*leaf].ty == ty => Some(*leaf),
             // Avoid building large dominator sets for a single rewrite.
-            _ if !matches.is_empty() && lowered.blocks.len() <= 512 => {
-                let dom = dominance.get_or_insert_with(|| Dominators::analyze(lowered));
-                matches.iter().rev().find(|(block, _)| dom.dominates(*block, id)).map(|(_, v)| *v)
-            }
+            _ if !matches.is_empty() && lowered.blocks.len() <= 512 => matches
+                .iter()
+                .rev()
+                .find(|(block, v)| {
+                    lowered.variables[*v].ty == ty
+                        && (*block == id
+                            || dominance
+                                .get_or_insert_with(|| Dominators::analyze(lowered))
+                                .dominates(*block, id))
+                })
+                .map(|(_, v)| *v),
             _ => None,
         };
-        if let Some(src) = witness
-            && lowered.variables[src].ty == ty
-        {
+        if let Some(src) = witness {
             let mut args = VarRemapping::default();
             args.insert(*out, VarUsage { var_id: src, location: info.location });
             edits.push((id, BlockEnd::Goto(ok.block_id, args)));

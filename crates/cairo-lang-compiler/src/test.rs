@@ -1282,3 +1282,25 @@ fn thread_known_loop_variant_only_for_unmodified_payload() {
         assert_eq!(text.matches("\nwithdraw_gas(").count(), 1);
     }
 }
+
+#[test]
+fn signed_product_identity_reuses_a_dominating_widening() {
+    use crate::compile_prepared_db_program;
+    let db = RootDatabase::builder().detect_corelib().build().unwrap();
+    let checks = |expr: &str| {
+        let src = format!(
+            "pub fn project(a:i64,b:i64,c:i64,d:i64)->i128 {{
+            let x:i128=a.into(); let y:i128=b.into(); let u:i128=c.into(); let v:i128=d.into();
+            {expr}
+        }}"
+        );
+        let id = setup_test_crate(&db, &src);
+        let p = compile_prepared_db_program(&db, vec![id], Default::default()).unwrap();
+        p.libfunc_declarations
+            .iter()
+            .any(|d| d.long_id.generic_id.0.as_str() == "i128_overflowing_add_impl")
+    };
+    assert!(!checks("x*y-u*v+v*u"));
+    assert!(checks("x*y-u*v+u*y"));
+    assert!(checks("x*y+u*v-u*v"));
+}

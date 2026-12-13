@@ -139,7 +139,11 @@ impl<'db> super::ConstFoldingLibfuncInfo<'db> {
         Some(Interval { lo: lo.to_u128()?, hi: hi.to_u128()? })
     }
 
-    fn signed_interval(&self, db: &'db dyn salsa::Database, ty: TypeId<'db>) -> Option<Signed> {
+    pub(super) fn signed_interval(
+        &self,
+        db: &'db dyn salsa::Database,
+        ty: TypeId<'db>,
+    ) -> Option<Signed> {
         let (lo, hi) = self.integer_endpoints(db, ty)?;
         Some(Signed { lo: lo.to_i128()?, hi: hi.to_i128()? })
     }
