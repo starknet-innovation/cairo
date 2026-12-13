@@ -1,0 +1,328 @@
+//! > A guarded lookup and its index use the same snapshot.
+
+//! > test_runner_name
+test_indexing
+
+//! > cairo_code
+#[target_function]
+fn read(s: Span<u32>, t: Span<u32>, i: usize, j: usize) -> u32 {
+    if i < s.len() {
+        *s.at(i)
+    } else {
+        32
+    }
+}
+
+//! > semantic_diagnostics
+
+//! > lowering_diagnostics
+
+//! > before
+Parameters: v0: core::array::Span::<core::integer::u32>, v1: core::array::Span::<core::integer::u32>, v2: core::integer::u32, v3: core::integer::u32
+blk0 (root):
+Statements:
+  (v4: @core::array::Array::<core::integer::u32>) <- struct_destructure(v0)
+  (v5: core::integer::u32) <- core::array::array_len::<core::integer::u32>(v4)
+End:
+  Match(match core::integer::u32_overflowing_sub(v2, v5) {
+    Result::Ok(v6) => blk1,
+    Result::Err(v7) => blk2,
+  })
+
+blk1:
+Statements:
+  (v8: core::integer::u32) <- 32
+End:
+  Goto(blk4, {v8 -> v9})
+
+blk2:
+Statements:
+End:
+  Match(match core::array::array_get::<core::integer::u32>(v4, v2) {
+    Option::Some(v10) => blk3,
+    Option::None => blk5,
+  })
+
+blk3:
+Statements:
+  (v11: @core::integer::u32) <- unbox(v10)
+  (v12: core::integer::u32) <- desnap(v11)
+End:
+  Goto(blk4, {v12 -> v9})
+
+blk4:
+Statements:
+  (v13: (core::integer::u32,)) <- struct_construct(v9)
+  (v14: core::panics::PanicResult::<(core::integer::u32,)>) <- PanicResult::Ok(v13)
+End:
+  Return(v14)
+
+blk5:
+Statements:
+  (v15: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<1637570914057682275393755530660268060279989363>()
+  (v16: core::panics::PanicResult::<(core::integer::u32,)>) <- PanicResult::Err(v15)
+End:
+  Return(v16)
+
+//! > after
+Parameters: v0: core::array::Span::<core::integer::u32>, v1: core::array::Span::<core::integer::u32>, v2: core::integer::u32, v3: core::integer::u32
+blk0 (root):
+Statements:
+  (v4: @core::array::Array::<core::integer::u32>) <- struct_destructure(v0)
+End:
+  Match(match core::array::array_get::<core::integer::u32>(v4, v2) {
+    Option::Some(v5) => blk1,
+    Option::None => blk2,
+  })
+
+blk1:
+Statements:
+  (v6: @core::integer::u32) <- unbox(v5)
+  (v7: core::integer::u32) <- desnap(v6)
+End:
+  Goto(blk3, {v7 -> v8})
+
+blk2:
+Statements:
+  (v9: core::integer::u32) <- 32
+End:
+  Goto(blk3, {v9 -> v8})
+
+blk3:
+Statements:
+  (v10: (core::integer::u32,)) <- struct_construct(v8)
+  (v11: core::panics::PanicResult::<(core::integer::u32,)>) <- PanicResult::Ok(v10)
+End:
+  Return(v11)
+
+//! > ==========================================================================
+
+//! > A different index still needs its own bounds check.
+
+//! > test_runner_name
+test_indexing
+
+//! > cairo_code
+#[target_function]
+fn read(s: Span<u32>, t: Span<u32>, i: usize, j: usize) -> u32 {
+    if i < s.len() {
+        *s.at(j)
+    } else {
+        32
+    }
+}
+
+//! > semantic_diagnostics
+
+//! > lowering_diagnostics
+
+//! > before
+Parameters: v0: core::array::Span::<core::integer::u32>, v1: core::array::Span::<core::integer::u32>, v2: core::integer::u32, v3: core::integer::u32
+blk0 (root):
+Statements:
+  (v4: @core::array::Array::<core::integer::u32>) <- struct_destructure(v0)
+  (v5: core::integer::u32) <- core::array::array_len::<core::integer::u32>(v4)
+End:
+  Match(match core::integer::u32_overflowing_sub(v2, v5) {
+    Result::Ok(v6) => blk1,
+    Result::Err(v7) => blk2,
+  })
+
+blk1:
+Statements:
+  (v8: core::integer::u32) <- 32
+End:
+  Goto(blk4, {v8 -> v9})
+
+blk2:
+Statements:
+End:
+  Match(match core::array::array_get::<core::integer::u32>(v4, v3) {
+    Option::Some(v10) => blk3,
+    Option::None => blk5,
+  })
+
+blk3:
+Statements:
+  (v11: @core::integer::u32) <- unbox(v10)
+  (v12: core::integer::u32) <- desnap(v11)
+End:
+  Goto(blk4, {v12 -> v9})
+
+blk4:
+Statements:
+  (v13: (core::integer::u32,)) <- struct_construct(v9)
+  (v14: core::panics::PanicResult::<(core::integer::u32,)>) <- PanicResult::Ok(v13)
+End:
+  Return(v14)
+
+blk5:
+Statements:
+  (v15: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<1637570914057682275393755530660268060279989363>()
+  (v16: core::panics::PanicResult::<(core::integer::u32,)>) <- PanicResult::Err(v15)
+End:
+  Return(v16)
+
+//! > after
+Parameters: v0: core::array::Span::<core::integer::u32>, v1: core::array::Span::<core::integer::u32>, v2: core::integer::u32, v3: core::integer::u32
+blk0 (root):
+Statements:
+  (v4: @core::array::Array::<core::integer::u32>) <- struct_destructure(v0)
+  (v5: core::integer::u32) <- core::array::array_len::<core::integer::u32>(v4)
+End:
+  Match(match core::integer::u32_overflowing_sub(v2, v5) {
+    Result::Ok(v6) => blk1,
+    Result::Err(v7) => blk2,
+  })
+
+blk1:
+Statements:
+  (v8: core::integer::u32) <- 32
+End:
+  Goto(blk4, {v8 -> v9})
+
+blk2:
+Statements:
+End:
+  Match(match core::array::array_get::<core::integer::u32>(v4, v3) {
+    Option::Some(v10) => blk3,
+    Option::None => blk5,
+  })
+
+blk3:
+Statements:
+  (v11: @core::integer::u32) <- unbox(v10)
+  (v12: core::integer::u32) <- desnap(v11)
+End:
+  Goto(blk4, {v12 -> v9})
+
+blk4:
+Statements:
+  (v13: (core::integer::u32,)) <- struct_construct(v9)
+  (v14: core::panics::PanicResult::<(core::integer::u32,)>) <- PanicResult::Ok(v13)
+End:
+  Return(v14)
+
+blk5:
+Statements:
+  (v15: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<1637570914057682275393755530660268060279989363>()
+  (v16: core::panics::PanicResult::<(core::integer::u32,)>) <- PanicResult::Err(v15)
+End:
+  Return(v16)
+
+//! > ==========================================================================
+
+//! > A different snapshot still needs its own bounds check.
+
+//! > test_runner_name
+test_indexing
+
+//! > cairo_code
+#[target_function]
+fn read(s: Span<u32>, t: Span<u32>, i: usize, j: usize) -> u32 {
+    if i < s.len() {
+        *t.at(i)
+    } else {
+        32
+    }
+}
+
+//! > semantic_diagnostics
+
+//! > lowering_diagnostics
+
+//! > before
+Parameters: v0: core::array::Span::<core::integer::u32>, v1: core::array::Span::<core::integer::u32>, v2: core::integer::u32, v3: core::integer::u32
+blk0 (root):
+Statements:
+  (v4: @core::array::Array::<core::integer::u32>) <- struct_destructure(v0)
+  (v5: core::integer::u32) <- core::array::array_len::<core::integer::u32>(v4)
+End:
+  Match(match core::integer::u32_overflowing_sub(v2, v5) {
+    Result::Ok(v6) => blk1,
+    Result::Err(v7) => blk2,
+  })
+
+blk1:
+Statements:
+  (v8: core::integer::u32) <- 32
+End:
+  Goto(blk4, {v8 -> v9})
+
+blk2:
+Statements:
+  (v10: @core::array::Array::<core::integer::u32>) <- struct_destructure(v1)
+End:
+  Match(match core::array::array_get::<core::integer::u32>(v10, v2) {
+    Option::Some(v11) => blk3,
+    Option::None => blk5,
+  })
+
+blk3:
+Statements:
+  (v12: @core::integer::u32) <- unbox(v11)
+  (v13: core::integer::u32) <- desnap(v12)
+End:
+  Goto(blk4, {v13 -> v9})
+
+blk4:
+Statements:
+  (v14: (core::integer::u32,)) <- struct_construct(v9)
+  (v15: core::panics::PanicResult::<(core::integer::u32,)>) <- PanicResult::Ok(v14)
+End:
+  Return(v15)
+
+blk5:
+Statements:
+  (v16: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<1637570914057682275393755530660268060279989363>()
+  (v17: core::panics::PanicResult::<(core::integer::u32,)>) <- PanicResult::Err(v16)
+End:
+  Return(v17)
+
+//! > after
+Parameters: v0: core::array::Span::<core::integer::u32>, v1: core::array::Span::<core::integer::u32>, v2: core::integer::u32, v3: core::integer::u32
+blk0 (root):
+Statements:
+  (v4: @core::array::Array::<core::integer::u32>) <- struct_destructure(v0)
+  (v5: core::integer::u32) <- core::array::array_len::<core::integer::u32>(v4)
+End:
+  Match(match core::integer::u32_overflowing_sub(v2, v5) {
+    Result::Ok(v6) => blk1,
+    Result::Err(v7) => blk2,
+  })
+
+blk1:
+Statements:
+  (v8: core::integer::u32) <- 32
+End:
+  Goto(blk4, {v8 -> v9})
+
+blk2:
+Statements:
+  (v10: @core::array::Array::<core::integer::u32>) <- struct_destructure(v1)
+End:
+  Match(match core::array::array_get::<core::integer::u32>(v10, v2) {
+    Option::Some(v11) => blk3,
+    Option::None => blk5,
+  })
+
+blk3:
+Statements:
+  (v12: @core::integer::u32) <- unbox(v11)
+  (v13: core::integer::u32) <- desnap(v12)
+End:
+  Goto(blk4, {v13 -> v9})
+
+blk4:
+Statements:
+  (v14: (core::integer::u32,)) <- struct_construct(v9)
+  (v15: core::panics::PanicResult::<(core::integer::u32,)>) <- PanicResult::Ok(v14)
+End:
+  Return(v15)
+
+blk5:
+Statements:
+  (v16: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<1637570914057682275393755530660268060279989363>()
+  (v17: core::panics::PanicResult::<(core::integer::u32,)>) <- PanicResult::Err(v16)
+End:
+  Return(v17)

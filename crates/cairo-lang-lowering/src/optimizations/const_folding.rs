@@ -3,6 +3,7 @@ pub use arithmetic::affine::affine_candidate;
 pub(crate) use arithmetic::returns::narrowed_body;
 mod divisor;
 pub(super) mod guards;
+pub(super) mod indexing;
 mod joins;
 mod parameters;
 

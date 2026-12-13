@@ -46,6 +46,8 @@ pub enum OptimizationPhase<'db> {
     Cse,
     /// Reuse deterministic branch outcomes on the reachable graph after CSE.
     ReuseGuards,
+    /// Reuse the bounds check already performed by an indexed array access.
+    FuseIndexGuards,
     DedupBlocks,
     EarlyUnsafePanic,
     OptimizeMatches,
@@ -108,6 +110,7 @@ impl<'db> ApplyOptimization<'db> for OptimizationPhase<'db> {
             }
             OptimizationPhase::BranchInversion => branch_inversion(db, lowered),
             OptimizationPhase::ConstFolding => const_folding(db, function, lowered),
+            OptimizationPhase::FuseIndexGuards => super::const_folding::indexing::fold(db, lowered),
             OptimizationPhase::ReuseGuards => super::const_folding::guards::fold(db, lowered),
             OptimizationPhase::CheckedArithmetic => {
                 super::const_folding::arithmetic::fold(db, function, lowered);
@@ -246,6 +249,7 @@ pub fn baseline_optimization_strategy<'db>(db: &'db dyn Database) -> Optimizatio
                 // effect.
                 OptimizationPhase::Cse,
                 OptimizationPhase::ReuseGuards,
+                OptimizationPhase::FuseIndexGuards,
                 OptimizationPhase::DedupBlocks,
                 // Re-run ReturnOptimization to eliminate harmful merges introduced by DedupBlocks.
                 OptimizationPhase::ReturnOptimization,
