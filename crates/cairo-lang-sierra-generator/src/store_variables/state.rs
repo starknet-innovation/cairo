@@ -73,9 +73,7 @@ impl VariablesState {
             self.register_output(var.clone(), var_info, args, arg_states);
         }
 
-        // Update `known_stack_size`. It is one more than the maximum of the indices in
-        // `variables_on_stack` (or 0 if empty).
-        self.known_stack.update_offset_by_max();
+        self.known_stack.finish_outputs(results);
     }
 
     /// Register an output variable of a libfunc in [Self::variables].

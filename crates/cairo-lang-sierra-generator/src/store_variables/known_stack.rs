@@ -67,13 +67,17 @@ impl KnownStack {
         }
     }
 
-    /// Updates offset according to the maximal index in `variables_on_stack`.
-    /// This is the expected behavior after invoking a libfunc.
-    pub fn update_offset_by_max(&mut self) {
-        // `offset` is one more than the maximum of the indices in `variables_on_stack`, or the
-        // previous value (this would handle cases of variables being removed from the top of
-        // stack).
-        self.offset = self.variables_on_stack.values().fold(self.offset, |acc, f| acc.max(*f + 1));
+    /// Finish a batch of libfunc outputs. Before registering them every known
+    /// index was below the current offset. Only the output IDs can have changed,
+    /// so it suffices to look up their final positions. Using the final map
+    /// also handles overwritten IDs, removals and aliases of earlier outputs.
+    pub fn finish_outputs(&mut self, results: &[cairo_lang_sierra::ids::VarId]) {
+        for result in results {
+            if let Some(index) = self.variables_on_stack.get(result) {
+                self.offset = self.offset.max(*index + 1);
+            }
+        }
+        debug_assert!(self.variables_on_stack.values().all(|&index| index < self.offset));
     }
 
     /// Removes the information known about the given variable.
