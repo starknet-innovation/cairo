@@ -1,6 +1,7 @@
 //! Recover actual typed operands for checked arithmetic. An analysis fact alone
 //! does not authorize a narrower Sierra signature.
 pub mod affine;
+mod division;
 mod field;
 pub(crate) mod fusion;
 pub(super) mod guarantee;

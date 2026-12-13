@@ -1,0 +1,269 @@
+//! > One-word dividend, scaled by a constant.
+
+//! > test_runner_name
+test_const_folding
+
+//! > cairo_code
+#[target_function]
+fn sample(x: u128) -> u256 {
+    let wide: u256 = x.into();
+    wide / 10000
+}
+
+//! > semantic_diagnostics
+
+//! > lowering_diagnostics
+
+//! > before
+Parameters: v0: core::integer::u128
+blk0 (root):
+Statements:
+  (v1: core::integer::u128) <- 0
+  (v2: core::integer::u256) <- struct_construct(v0, v1)
+  (v3: core::integer::u256) <- { 10000: core::integer::u128, 0: core::integer::u128 }
+End:
+  Match(match core::integer::u256_is_zero(v3) {
+    IsZeroResult::Zero => blk1,
+    IsZeroResult::NonZero(v4) => blk2,
+  })
+
+blk1:
+Statements:
+  (v5: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<5420154128225384396790819266608>()
+  (v6: core::panics::PanicResult::<(core::integer::u256,)>) <- PanicResult::Err(v5)
+End:
+  Goto(blk3, {v6 -> v7})
+
+blk2:
+Statements:
+  (v8: core::integer::u256, v9: core::integer::u256, v10: core::integer::U128MulGuarantee) <- core::integer::u256_safe_divmod(v2, v4)
+  () <- core::integer::u128_mul_guarantee_verify(v10)
+  (v11: (core::integer::u256,)) <- struct_construct(v8)
+  (v12: core::panics::PanicResult::<(core::integer::u256,)>) <- PanicResult::Ok(v11)
+End:
+  Goto(blk3, {v12 -> v7})
+
+blk3:
+Statements:
+End:
+  Match(match_enum(v7) {
+    PanicResult::Ok(v13) => blk4,
+    PanicResult::Err(v14) => blk5,
+  })
+
+blk4:
+Statements:
+  (v15: core::panics::PanicResult::<(core::integer::u256,)>) <- PanicResult::Ok(v13)
+End:
+  Return(v15)
+
+blk5:
+Statements:
+  (v16: core::panics::PanicResult::<(core::integer::u256,)>) <- PanicResult::Err(v14)
+End:
+  Return(v16)
+
+//! > after
+Parameters: v0: core::integer::u128
+blk0 (root):
+Statements:
+  (v1: core::integer::u128) <- 0
+  (v2: core::integer::u256) <- struct_construct(v0, v1)
+  (v3: core::integer::u256) <- { 10000: core::integer::u128, 0: core::integer::u128 }
+  (v4: core::zeroable::NonZero::<core::integer::u256>) <- NonZero({ 10000: core::integer::u128, 0: core::integer::u128 })
+End:
+  Goto(blk2, {})
+
+blk1:
+Statements:
+  (v5: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<5420154128225384396790819266608>()
+  (v6: core::panics::PanicResult::<(core::integer::u256,)>) <- PanicResult::Err(v5)
+End:
+  Goto(blk3, {v6 -> v7})
+
+blk2:
+Statements:
+  (v21: core::zeroable::NonZero::<core::internal::bounded_int::BoundedInt::<10000, 10000>>) <- NonZero(10000)
+  (v17: core::integer::u128) <- 0
+  (v22: core::internal::bounded_int::BoundedInt::<0, 34028236692093846346337460743176821>, v23: core::internal::bounded_int::BoundedInt::<0, 9999>) <- core::internal::bounded_int::bounded_int_div_rem::<core::integer::u128, core::internal::bounded_int::BoundedInt::<10000, 10000>, core::integer::signed_div_rem::impls::DivRem::<core::integer::u128, core::internal::bounded_int::BoundedInt::<10000, 10000>, core::internal::bounded_int::BoundedInt::<0, 34028236692093846346337460743176821>, core::internal::bounded_int::BoundedInt::<0, 9999>>>(v0, v21)
+  (v19: core::integer::u128) <- core::internal::bounded_int::upcast::<core::internal::bounded_int::BoundedInt::<0, 34028236692093846346337460743176821>, core::integer::u128>(v22)
+  (v20: core::integer::u128) <- core::internal::bounded_int::upcast::<core::internal::bounded_int::BoundedInt::<0, 9999>, core::integer::u128>(v23)
+  (v8: core::integer::u256) <- struct_construct(v19, v17)
+  (v9: core::integer::u256) <- struct_construct(v20, v17)
+  (v11: (core::integer::u256,)) <- struct_construct(v8)
+  (v12: core::panics::PanicResult::<(core::integer::u256,)>) <- PanicResult::Ok(v11)
+End:
+  Goto(blk3, {v12 -> v7})
+
+blk3:
+Statements:
+End:
+  Match(match_enum(v7) {
+    PanicResult::Ok(v13) => blk4,
+    PanicResult::Err(v14) => blk5,
+  })
+
+blk4:
+Statements:
+  (v15: core::panics::PanicResult::<(core::integer::u256,)>) <- PanicResult::Ok(v13)
+End:
+  Return(v15)
+
+blk5:
+Statements:
+  (v16: core::panics::PanicResult::<(core::integer::u256,)>) <- PanicResult::Err(v14)
+End:
+  Return(v16)
+
+//! > ==========================================================================
+
+//! > A nonzero upper limb requires the original wide verification.
+
+//! > test_runner_name
+test_const_folding
+
+//! > cairo_code
+#[target_function]
+fn sample(x: u128) -> u256 {
+    u256 { low: x, high: 1 } / 10000
+}
+
+//! > semantic_diagnostics
+
+//! > lowering_diagnostics
+
+//! > before
+Parameters: v0: core::integer::u128
+blk0 (root):
+Statements:
+  (v1: core::integer::u128) <- 1
+  (v2: core::integer::u256) <- struct_construct(v0, v1)
+  (v3: core::integer::u256) <- { 10000: core::integer::u128, 0: core::integer::u128 }
+End:
+  Match(match core::integer::u256_is_zero(v3) {
+    IsZeroResult::Zero => blk1,
+    IsZeroResult::NonZero(v4) => blk2,
+  })
+
+blk1:
+Statements:
+  (v5: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<5420154128225384396790819266608>()
+  (v6: core::panics::PanicResult::<(core::integer::u256,)>) <- PanicResult::Err(v5)
+End:
+  Goto(blk3, {v6 -> v7})
+
+blk2:
+Statements:
+  (v8: core::integer::u256, v9: core::integer::u256, v10: core::integer::U128MulGuarantee) <- core::integer::u256_safe_divmod(v2, v4)
+  () <- core::integer::u128_mul_guarantee_verify(v10)
+  (v11: (core::integer::u256,)) <- struct_construct(v8)
+  (v12: core::panics::PanicResult::<(core::integer::u256,)>) <- PanicResult::Ok(v11)
+End:
+  Goto(blk3, {v12 -> v7})
+
+blk3:
+Statements:
+End:
+  Match(match_enum(v7) {
+    PanicResult::Ok(v13) => blk4,
+    PanicResult::Err(v14) => blk5,
+  })
+
+blk4:
+Statements:
+  (v15: core::panics::PanicResult::<(core::integer::u256,)>) <- PanicResult::Ok(v13)
+End:
+  Return(v15)
+
+blk5:
+Statements:
+  (v16: core::panics::PanicResult::<(core::integer::u256,)>) <- PanicResult::Err(v14)
+End:
+  Return(v16)
+
+//! > after
+Parameters: v0: core::integer::u128
+blk0 (root):
+Statements:
+  (v1: core::integer::u128) <- 1
+  (v2: core::integer::u256) <- struct_construct(v0, v1)
+  (v3: core::integer::u256) <- { 10000: core::integer::u128, 0: core::integer::u128 }
+  (v4: core::zeroable::NonZero::<core::integer::u256>) <- NonZero({ 10000: core::integer::u128, 0: core::integer::u128 })
+End:
+  Goto(blk2, {})
+
+blk1:
+Statements:
+  (v5: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<5420154128225384396790819266608>()
+  (v6: core::panics::PanicResult::<(core::integer::u256,)>) <- PanicResult::Err(v5)
+End:
+  Goto(blk3, {v6 -> v7})
+
+blk2:
+Statements:
+  (v8: core::integer::u256, v9: core::integer::u256, v10: core::integer::U128MulGuarantee) <- core::integer::u256_safe_divmod(v2, v4)
+  () <- core::integer::u128_mul_guarantee_verify(v10)
+  (v11: (core::integer::u256,)) <- struct_construct(v8)
+  (v12: core::panics::PanicResult::<(core::integer::u256,)>) <- PanicResult::Ok(v11)
+End:
+  Goto(blk3, {v12 -> v7})
+
+blk3:
+Statements:
+End:
+  Match(match_enum(v7) {
+    PanicResult::Ok(v13) => blk4,
+    PanicResult::Err(v14) => blk5,
+  })
+
+blk4:
+Statements:
+  (v15: core::panics::PanicResult::<(core::integer::u256,)>) <- PanicResult::Ok(v13)
+End:
+  Return(v15)
+
+blk5:
+Statements:
+  (v16: core::panics::PanicResult::<(core::integer::u256,)>) <- PanicResult::Err(v14)
+End:
+  Return(v16)
+
+//! > ==========================================================================
+
+//! > Multiplication by zero preserves both limbs.
+
+//! > test_runner_name
+test_const_folding
+
+//! > cairo_code
+#[feature("corelib-internal-use")]
+#[target_function]
+fn sample(x: u128) -> (u128, u128) {
+    core::integer::u128_wide_mul(x, 0)
+}
+
+//! > semantic_diagnostics
+
+//! > lowering_diagnostics
+
+//! > before
+Parameters: v0: core::integer::u128
+blk0 (root):
+Statements:
+  (v1: core::integer::u128) <- 0
+  (v2: core::integer::u128, v3: core::integer::u128, v4: core::integer::U128MulGuarantee) <- core::integer::u128_guarantee_mul(v0, v1)
+  () <- core::integer::u128_mul_guarantee_verify(v4)
+  (v5: (core::integer::u128, core::integer::u128)) <- struct_construct(v2, v3)
+End:
+  Return(v5)
+
+//! > after
+Parameters: v0: core::integer::u128
+blk0 (root):
+Statements:
+  (v1: core::integer::u128) <- 0
+  (v2: core::integer::u128) <- 0
+  (v3: core::integer::u128) <- 0
+  (v5: (core::integer::u128, core::integer::u128)) <- struct_construct(v2, v3)
+End:
+  Return(v5)
