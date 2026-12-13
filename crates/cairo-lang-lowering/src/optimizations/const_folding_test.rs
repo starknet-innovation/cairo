@@ -30,3 +30,34 @@ fn test_const_folding(
         &[OptimizationPhase::ConstFolding],
     )
 }
+
+cairo_lang_test_utils::test_file_test!(
+    guard_reuse,
+    "src/optimizations/test_data",
+    { guard_reuse: "guard_reuse", },
+    test_guard_reuse
+);
+
+fn test_guard_reuse(
+    inputs: &OrderedHashMap<String, String>,
+    _args: &OrderedHashMap<String, String>,
+) -> TestRunnerResult {
+    run_lowering_phases_test(
+        inputs,
+        LoweringStage::PreOptimizations,
+        &[
+            OptimizationPhase::ApplyInlining { enable_const_folding: false },
+            OptimizationPhase::ReorganizeBlocks,
+            OptimizationPhase::VariableForwarding,
+            OptimizationPhase::ReorganizeBlocks,
+            OptimizationPhase::ReorderStatements,
+            OptimizationPhase::OptimizeMatches,
+            OptimizationPhase::ReorganizeBlocks,
+            OptimizationPhase::ReorderStatements,
+            OptimizationPhase::OptimizeMatches,
+            OptimizationPhase::ReorganizeBlocks,
+            OptimizationPhase::Cse,
+        ],
+        &[OptimizationPhase::ReuseGuards, OptimizationPhase::Validate],
+    )
+}

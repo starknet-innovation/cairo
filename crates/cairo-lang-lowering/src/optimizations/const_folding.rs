@@ -1,3 +1,4 @@
+pub(super) mod guards;
 mod joins;
 
 #[cfg(test)]

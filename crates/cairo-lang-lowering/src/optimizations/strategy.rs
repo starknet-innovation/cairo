@@ -38,6 +38,8 @@ pub enum OptimizationPhase<'db> {
     BranchInversion,
     ConstFolding,
     Cse,
+    /// Reuse deterministic branch outcomes on the reachable graph after CSE.
+    ReuseGuards,
     DedupBlocks,
     EarlyUnsafePanic,
     OptimizeMatches,
@@ -97,6 +99,7 @@ impl<'db> ApplyOptimization<'db> for OptimizationPhase<'db> {
             }
             OptimizationPhase::BranchInversion => branch_inversion(db, lowered),
             OptimizationPhase::ConstFolding => const_folding(db, function, lowered),
+            OptimizationPhase::ReuseGuards => super::const_folding::guards::fold(db, lowered),
             OptimizationPhase::Cse => cse_with_calls(lowered, reusable_binary(db)),
             OptimizationPhase::EarlyUnsafePanic => early_unsafe_panic(db, lowered),
             OptimizationPhase::DedupBlocks => dedup_blocks(lowered),
@@ -219,6 +222,7 @@ pub fn baseline_optimization_strategy<'db>(db: &'db dyn Database) -> Optimizatio
                 // Performing CSE here after blocks are the most contiguous, to reach maximum
                 // effect.
                 OptimizationPhase::Cse,
+                OptimizationPhase::ReuseGuards,
                 OptimizationPhase::DedupBlocks,
                 // Re-run ReturnOptimization to eliminate harmful merges introduced by DedupBlocks.
                 OptimizationPhase::ReturnOptimization,

@@ -1,0 +1,361 @@
+//! > Both outcomes of a repeated test are known inside their own arm.
+
+//! > test_runner_name
+test_guard_reuse
+
+//! > cairo_code
+#[target_function]
+fn foo(a: u32, b: u32) -> u32 {
+    if a == b {
+        if b == a {
+            10
+        } else {
+            20
+        }
+    } else if b == a {
+        30
+    } else {
+        40
+    }
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::integer::u32, v1: core::integer::u32
+blk0 (root):
+Statements:
+End:
+  Match(match core::integer::u32_eq(v0, v1) {
+    bool::False => blk1,
+    bool::True => blk5,
+  })
+
+blk1:
+Statements:
+End:
+  Match(match core::integer::u32_eq(v1, v0) {
+    bool::False => blk2,
+    bool::True => blk3,
+  })
+
+blk2:
+Statements:
+  (v2: core::integer::u32) <- 40
+End:
+  Goto(blk4, {v2 -> v3})
+
+blk3:
+Statements:
+  (v4: core::integer::u32) <- 30
+End:
+  Goto(blk4, {v4 -> v3})
+
+blk4:
+Statements:
+End:
+  Goto(blk9, {v3 -> v5})
+
+blk5:
+Statements:
+End:
+  Match(match core::integer::u32_eq(v1, v0) {
+    bool::False => blk6,
+    bool::True => blk7,
+  })
+
+blk6:
+Statements:
+  (v6: core::integer::u32) <- 20
+End:
+  Goto(blk8, {v6 -> v7})
+
+blk7:
+Statements:
+  (v8: core::integer::u32) <- 10
+End:
+  Goto(blk8, {v8 -> v7})
+
+blk8:
+Statements:
+End:
+  Goto(blk9, {v7 -> v5})
+
+blk9:
+Statements:
+End:
+  Return(v5)
+
+//! > after
+Parameters: v0: core::integer::u32, v1: core::integer::u32
+blk0 (root):
+Statements:
+End:
+  Match(match core::integer::u32_eq(v0, v1) {
+    bool::False => blk1,
+    bool::True => blk2,
+  })
+
+blk1:
+Statements:
+  (v2: core::integer::u32) <- 40
+End:
+  Goto(blk3, {v2 -> v3})
+
+blk2:
+Statements:
+  (v4: core::integer::u32) <- 10
+End:
+  Goto(blk3, {v4 -> v3})
+
+blk3:
+Statements:
+End:
+  Return(v3)
+
+//! > lowering_diagnostics
+
+//! > ==========================================================================
+
+//! > An earlier test that has rejoined does not prove the outcome.
+
+//! > test_runner_name
+test_guard_reuse
+
+//! > cairo_code
+#[target_function]
+fn foo(a: u32, b: u32) -> (u32, u32) {
+    let selected = if a == b {
+        10
+    } else {
+        20
+    };
+    let second = if a == b {
+        30
+    } else {
+        40
+    };
+    (selected, second)
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::integer::u32, v1: core::integer::u32
+blk0 (root):
+Statements:
+End:
+  Match(match core::integer::u32_eq(v0, v1) {
+    bool::False => blk1,
+    bool::True => blk2,
+  })
+
+blk1:
+Statements:
+  (v2: core::integer::u32) <- 20
+End:
+  Goto(blk3, {v2 -> v3})
+
+blk2:
+Statements:
+  (v4: core::integer::u32) <- 10
+End:
+  Goto(blk3, {v4 -> v3})
+
+blk3:
+Statements:
+End:
+  Match(match core::integer::u32_eq(v0, v1) {
+    bool::False => blk4,
+    bool::True => blk5,
+  })
+
+blk4:
+Statements:
+  (v5: core::integer::u32) <- 40
+End:
+  Goto(blk6, {v5 -> v6})
+
+blk5:
+Statements:
+  (v7: core::integer::u32) <- 30
+End:
+  Goto(blk6, {v7 -> v6})
+
+blk6:
+Statements:
+  (v8: (core::integer::u32, core::integer::u32)) <- struct_construct(v3, v6)
+End:
+  Return(v8)
+
+//! > after
+Parameters: v0: core::integer::u32, v1: core::integer::u32
+blk0 (root):
+Statements:
+End:
+  Match(match core::integer::u32_eq(v0, v1) {
+    bool::False => blk1,
+    bool::True => blk2,
+  })
+
+blk1:
+Statements:
+  (v2: core::integer::u32) <- 20
+End:
+  Goto(blk3, {v2 -> v3})
+
+blk2:
+Statements:
+  (v4: core::integer::u32) <- 10
+End:
+  Goto(blk3, {v4 -> v3})
+
+blk3:
+Statements:
+End:
+  Match(match core::integer::u32_eq(v0, v1) {
+    bool::False => blk4,
+    bool::True => blk5,
+  })
+
+blk4:
+Statements:
+  (v5: core::integer::u32) <- 40
+End:
+  Goto(blk6, {v5 -> v6})
+
+blk5:
+Statements:
+  (v7: core::integer::u32) <- 30
+End:
+  Goto(blk6, {v7 -> v6})
+
+blk6:
+Statements:
+  (v8: (core::integer::u32, core::integer::u32)) <- struct_construct(v3, v6)
+End:
+  Return(v8)
+
+//! > lowering_diagnostics
+
+//! > ==========================================================================
+
+//! > Feed the earlier successful downcast payload to the second arm.
+
+//! > test_runner_name
+test_guard_reuse
+
+//! > cairo_code
+#[target_function]
+fn foo(a: u128) -> (Option<u32>, Option<u32>) {
+    let first: Option<u32> = a.try_into();
+    match first {
+        Some(value) => (Some(value), a.try_into()),
+        None => (None, a.try_into()),
+    }
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::integer::u128
+blk0 (root):
+Statements:
+End:
+  Match(match core::internal::bounded_int::downcast::<core::integer::u128, core::integer::u32>(v0) {
+    Option::Some(v1) => blk1,
+    Option::None => blk5,
+  })
+
+blk1:
+Statements:
+  (v2: core::option::Option::<core::integer::u32>) <- Option::Some(v1)
+End:
+  Match(match core::internal::bounded_int::downcast::<core::integer::u128, core::integer::u32>(v0) {
+    Option::Some(v3) => blk2,
+    Option::None => blk3,
+  })
+
+blk2:
+Statements:
+  (v4: core::option::Option::<core::integer::u32>) <- Option::Some(v3)
+End:
+  Goto(blk4, {v4 -> v5})
+
+blk3:
+Statements:
+  (v6: ()) <- struct_construct()
+  (v7: core::option::Option::<core::integer::u32>) <- Option::None(v6)
+End:
+  Goto(blk4, {v7 -> v5})
+
+blk4:
+Statements:
+  (v8: (core::option::Option::<core::integer::u32>, core::option::Option::<core::integer::u32>)) <- struct_construct(v2, v5)
+End:
+  Goto(blk9, {v8 -> v9})
+
+blk5:
+Statements:
+  (v10: ()) <- struct_construct()
+  (v11: core::option::Option::<core::integer::u32>) <- Option::None(v10)
+End:
+  Match(match core::internal::bounded_int::downcast::<core::integer::u128, core::integer::u32>(v0) {
+    Option::Some(v12) => blk6,
+    Option::None => blk7,
+  })
+
+blk6:
+Statements:
+  (v13: core::option::Option::<core::integer::u32>) <- Option::Some(v12)
+End:
+  Goto(blk8, {v13 -> v14})
+
+blk7:
+Statements:
+End:
+  Goto(blk8, {v11 -> v14})
+
+blk8:
+Statements:
+  (v15: (core::option::Option::<core::integer::u32>, core::option::Option::<core::integer::u32>)) <- struct_construct(v11, v14)
+End:
+  Goto(blk9, {v15 -> v9})
+
+blk9:
+Statements:
+End:
+  Return(v9)
+
+//! > after
+Parameters: v0: core::integer::u128
+blk0 (root):
+Statements:
+End:
+  Match(match core::internal::bounded_int::downcast::<core::integer::u128, core::integer::u32>(v0) {
+    Option::Some(v1) => blk1,
+    Option::None => blk2,
+  })
+
+blk1:
+Statements:
+  (v2: core::option::Option::<core::integer::u32>) <- Option::Some(v1)
+  (v3: core::option::Option::<core::integer::u32>) <- Option::Some(v1)
+  (v4: (core::option::Option::<core::integer::u32>, core::option::Option::<core::integer::u32>)) <- struct_construct(v2, v3)
+End:
+  Goto(blk3, {v4 -> v5})
+
+blk2:
+Statements:
+  (v6: ()) <- struct_construct()
+  (v7: core::option::Option::<core::integer::u32>) <- Option::None(v6)
+  (v8: (core::option::Option::<core::integer::u32>, core::option::Option::<core::integer::u32>)) <- struct_construct(v7, v7)
+End:
+  Goto(blk3, {v8 -> v5})
+
+blk3:
+Statements:
+End:
+  Return(v5)
+
+//! > lowering_diagnostics
