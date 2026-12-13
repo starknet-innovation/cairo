@@ -693,3 +693,79 @@ fn stack_loop_policy_requires_budget_and_acceptance() {
     db.set_stack_loop_budget(0);
     assert_eq!(compile(&db), ordinary);
 }
+
+#[test]
+fn metering_only_groups_generated_span_loops() {
+    use cairo_lang_lowering::db::LoweringGroup;
+    use cairo_lang_lowering::ids::{
+        ConcreteFunctionWithBodyLongId, GeneratedFunction, GeneratedFunctionKey,
+    };
+    use cairo_lang_lowering::optimizations::config::{LoopMetering, Optimizations};
+    use cairo_lang_lowering::utils::InliningStrategy;
+    use cairo_lang_lowering::{BlockEnd, LoweringStage, MatchInfo, Statement};
+    use cairo_lang_sierra_generator::db::SierraGenGroup;
+
+    use crate::compile_prepared_db_program;
+
+    let compile = |policy, src| {
+        let options =
+            Optimizations::enabled_with_default_movable_functions(InliningStrategy::Default)
+                .with_loop_metering(policy);
+        let db =
+            RootDatabase::builder().detect_corelib().with_optimizations(options).build().unwrap();
+        let id = setup_test_crate(&db, src);
+        let p = compile_prepared_db_program(&db, vec![id], Default::default()).unwrap();
+        let mut loops = vec![];
+        for func in &p.funcs {
+            let Some(body) = db.lookup_sierra_function(&func.id).body(&db).unwrap() else {
+                continue;
+            };
+            if !matches!(
+                body.long(&db),
+                ConcreteFunctionWithBodyLongId::Generated(GeneratedFunction {
+                    key: GeneratedFunctionKey::Loop(_),
+                    ..
+                })
+            ) {
+                continue;
+            }
+            let g = db.lowered_body(body, LoweringStage::PreOptimizations).unwrap();
+            let BlockEnd::Match { info: MatchInfo::Extern(gas) } =
+                &g.blocks.root_block().unwrap().end
+            else {
+                panic!("Missing gas guard")
+            };
+            assert!(gas.function.full_path(&db).ends_with("::withdraw_gas"));
+            let mut calls = 0;
+            let mut advances = 0;
+            for (_, block) in g.blocks.iter() {
+                for stmt in &block.statements {
+                    if let Statement::Call(c) = stmt {
+                        calls += usize::from(c.function.body(&db).unwrap() == Some(body));
+                        advances += usize::from(c.function.full_path(&db).ends_with("::next"));
+                    }
+                }
+            }
+            assert_eq!(calls, 1);
+            loops.push(advances);
+        }
+        loops
+    };
+    let span = indoc! {r#"
+        pub fn total(xs: Span<u32>, mut s: u64) -> u64 {
+            for x in xs { s += (*x).into(); };
+            s
+        }
+    "#};
+    let range = indoc! {r#"
+        pub fn total(n: u32, mut s: u64) -> u64 {
+            for x in 0..n { s += x.into(); };
+            s
+        }
+    "#};
+    for (policy, n) in [(LoopMetering::Single, 1), (LoopMetering::Pair, 2), (LoopMetering::Quad, 4)]
+    {
+        assert_eq!(compile(policy, span), [n]);
+        assert_eq!(compile(policy, range), [1]);
+    }
+}

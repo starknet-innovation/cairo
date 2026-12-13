@@ -15,9 +15,21 @@ pub enum Optimizations {
     Enabled(OptimizationConfig),
 }
 
+/// Maximum number of iterations charged together in a compiler-generated loop.
+/// Grouping may increase the minimum gas for short inputs even when total
+/// execution costs decrease. It also changes observable gas and class hashes.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum LoopMetering {
+    #[default]
+    Single,
+    Pair,
+    Quad,
+}
+
 /// A configuration struct that controls the behavior of the optimization passes.
 #[derive(Default, Debug, Eq, PartialEq, Clone)]
 pub struct OptimizationConfig {
+    pub(crate) loop_metering: LoopMetering,
     /// A list of functions that can be moved during the reorder_statements optimization.
     pub(crate) moveable_functions: Vec<String>,
     /// Determines whether inlining is disabled.
@@ -36,6 +48,15 @@ impl OptimizationConfig {
 }
 
 impl Optimizations {
+    /// Permit bounded groups of tail iterations before automatic gas insertion.
+    /// Leave this at its default if code observes or depends on exact gas.
+    pub fn with_loop_metering(mut self, metering: LoopMetering) -> Self {
+        if let Self::Enabled(config) = &mut self {
+            config.loop_metering = metering;
+        }
+        self
+    }
+
     /// Disable only unsigned runtime parameter specialization. Constant
     /// specialization, inlining and the local arithmetic passes are unchanged.
     pub fn without_parameter_ranges(mut self) -> Self {
@@ -57,6 +78,7 @@ impl Optimizations {
             inlining_strategy,
             skip_const_folding: false,
             skip_parameter_ranges: false,
+            loop_metering: LoopMetering::Single,
         })
     }
 
@@ -68,6 +90,7 @@ impl Optimizations {
             inlining_strategy: Default::default(),
             skip_const_folding: false,
             skip_parameter_ranges: false,
+            loop_metering: LoopMetering::Single,
         })
     }
 

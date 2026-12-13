@@ -1,9 +1,16 @@
 //! Inline the next iteration at a single direct tail recursion site.
-//! Running after implicit lowering makes every builtin and gas edge explicit.
+//! The optional pre-metering policy changes charge boundaries. The storage
+//! optimization below runs after implicit lowering and preserves all charges.
+use cairo_lang_defs::ids::ModuleItemId;
+use cairo_lang_diagnostics::Maybe;
+use cairo_lang_filesystem::ids::SmolStrId;
 use cairo_lang_semantic::helper::ModuleHelper;
+use cairo_lang_semantic::items::module::ModuleSemantic;
+use cairo_lang_semantic::{ConcreteTypeId, TypeLongId};
 use cairo_lang_utils::unordered_hash_map::UnorderedHashMap;
 use salsa::Database;
 
+use super::config::{LoopMetering, Optimizations};
 use crate::db::LoweringGroup;
 use crate::ids::{ConcreteFunctionWithBodyId, FunctionId, SemanticFunctionIdEx};
 use crate::utils::{Rebuilder, RebuilderEx};
@@ -31,6 +38,55 @@ fn storage_calls<'db>(db: &'db dyn Database) -> [FunctionId<'db>; 2] {
         .map(|n| syscalls.function_id(n, vec![]).lowered(db))
 }
 
+/// Duplicate a bounded, acyclic iteration *before* panic and gas lowering.
+/// This retains every explicit gas operation. The remaining recursive call
+/// re-enters through the usual automatic withdrawal for the entire group.
+pub(crate) fn group<'db>(
+    db: &'db dyn Database,
+    f: ConcreteFunctionWithBodyId<'db>,
+    lowered: &mut Lowered<'db>,
+) -> Maybe<()> {
+    if !super::loop_invariant::is_loop(db, f) {
+        return Ok(());
+    }
+    let Optimizations::Enabled(config) = db.optimizations() else { return Ok(()) };
+    let rounds = match config.loop_metering {
+        LoopMetering::Single => return Ok(()),
+        LoopMetering::Pair => 1,
+        LoopMetering::Quad => 2,
+    };
+    // A tail call in the source graph may still have pending destructors.
+    // Never change the lifetime of such values before destructor insertion.
+    if !db.needs_withdraw_gas(f)?
+        || lowered.variables.iter().any(|(_, v)| v.info.droppable.is_err())
+    {
+        return Ok(());
+    }
+    // Avoid duplicating arbitrary iterators. Their advancement may itself
+    // recurse, leaving large AP gaps on each duplicated exit.
+    let array = ModuleHelper::core(db).submodule("array");
+    let spans = ["Span", "SpanIter"].map(|name| {
+        match db.module_item_by_name(array.id, SmolStrId::from(db, name)) {
+            Ok(Some(ModuleItemId::Struct(id))) => Some(id),
+            _ => None,
+        }
+    });
+    if !lowered.parameters.iter().any(|&v| {
+        matches!(lowered.variables[v].ty.long(db),
+            TypeLongId::Concrete(ConcreteTypeId::Struct(s))
+            if spans.contains(&Some(s.long(db).struct_id)))
+    }) {
+        return Ok(());
+    }
+    for _ in 0..rounds {
+        if lowered.blocks.len() > 12 || lowered.variables.len() > 96 {
+            break;
+        }
+        rewrite_tail(db, f, lowered, true);
+    }
+    Ok(())
+}
+
 pub(super) fn pair<'db>(
     db: &'db dyn Database,
     f: ConcreteFunctionWithBodyId<'db>,
@@ -44,6 +100,17 @@ pub(super) fn pair<'db>(
         matches!(&b.end,
         BlockEnd::Match{info:MatchInfo::Extern(m)} if calls.contains(&m.function))
     });
+    rewrite_tail(db, f, lowered, storage);
+}
+
+/// Substitute the actual tail operands for the formals, alpha-renaming
+/// every other value and block. Only the unique tail edge enters the copy.
+fn rewrite_tail<'db>(
+    db: &'db dyn Database,
+    f: ConcreteFunctionWithBodyId<'db>,
+    lowered: &mut Lowered<'db>,
+    duplicate_iteration: bool,
+) {
     let mut site = None;
     let mut size = 0;
     for (id, block) in lowered.blocks.iter() {
@@ -77,8 +144,8 @@ pub(super) fn pair<'db>(
         }
     }
     let Some((site, names)) = site else { return };
-    // Inline a whole iteration only in loops with direct storage I/O.
-    if !storage {
+    // After implicit lowering, non-storage loops are eligible only for tail splitting.
+    if !duplicate_iteration {
         split_tail(db, lowered, site);
         return;
     }

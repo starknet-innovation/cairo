@@ -35,6 +35,7 @@ fn test_specialized_function(
             inlining_strategy: InliningStrategy::InlineSmallFunctions(0),
             skip_const_folding: false,
             skip_parameter_ranges: false,
+            loop_metering: Default::default(),
         },
     )));
     let (test_function, semantic_diagnostics) = setup_test_function(db, inputs).split();

@@ -35,7 +35,7 @@ pub mod split_structs;
 pub mod strategy;
 pub mod trim_unreachable;
 pub mod trim_unused_params;
-mod unroll;
+pub(crate) mod unroll;
 pub mod validate;
 pub mod var_renamer;
 pub mod variable_forwarding;
