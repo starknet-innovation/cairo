@@ -82,7 +82,13 @@ impl<'db> Merges<'db> {
         preds: &[BlockId],
     ) -> Option<Plan<'db>> {
         let dest = &ctx.variables[wide];
-        let limit = ctx.unsigned_interval(dest.ty)?;
+        // A field join has no useful bound on its own. Every incoming
+        // edge must supply an independent, non-wrapping unsigned witness.
+        let limit = if dest.ty == ctx.felt252 {
+            Interval { lo: 0, hi: u128::MAX }
+        } else {
+            ctx.unsigned_interval(dest.ty)?
+        };
         if dest.info.copyable.is_err() || limit.lo != 0 {
             return None;
         }

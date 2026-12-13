@@ -1,6 +1,7 @@
 //! Recover actual typed operands for checked arithmetic. An analysis fact alone
 //! does not authorize a narrower Sierra signature.
 pub mod affine;
+mod field;
 pub(crate) mod fusion;
 mod merge;
 mod refine;
@@ -77,6 +78,11 @@ impl Demand {
     ) -> Vec<bool> {
         let mut needed = vec![false; ctx.variables.len()];
         for (_, block) in blocks.iter() {
+            if let BlockEnd::Match { info } = &block.end {
+                for input in info.inputs() {
+                    needed[input.var_id.index()] = true;
+                }
+            }
             for input in block.statements.iter().flat_map(Statement::inputs) {
                 needed[input.var_id.index()] = true;
             }
@@ -212,7 +218,7 @@ impl<'db> ConstFoldingContext<'db, '_> {
         limit: u128,
         location: crate::ids::LocationId<'db>,
         statements: &mut Vec<Statement<'db>>,
-    ) -> Option<()> {
+    ) -> Option<VarUsage<'db>> {
         let db = self.db;
         let ty = self.variables[output].ty;
         let (helper, name) = names(op);
@@ -264,7 +270,7 @@ impl<'db> ConstFoldingContext<'db, '_> {
             with_coupon: false,
             is_specialization_base_call: false,
         }));
-        Some(())
+        Some(src)
     }
 }
 
@@ -283,6 +289,7 @@ pub(crate) fn fold<'db>(
         info.function.get_extern(db).is_some_and(|(id, _)| {
             lib.uadd_fns.contains(&id)
                 || lib.usub_fns.contains(&id)
+                || id == lib.u128s_from_felt252
                 || lib.downcast_fns.get(&id) == Some(&false)
         })
     }) {
@@ -292,6 +299,7 @@ pub(crate) fn fold<'db>(
         return;
     }
     let mut demand = Demand::default();
+    let mut fields = field::Fields::default();
     let mut guards = refine::Guards::analyze(db, lowered);
     let mut ctx = ConstFoldingContext::new(db, function, &mut lowered.variables);
     let mut merges = merge::Merges::new(&lowered.blocks);
@@ -319,6 +327,9 @@ pub(crate) fn fold<'db>(
                         ctx.widened_from.insert(c.outputs[0], src);
                     }
                 }
+                Statement::Call(c) => {
+                    fields.plan(&mut ctx, c, &mut demand);
+                }
                 _ => {}
             }
         }
@@ -341,6 +352,11 @@ pub(crate) fn fold<'db>(
             block.statements.push(merge::upcast(&ctx, source, ctx.variables[output].ty, output));
             ctx.widened_from.insert(output, source);
             Some(BlockEnd::Goto(info.arms[1].block_id, Default::default()))
+        } else if id == lib.u128s_from_felt252
+            || (lib.downcast_fns.get(&id) == Some(&false)
+                && ctx.variables[info.inputs[0].var_id].ty == ctx.felt252)
+        {
+            field::convert(&mut ctx, info, &mut block.statements)
         } else if lib.downcast_fns.get(&id) == Some(&false) {
             if ctx.product_for_cast(info, &mut block.statements).is_some() {
                 changed = true;
@@ -367,6 +383,7 @@ pub(crate) fn fold<'db>(
     }
     if changed {
         let needed = demand.resolve(&ctx, &lowered.blocks);
+        fields.finish(&mut lowered.blocks, &needed);
         merges.finish(&mut ctx, &mut lowered.blocks, &needed);
         guards.finish(&ctx, &mut lowered.blocks, &needed);
         crate::reorganize_blocks::reorganize_blocks(lowered);

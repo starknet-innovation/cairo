@@ -164,3 +164,48 @@ fn fuse_only_monotone_unobserved_checks() {
         );
     }
 }
+
+#[test]
+fn recover_field_representations_on_demand() {
+    use cairo_lang_lowering::optimizations::OptimizationTarget;
+
+    use crate::compile_prepared_db_program;
+    let mut db = RootDatabase::builder().detect_corelib().build().unwrap();
+    let compile = |db: &RootDatabase, src: &str| {
+        let id = setup_test_crate(db, src);
+        compile_prepared_db_program(db, vec![id], Default::default()).unwrap().to_string()
+    };
+    let pack = "pub fn f(a:u32,b:u32)->u64{(Into::<u32,felt252>::into(a)+Into::<u32,\
+                felt252>::into(b)*4294967296).try_into().unwrap()}";
+    let chosen = compile(&db, pack);
+    assert!(chosen.contains("bounded_int_mul<") && chosen.contains("bounded_int_add<"));
+    assert!(!chosen.contains("u64_try_from_felt252"));
+    for target in [
+        OptimizationTarget { bounded_add: false, ..OptimizationTarget::SIERRA },
+        OptimizationTarget { bounded_mul: false, ..OptimizationTarget::SIERRA },
+        OptimizationTarget { upcast: false, ..OptimizationTarget::SIERRA },
+    ] {
+        target.install(&mut db);
+        let plain = compile(&db, pack);
+        assert!(plain.contains("u64_try_from_felt252"));
+        assert!(!plain.contains("bounded_int_mul<"));
+    }
+    let maybe = "pub fn f(x:u32)->Option<u8>{(Into::<u32,felt252>::into(x)+7).try_into()}";
+    OptimizationTarget { downcast: false, ..OptimizationTarget::SIERRA }.install(&mut db);
+    assert!(compile(&db, maybe).contains("u8_try_from_felt252"));
+    OptimizationTarget::SIERRA.install(&mut db);
+    assert!(compile(&db, maybe).contains("downcast<"));
+    assert_eq!(compile(&db, pack), chosen);
+    for src in [
+        "pub fn f(x:felt252,b:u8)->Option<u8>{(x+Into::<u8,felt252>::into(b)).try_into()}",
+        "pub fn f(x:u128)->Option<u128>{(Into::<u128,felt252>::into(x)+1).try_into()}",
+        "pub fn f(x:u32)->Option<u64>{(Into::<u32,felt252>::into(x)-1).try_into()}",
+        "pub fn f(x:u32)->Option<u64>{core::felt252_div(x.into(),3).try_into()}",
+        "pub fn f(x:u32)->felt252{Into::<u32,felt252>::into(x)*512}",
+        "pub fn f(x:u32,y:felt252,b:bool)->Option<u64>{let z=if b \
+         {Into::<u32,felt252>::into(x)*2} else {y}; z.try_into()}",
+    ] {
+        let code = compile(&db, src);
+        assert!(!code.contains("bounded_int_"), "{src}");
+    }
+}
