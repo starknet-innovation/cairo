@@ -1,4 +1,4 @@
-//! Move a checked conversion back through a tree of single-use unsigned joins.
+//! Move a checked conversion back through a tree of unsigned joins.
 //! Collect a complete plan without touching the IR. Every edge must supply a
 //! typed proof of inclusion, an exact literal, or another proven join.
 use std::rc::Rc;
@@ -34,6 +34,12 @@ struct Edge<'db> {
     source: Source<'db>,
 }
 
+struct Plan<'db> {
+    edges: Vec<Edge<'db>>,
+    /// Original width needed by other consumers. The slot indexes the new join.
+    restore: Vec<(BlockId, VariableId, usize)>,
+}
+
 struct Analysis<'a, 'db> {
     db: &'db dyn Database,
     incoming: UnorderedHashMap<BlockId, Vec<BlockId>>,
@@ -49,17 +55,29 @@ impl<'db> Analysis<'_, 'db> {
         root: BlockId,
         input: VariableId,
         range: &TypeRange,
-    ) -> Option<Vec<Edge<'db>>> {
+    ) -> Option<Plan<'db>> {
         let lib = priv_const_folding_info(self.db);
         let mut pending = vec![(root, input)];
         let mut edges = vec![];
-        // A worklist bounds stack use for deeply nested selections. SSA and the
-        // single-consumer condition prevent a shared subtree being rewritten twice.
+        let mut restore = vec![];
+        // Each traversed predecessor ends in a goto with a single successor.
+        // Block indices strictly decrease, so no predecessor can occur twice.
         let mut index = 0;
         while index < pending.len() {
             let (id, wide) = pending[index];
             if uses.use_count(wide) != 1 {
-                return None;
+                // The old SSA definition can be recovered from the witness only
+                // when widening is total on the entire destination interval.
+                let v = &lowered.variables[wide];
+                let bound = lib.type_value_ranges.get(&v.ty)?;
+                if !bound.min.is_zero()
+                    || bound.max.bits() > 128
+                    || bound.max <= range.max
+                    || v.info.copyable.is_err()
+                {
+                    return None;
+                }
+                restore.push((id, wide, index));
             }
             for &pred in self.incoming.get(&id)? {
                 if pred.0 >= id.0 {
@@ -88,7 +106,7 @@ impl<'db> Analysis<'_, 'db> {
             }
             index += 1;
         }
-        Some(edges)
+        Some(Plan { edges, restore })
     }
 }
 
@@ -124,8 +142,10 @@ pub(super) fn fold<'db>(
         if !range.min.is_zero() || range.max.bits() > 128 {
             continue;
         }
-        let uses = uses.get_or_insert_with(|| UseSites::analyze(lowered));
-        let Some(edges) = analysis.plan(lowered, uses, id, wide, range) else { continue };
+        let sites = uses.get_or_insert_with(|| UseSites::analyze(lowered));
+        let Some(Plan { edges, restore }) = analysis.plan(lowered, sites, id, wide, range) else {
+            continue;
+        };
         let mut slots = vec![dst];
         for Edge { pred, wide, destination, source } in edges {
             let block = &mut lowered.blocks[pred];
@@ -163,6 +183,25 @@ pub(super) fn fold<'db>(
             };
             remap.insert(slots[destination], value);
         }
+        for (block, wide, slot) in restore {
+            // Define wide at the start, before *any* old use. This preserves
+            // escaping values without carrying two representations on each edge.
+            let args = [ty, lowered.variables[wide].ty].map(GenericArgumentId::Type).to_vec();
+            let function = db.core_info().upcast_fn.concretize(db, args).lowered(db);
+            lowered.blocks[block].statements.insert(
+                0,
+                Statement::Call(StatementCall {
+                    function,
+                    inputs: vec![VarUsage { var_id: slots[slot], location }],
+                    outputs: vec![wide],
+                    location,
+                    with_coupon: false,
+                    is_specialization_base_call: false,
+                }),
+            );
+        }
         lowered.blocks[id].end = BlockEnd::Goto(success, Default::default());
+        // A later candidate can now see restored definitions and new uses.
+        uses = None;
     }
 }
