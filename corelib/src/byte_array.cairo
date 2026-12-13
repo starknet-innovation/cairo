@@ -836,8 +836,14 @@ impl ByteSpanPartialEq of PartialEq<ByteSpan> {
         if (*lhs).len() != (*rhs).len() {
             return false;
         }
+        // Equal checked lengths and equal offsets give equal values of
+        // 31 * data.len() + remainder_len. Since both remainders are
+        // below 31, the counts of full words and remainder bytes agree.
         if lhs.first_char_start_offset == rhs.first_char_start_offset {
-            return equal_aligned(*lhs, *rhs);
+            if let Some(offset) = helpers::index_non_zero(lhs.first_char_start_offset) {
+                return equal_shifted(*lhs, *rhs, offset);
+            }
+            return equal_words(*lhs, *rhs);
         }
         let mut lhs_iter = (*lhs).into_iter();
         let mut rhs_iter = (*rhs).into_iter();
@@ -860,37 +866,49 @@ fn equal_suffix(x: felt252, y: felt252, len: BoundedInt<0, 31>) -> bool {
     left.head == right.head && left.tail == right.tail
 }
 
-/// Called with equal checked lengths and start offsets. Adding back
-/// the common offset gives 31 * data.len() + remainder_len on both
-/// sides. Since remainder_len is below 31, both the number of full
-/// words and the two remainder lengths agree.
-#[inline]
-fn equal_aligned(mut lhs: ByteSpan, mut rhs: ByteSpan) -> bool {
-    if let Some(offset) = helpers::index_non_zero(lhs.first_char_start_offset) {
-        let Some(first) = lhs.data.pop_front() else {
-            // The start offset lies inside the final partial word.
-            let Some(len) = helpers::index_checked_sub(
-                lhs.remainder_len, lhs.first_char_start_offset,
-            ) else {
-                return false;
-            };
-            return equal_suffix(lhs.remainder_word, rhs.remainder_word, upcast(len));
-        };
-        let Some(second) = rhs.data.pop_front() else {
-            return false;
-        };
-        if !equal_suffix(
-            (*first).into(), (*second).into(), upcast(helpers::complement_to_31(offset)),
-        ) {
-            return false;
-        }
-    }
-    // The raw words may differ only in bytes outside the view.
-    if lhs.remainder_word != rhs.remainder_word
-        && !equal_suffix(lhs.remainder_word, rhs.remainder_word, upcast(lhs.remainder_len)) {
-        return false;
+/// Both spans have the same layout and any shifted first word has already
+/// been compared and consumed. The raw remainder equality path is common.
+#[inline(always)]
+fn equal_words(lhs: ByteSpan, rhs: ByteSpan) -> bool {
+    if lhs.remainder_word != rhs.remainder_word {
+        return equal_final(
+            lhs.data, rhs.data, lhs.remainder_word, rhs.remainder_word, lhs.remainder_len,
+        );
     }
     lhs.data == rhs.data
+}
+
+/// Distinct raw words may differ only outside the view. Keep normalization
+/// out of the common path so it does not need to reserve extra cells.
+#[inline(never)]
+fn equal_final(
+    left: Span<bytes31>, right: Span<bytes31>, x: felt252, y: felt252, len: Bytes31Index,
+) -> bool {
+    if !equal_suffix(x, y, upcast(len)) {
+        return false;
+    }
+    left == right
+}
+
+/// Compare views that start at the same nonzero offset.
+#[inline(never)]
+fn equal_shifted(mut lhs: ByteSpan, mut rhs: ByteSpan, offset: BoundedInt<1, 30>) -> bool {
+    let Some(first) = lhs.data.pop_front() else {
+        // The start offset lies inside the final partial word.
+        let Some(len) = helpers::index_checked_sub(
+            lhs.remainder_len, lhs.first_char_start_offset,
+        ) else {
+            return false;
+        };
+        return equal_suffix(lhs.remainder_word, rhs.remainder_word, upcast(len));
+    };
+    let Some(second) = rhs.data.pop_front() else {
+        return false;
+    };
+    if !equal_suffix((*first).into(), (*second).into(), upcast(helpers::complement_to_31(offset))) {
+        return false;
+    }
+    equal_words(lhs, rhs)
 }
 
 impl ByteSpanGetRange of crate::ops::Get<ByteSpan, crate::ops::Range<usize>> {
