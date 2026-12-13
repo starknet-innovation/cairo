@@ -26,6 +26,8 @@ use crate::{
 
 #[path = "wide_region.rs"]
 mod wide;
+#[path = "word_regions.rs"]
+pub(crate) mod words;
 
 /// A deduplicated failure handler may have distinct empty entry blocks.
 /// Mapping to the same block is insufficient if any argument differs.

@@ -36,3 +36,22 @@ fn test_regions(
         &[OptimizationPhase::FuseConstraints, OptimizationPhase::Validate],
     )
 }
+
+cairo_lang_test_utils::test_file_test!(
+    u256_regions,
+    "src/optimizations/test_data",
+    { u256_regions: "u256_regions" },
+    test_multiword
+);
+
+fn test_multiword(
+    inputs: &OrderedHashMap<String, String>,
+    _args: &OrderedHashMap<String, String>,
+) -> TestRunnerResult {
+    run_lowering_phases_test(
+        inputs,
+        LoweringStage::PreOptimizations,
+        &[OptimizationPhase::ReorganizeBlocks],
+        &[OptimizationPhase::FuseWordSums, OptimizationPhase::Validate],
+    )
+}

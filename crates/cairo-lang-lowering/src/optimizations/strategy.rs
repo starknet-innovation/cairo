@@ -35,6 +35,8 @@ pub enum OptimizationPhase<'db> {
     ApplyInlining {
         enable_const_folding: bool,
     },
+    /// Check closed multiword sums before inlining their carry branches.
+    FuseWordSums,
     BranchInversion,
     ConstFolding,
     /// Recover type bounds after scalarization and forwarding.
@@ -109,6 +111,9 @@ impl<'db> ApplyOptimization<'db> for OptimizationPhase<'db> {
         match self {
             OptimizationPhase::ApplyInlining { enable_const_folding } => {
                 apply_inlining(db, function, lowered, *enable_const_folding)?
+            }
+            OptimizationPhase::FuseWordSums => {
+                super::const_folding::arithmetic::fusion::words::fold(db, lowered)
             }
             OptimizationPhase::BranchInversion => branch_inversion(db, lowered),
             OptimizationPhase::ConstFolding => const_folding(db, function, lowered),
@@ -235,8 +240,9 @@ pub fn baseline_optimization_strategy<'db>(db: &'db dyn Database) -> Optimizatio
     match db.optimizations() {
         Optimizations::Enabled(_) => {
             OptimizationStrategy(vec![
-                // Must be right before inlining.
+                // Inlining requires organized blocks. Word fusion preserves that invariant.
                 OptimizationPhase::ReorganizeBlocks,
+                OptimizationPhase::FuseWordSums,
                 OptimizationPhase::ApplyInlining { enable_const_folding: true },
                 OptimizationPhase::ReturnOptimization,
                 OptimizationPhase::ReorganizeBlocks,

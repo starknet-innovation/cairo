@@ -113,6 +113,17 @@ impl OptimizationTarget {
         self.field_sum && n >= 3 && additions + 2 <= 3 * n && additions + 11 <= 3 * n + 2
     }
 
+    /// Local non-carrying arithmetic before joins and the shared
+    /// expect wrapper. Each u256 addition requires both limb checks.
+    /// The candidate adds one final carry and two splits. Even on a
+    /// low carry, success uses at most 3 + 1 range checks.
+    pub(crate) fn prefers_word_sum(self, count: usize) -> bool {
+        let n = count as u128;
+        self.field_sum
+            && 2 * n > 4
+            && (2 * n + 1) * u128::from(self.max_materializations) + 4 <= 6 * n
+    }
+
     /// Limit the witnesses exposed to consumers before they can depend on
     /// virtual SSA values. One downcast can expose only one arm. Break ties
     /// in favor of the low arm. Dead witnesses are pruned after planning.
@@ -155,11 +166,13 @@ mod tests {
             });
             for n in 0..=16 {
                 assert_eq!(target.prefers_field_sum(n), bits == 7 && n >= 9);
+                assert_eq!(target.prefers_word_sum(n), bits == 7 && n >= 3);
             }
         }
         let expensive =
             OptimizationTarget { max_materializations: 3, ..OptimizationTarget::SIERRA };
         assert!(!expensive.prefers_field_sum(usize::MAX));
+        assert!(!expensive.prefers_word_sum(usize::MAX));
     }
 
     #[test]

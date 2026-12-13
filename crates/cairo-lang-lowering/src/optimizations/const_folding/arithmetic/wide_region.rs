@@ -24,7 +24,7 @@ pub(super) const MAX_LEAVES: u128 = 1 << 122;
 
 type Site<'db> = (BlockId, LocationId<'db>);
 
-fn call<'db>(
+pub(super) fn call<'db>(
     db: &'db dyn Database,
     lowered: &mut Lowered<'db>,
     site: Site<'db>,
@@ -256,19 +256,31 @@ fn field_sum<'db>(
         });
         values.push(call(db, lowered, site, add, inputs.to_vec(), field));
     }
-    end.function = integer.function_id("u128s_from_felt252", vec![]).lowered(db);
+    let (function, selectors) = split(db);
+    end.function = function;
     end.inputs = vec![values[nodes.len() - 1]];
-    for (arm, variant) in end.arms.iter_mut().zip(["Narrow", "Wide"]) {
-        arm.arm_selector = MatchArmSelector::VariantId(corelib::get_enum_concrete_variant(
-            db,
-            integer.id,
-            SmolStrId::from(db, "U128sFromFelt252Result"),
-            vec![],
-            SmolStrId::from(db, variant),
-        ));
+    for (arm, selector) in end.arms.iter_mut().zip(selectors) {
+        arm.arm_selector = selector;
     }
     // Both limbs on failure are unobserved. The original wrapping
     // output has type u128 and was proved unused during recognition.
     let ignored = lowered.variables[end.arms[1].var_ids[0]].clone();
     end.arms[1].var_ids.push(lowered.variables.alloc(ignored));
+}
+
+/// Both single-word and multiword sums project through the existing
+/// Narrow(u128) and Wide(high, low) branches of this corelib extern.
+pub(super) fn split<'db>(db: &'db dyn Database) -> (FunctionId<'db>, [MatchArmSelector<'db>; 2]) {
+    let integer = ModuleHelper::core(db).submodule("integer");
+    let function = integer.function_id("u128s_from_felt252", vec![]).lowered(db);
+    let selectors = ["Narrow", "Wide"].map(|variant| {
+        MatchArmSelector::VariantId(corelib::get_enum_concrete_variant(
+            db,
+            integer.id,
+            SmolStrId::from(db, "U128sFromFelt252Result"),
+            vec![],
+            SmolStrId::from(db, variant),
+        ))
+    });
+    (function, selectors)
 }
