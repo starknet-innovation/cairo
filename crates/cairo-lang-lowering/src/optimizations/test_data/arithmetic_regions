@@ -1,0 +1,327 @@
+//! > A shared partial sum dominates two children, with one widened input.
+
+//! > test_runner_name
+test_regions
+
+//! > cairo_code
+#[feature("corelib-internal-use")]
+#[target_function]
+fn sum(a: u32, b: u32, c: u16, d: u32) -> u32 {
+    let Ok(common) = core::integer::u32_overflowing_add(a, b) else {
+        return 0;
+    };
+    let Ok(x) = core::integer::u32_overflowing_add(common, c.into()) else {
+        return 0;
+    };
+    let Ok(y) = core::integer::u32_overflowing_add(common, d) else {
+        return 0;
+    };
+    let Ok(out) = core::integer::u32_overflowing_add(x, y) else {
+        return 0;
+    };
+    out
+}
+
+//! > semantic_diagnostics
+
+//! > lowering_diagnostics
+
+//! > before
+Parameters: v0: core::integer::u32, v1: core::integer::u32, v2: core::integer::u16, v3: core::integer::u32
+blk0 (root):
+Statements:
+End:
+  Match(match core::integer::u32_overflowing_add(v0, v1) {
+    Result::Ok(v4) => blk1,
+    Result::Err(v5) => blk8,
+  })
+
+blk1:
+Statements:
+  (v6: core::integer::u32) <- core::internal::bounded_int::upcast::<core::integer::u16, core::integer::u32>(v2)
+End:
+  Match(match core::integer::u32_overflowing_add(v4, v6) {
+    Result::Ok(v7) => blk2,
+    Result::Err(v8) => blk7,
+  })
+
+blk2:
+Statements:
+End:
+  Match(match core::integer::u32_overflowing_add(v4, v3) {
+    Result::Ok(v9) => blk3,
+    Result::Err(v10) => blk6,
+  })
+
+blk3:
+Statements:
+End:
+  Match(match core::integer::u32_overflowing_add(v7, v9) {
+    Result::Ok(v11) => blk4,
+    Result::Err(v12) => blk5,
+  })
+
+blk4:
+Statements:
+End:
+  Return(v11)
+
+blk5:
+Statements:
+End:
+  Goto(blk9, {})
+
+blk6:
+Statements:
+End:
+  Goto(blk9, {})
+
+blk7:
+Statements:
+End:
+  Goto(blk9, {})
+
+blk8:
+Statements:
+End:
+  Goto(blk9, {})
+
+blk9:
+Statements:
+  (v13: core::integer::u32) <- 0
+End:
+  Return(v13)
+
+//! > after
+Parameters: v0: core::integer::u32, v1: core::integer::u32, v2: core::integer::u16, v3: core::integer::u32
+blk0 (root):
+Statements:
+  (v4: core::internal::bounded_int::BoundedInt::<0, 8589934590>) <- core::internal::bounded_int::bounded_int_add::<core::integer::u32, core::integer::u32, Generated core::internal::bounded_int::AddHelper::<core::integer::u32, core::integer::u32>>(v0, v1)
+  (v5: core::integer::u32) <- core::internal::bounded_int::upcast::<core::integer::u16, core::integer::u32>(v2)
+  (v6: core::internal::bounded_int::BoundedInt::<0, 12884901885>) <- core::internal::bounded_int::bounded_int_add::<core::internal::bounded_int::BoundedInt::<0, 8589934590>, core::integer::u32, Generated core::internal::bounded_int::AddHelper::<core::internal::bounded_int::BoundedInt::<0, 8589934590>, core::integer::u32>>(v4, v5)
+  (v7: core::internal::bounded_int::BoundedInt::<0, 12884901885>) <- core::internal::bounded_int::bounded_int_add::<core::internal::bounded_int::BoundedInt::<0, 8589934590>, core::integer::u32, Generated core::internal::bounded_int::AddHelper::<core::internal::bounded_int::BoundedInt::<0, 8589934590>, core::integer::u32>>(v4, v3)
+  (v8: core::internal::bounded_int::BoundedInt::<0, 25769803770>) <- core::internal::bounded_int::bounded_int_add::<core::internal::bounded_int::BoundedInt::<0, 12884901885>, core::internal::bounded_int::BoundedInt::<0, 12884901885>, Generated core::internal::bounded_int::AddHelper::<core::internal::bounded_int::BoundedInt::<0, 12884901885>, core::internal::bounded_int::BoundedInt::<0, 12884901885>>>(v6, v7)
+End:
+  Match(match core::internal::bounded_int::downcast::<core::internal::bounded_int::BoundedInt::<0, 25769803770>, core::integer::u32>(v8) {
+    Option::Some(v9) => blk1,
+    Option::None => blk2,
+  })
+
+blk1:
+Statements:
+End:
+  Return(v9)
+
+blk2:
+Statements:
+  (v10: core::integer::u32) <- 0
+End:
+  Return(v10)
+
+//! > ==========================================================================
+
+//! > Keep both checks if a partial result also escapes.
+
+//! > test_runner_name
+test_regions
+
+//! > cairo_code
+#[feature("corelib-internal-use")]
+#[target_function]
+fn pair(a: u32, b: u32, c: u32) -> (u32, u32) {
+    let Ok(first) = core::integer::u32_overflowing_add(a, b) else {
+        return (0, 0);
+    };
+    let Ok(out) = core::integer::u32_overflowing_add(first, c) else {
+        return (0, 0);
+    };
+    (first, out)
+}
+
+//! > semantic_diagnostics
+
+//! > lowering_diagnostics
+
+//! > before
+Parameters: v0: core::integer::u32, v1: core::integer::u32, v2: core::integer::u32
+blk0 (root):
+Statements:
+End:
+  Match(match core::integer::u32_overflowing_add(v0, v1) {
+    Result::Ok(v3) => blk1,
+    Result::Err(v4) => blk4,
+  })
+
+blk1:
+Statements:
+End:
+  Match(match core::integer::u32_overflowing_add(v3, v2) {
+    Result::Ok(v5) => blk2,
+    Result::Err(v6) => blk3,
+  })
+
+blk2:
+Statements:
+  (v7: (core::integer::u32, core::integer::u32)) <- struct_construct(v3, v5)
+End:
+  Return(v7)
+
+blk3:
+Statements:
+End:
+  Goto(blk5, {})
+
+blk4:
+Statements:
+End:
+  Goto(blk5, {})
+
+blk5:
+Statements:
+  (v8: core::integer::u32) <- 0
+  (v9: (core::integer::u32, core::integer::u32)) <- struct_construct(v8, v8)
+End:
+  Return(v9)
+
+//! > after
+Parameters: v0: core::integer::u32, v1: core::integer::u32, v2: core::integer::u32
+blk0 (root):
+Statements:
+End:
+  Match(match core::integer::u32_overflowing_add(v0, v1) {
+    Result::Ok(v3) => blk1,
+    Result::Err(v4) => blk4,
+  })
+
+blk1:
+Statements:
+End:
+  Match(match core::integer::u32_overflowing_add(v3, v2) {
+    Result::Ok(v5) => blk2,
+    Result::Err(v6) => blk3,
+  })
+
+blk2:
+Statements:
+  (v7: (core::integer::u32, core::integer::u32)) <- struct_construct(v3, v5)
+End:
+  Return(v7)
+
+blk3:
+Statements:
+End:
+  Goto(blk5, {})
+
+blk4:
+Statements:
+End:
+  Goto(blk5, {})
+
+blk5:
+Statements:
+  (v8: core::integer::u32) <- 0
+  (v9: (core::integer::u32, core::integer::u32)) <- struct_construct(v8, v8)
+End:
+  Return(v9)
+
+//! > ==========================================================================
+
+//! > Do not defer a subtraction used on the right.
+
+//! > test_runner_name
+test_regions
+
+//! > cairo_code
+#[feature("corelib-internal-use")]
+#[target_function]
+fn difference(a: u32, b: u32, c: u32) -> u32 {
+    let Ok(first) = core::integer::u32_overflowing_sub(b, c) else {
+        return 0;
+    };
+    let Ok(out) = core::integer::u32_overflowing_sub(a, first) else {
+        return 0;
+    };
+    out
+}
+
+//! > semantic_diagnostics
+
+//! > lowering_diagnostics
+
+//! > before
+Parameters: v0: core::integer::u32, v1: core::integer::u32, v2: core::integer::u32
+blk0 (root):
+Statements:
+End:
+  Match(match core::integer::u32_overflowing_sub(v1, v2) {
+    Result::Ok(v3) => blk1,
+    Result::Err(v4) => blk4,
+  })
+
+blk1:
+Statements:
+End:
+  Match(match core::integer::u32_overflowing_sub(v0, v3) {
+    Result::Ok(v5) => blk2,
+    Result::Err(v6) => blk3,
+  })
+
+blk2:
+Statements:
+End:
+  Return(v5)
+
+blk3:
+Statements:
+End:
+  Goto(blk5, {})
+
+blk4:
+Statements:
+End:
+  Goto(blk5, {})
+
+blk5:
+Statements:
+  (v7: core::integer::u32) <- 0
+End:
+  Return(v7)
+
+//! > after
+Parameters: v0: core::integer::u32, v1: core::integer::u32, v2: core::integer::u32
+blk0 (root):
+Statements:
+End:
+  Match(match core::integer::u32_overflowing_sub(v1, v2) {
+    Result::Ok(v3) => blk1,
+    Result::Err(v4) => blk4,
+  })
+
+blk1:
+Statements:
+End:
+  Match(match core::integer::u32_overflowing_sub(v0, v3) {
+    Result::Ok(v5) => blk2,
+    Result::Err(v6) => blk3,
+  })
+
+blk2:
+Statements:
+End:
+  Return(v5)
+
+blk3:
+Statements:
+End:
+  Goto(blk5, {})
+
+blk4:
+Statements:
+End:
+  Goto(blk5, {})
+
+blk5:
+Statements:
+  (v7: core::integer::u32) <- 0
+End:
+  Return(v7)

@@ -1,8 +1,9 @@
-//! Delay a series of checks until the end of a monotone expression.
-//! The failure edge is observable. Only skip a check if the next one
+//! Check a whole monotone arithmetic region at its root.
+//! The failure edge is observable. Only skip a check if the final one
 //! has the very same continuation with the same SSA arguments.
 use cairo_lang_semantic::corelib::{self, CorelibSemantic, bounded_int_ty};
 use cairo_lang_semantic::{GenericArgumentId, MatchArmSelector};
+use cairo_lang_utils::unordered_hash_map::UnorderedHashMap;
 use num_bigint::BigInt;
 use num_traits::{ToPrimitive, Zero};
 use salsa::Database;
@@ -17,7 +18,7 @@ use crate::optimizations::validate::validate;
 use crate::reorganize_blocks::reorganize_blocks;
 use crate::{
     BlockEnd, BlockId, Lowered, MatchExternInfo, MatchInfo, Statement, StatementCall, VarUsage,
-    Variable,
+    Variable, VariableId,
 };
 
 /// A deduplicated failure handler may have distinct empty entry blocks.
@@ -47,14 +48,121 @@ fn checked<'a, 'db>(lowered: &'a Lowered<'db>, block: BlockId) -> Option<&'a Mat
     .then_some(info)
 }
 
+/// Each node is in execution order. An input either comes from an earlier
+/// node in the region or retains the original narrow SSA operand. The
+/// width is the mathematical upper bound minus the lower bound.
+struct Node<'db> {
+    block: BlockId,
+    inputs: [VarUsage<'db>; 2],
+    deps: [Option<usize>; 2],
+    width: u128,
+}
+
+/// These existing calls may execute after what was formerly an early
+/// overflow. They are total, require no implicit resources, and do not
+/// observe state. Uses of a still-narrow intermediate in one of them
+/// would prevent closure below, even if the result is later dropped.
+fn independent<'db>(db: &'db dyn Database, stmt: &Statement<'db>) -> bool {
+    match stmt {
+        Statement::Const(c) => !c.boxed,
+        Statement::Call(c)
+            if !c.with_coupon && !c.is_specialization_base_call && c.outputs.len() == 1 =>
+        {
+            let Some((id, _)) = c.function.get_extern(db) else { return false };
+            let lib = priv_const_folding_info(db);
+            match c.inputs.len() {
+                1 => lib.upcast_fns.contains(&id),
+                2 => {
+                    id == lib.bounded_int_add
+                        || id == lib.bounded_int_sub
+                        || id == lib.bounded_int_mul
+                }
+                _ => false,
+            }
+        }
+        _ => false,
+    }
+}
+
+/// Return the longest closed prefix. If every nonterminal has at least
+/// one use and *all* its uses are later arithmetic inputs in this region,
+/// every node has a path to the last node. With unsigned additions the
+/// root dominates every summand, even if a shared node occurs twice.
+/// For subtraction retain a single left spine, since x - (y - z) does
+/// not imply y >= z.
+fn region<'db>(
+    db: &'db dyn Database,
+    lowered: &Lowered<'db>,
+    start: BlockId,
+    uses: &UseSites,
+    preds: &[usize],
+    op: Operation,
+    max: u128,
+) -> Option<Vec<Node<'db>>> {
+    // Bound repeated searches in a long run of unrelated additions.
+    // Ordinary linear chains close after each operation and are unlimited.
+    const MAX_OPEN: usize = 64;
+    let first = checked(lowered, start)?;
+    let mut block = start;
+    let mut producers = UnorderedHashMap::<VariableId, usize>::default();
+    let mut nodes = Vec::<Node<'db>>::new();
+    let mut pending = 0usize;
+    let mut closed = 0;
+    while let Some(current) = checked(lowered, block) {
+        if current.function != first.function
+            || uses.use_count(current.arms[1].var_ids[0]) != 0
+            || !same_failure(lowered, first.arms[1].block_id, current.arms[1].block_id)
+        {
+            break;
+        }
+        let mut inputs = [current.inputs[0], current.inputs[1]];
+        let mut deps = inputs.map(|input| producers.get(&input.var_id).copied());
+        if op == Operation::Sub && deps != [nodes.len().checked_sub(1), None] {
+            break;
+        }
+        // Preserve the old materialization order when a sum has a single
+        // widened operand. Sierra can use an immediate on the right.
+        if op == Operation::Add && deps[0].is_none() && deps[1].is_some() {
+            inputs.swap(0, 1);
+            deps.swap(0, 1);
+        }
+        let [a, b] = deps.map(|idx| idx.map_or(max, |i| nodes[i].width));
+        let Some(width) = a.checked_add(b) else { break };
+        pending = pending.checked_sub(deps.iter().flatten().count())?;
+        let ok = &current.arms[0];
+        let value = ok.var_ids[0];
+        producers.insert(value, nodes.len());
+        nodes.push(Node { block, inputs, deps, width });
+        if pending == 0 {
+            closed = nodes.len();
+        }
+        let count = uses.use_count(value);
+        let next = ok.block_id;
+        if count == 0
+            || nodes.len() - closed >= MAX_OPEN
+            || next.0 <= block.0
+            || preds[next.0] != 1
+            || !lowered.blocks[next].statements.iter().all(|s| independent(db, s))
+        {
+            break;
+        }
+        pending = pending.checked_add(count)?;
+        block = next;
+    }
+    nodes.truncate(closed);
+    Some(nodes)
+}
+
 /// The complete interval must fit one directional downcast. In particular,
 /// u128 inputs cannot be handled by this plan. Retain negative lower bounds
 /// for subtraction instead of wrapping the intermediate back to unsigned.
-fn bounds(op: Operation, max: u128, n: usize) -> Option<(BigInt, BigInt)> {
-    let width = max.checked_mul((n as u128).checked_add(1)?)?;
+fn bounds(op: Operation, max: u128, width: u128) -> Option<(BigInt, BigInt)> {
+    if width < max.checked_mul(2)? {
+        return None;
+    }
     match op {
         Operation::Add => Some((0.into(), width.into())),
-        Operation::Sub => Some((-BigInt::from(width - max), max.into())),
+        Operation::Sub => Some((-BigInt::from(width.checked_sub(max)?), max.into())),
         Operation::Mul => None,
     }
 }
@@ -86,75 +194,48 @@ fn fuse<'db>(
     if !range.min.is_zero() || max == u128::MAX {
         return None;
     }
-    let mut terms = vec![(start, first.inputs[1])];
-    let mut current = first;
-    let mut block = start;
-    loop {
-        let ok = &current.arms[0];
-        let next = ok.block_id;
-        let value = ok.var_ids[0];
-        if next.0 <= block.0
-            || preds[next.0] != 1
-            || uses.use_count(value) != 1
-            || !lowered.blocks[next]
-                .statements
-                .iter()
-                .all(|s| matches!(s,Statement::Const(c) if !c.boxed))
-        {
-            break;
-        }
-        let Some(other) = checked(lowered, next) else { break };
-        if other.function != first.function
-            || uses.use_count(other.arms[1].var_ids[0]) != 0
-            || !same_failure(lowered, first.arms[1].block_id, other.arms[1].block_id)
-        {
-            break;
-        }
-        let rhs = if other.inputs[0].var_id == value {
-            other.inputs[1]
-        } else if op == Operation::Add && other.inputs[1].var_id == value {
-            other.inputs[0]
-        } else {
-            break;
-        };
-        terms.push((next, rhs));
-        current = other;
-        block = next;
-    }
-    if !Target::get(db).prefers_fusion(op, terms.len()) {
+    let nodes = region(db, lowered, start, uses, preds, op, max)?;
+    if !Target::get(db).prefers_fusion(op, nodes.len()) {
         return None;
     }
-    let mut end = current.clone();
-    let mut lhs = first.inputs[0];
-    let mut from = ty;
+    let mut end = checked(lowered, nodes.last()?.block)?.clone();
     let (helper, name) = names(op);
-    let mut edits = Vec::with_capacity(terms.len());
-    for (i, &(block, rhs)) in terms.iter().enumerate() {
-        let (low, high) = bounds(op, max, i + 1)?;
+    let mut edits = Vec::with_capacity(nodes.len());
+    let mut results = Vec::<VariableId>::with_capacity(nodes.len());
+    for node in &nodes {
+        let (low, high) = bounds(op, max, node.width)?;
         let result = bounded_int_ty(db, low, high);
-        let args = [from, ty].map(GenericArgumentId::Type).to_vec();
+        let mut inputs = node.inputs;
+        for (input, producer) in inputs.iter_mut().zip(node.deps) {
+            if let Some(i) = producer {
+                input.var_id = results[i];
+            }
+        }
+        let args = inputs.map(|v| GenericArgumentId::Type(lowered.variables[v.var_id].ty)).to_vec();
         let function = bounded_function(db, helper, name, args, &[("Result", result)])?;
-        let location = checked(lowered, block)?.location;
+        let location = checked(lowered, node.block)?.location;
         let var_id = lowered.variables.alloc(Variable::with_default_context(db, result, location));
         edits.push(Statement::Call(StatementCall {
             function,
-            inputs: vec![lhs, rhs],
+            inputs: inputs.to_vec(),
             outputs: vec![var_id],
             location,
             with_coupon: false,
             is_specialization_base_call: false,
         }));
-        lhs = VarUsage { var_id, location };
-        from = result;
+        results.push(var_id);
     }
+    let root = *results.last()?;
+    let from = lowered.variables[root].ty;
     let args = [from, ty].map(GenericArgumentId::Type).to_vec();
     end.function = db.core_info().downcast_fn.concretize(db, args).lowered(db);
-    end.inputs = vec![lhs];
+    end.inputs = vec![VarUsage { var_id: root, location: end.location }];
     end.arms[0].arm_selector = MatchArmSelector::VariantId(corelib::option_some_variant(db, ty));
     end.arms[1].arm_selector = MatchArmSelector::VariantId(corelib::option_none_variant(db, ty));
     end.arms[1].var_ids.clear();
     let mut tail = BlockEnd::Match { info: MatchInfo::Extern(end) };
-    for ((block, _), stmt) in terms.into_iter().zip(edits).rev() {
+    for (node, stmt) in nodes.into_iter().zip(edits).rev() {
+        let block = node.block;
         covered[block.0] = true;
         let target = &mut lowered.blocks[block];
         target.statements.push(stmt);
@@ -219,11 +300,16 @@ mod tests {
             assert!(full.prefers_fusion(op, 2));
             assert!(!expensive.prefers_fusion(op, 12));
             assert!(!Target { downcast: false, ..full }.prefers_fusion(op, 12));
-            assert!(bounds(op, u128::MAX, 2).is_none());
+            assert!(bounds(op, u128::MAX, u128::MAX).is_none());
+            assert!(bounds(op, 255, 509).is_none());
         }
         assert!(!Target { bounded_sub: false, ..full }.prefers_fusion(Operation::Sub, 2));
         assert!(!Target { bounded_add: false, ..full }.prefers_fusion(Operation::Add, 2));
-        assert_eq!(bounds(Operation::Sub, 255, 3), Some(((-765).into(), 255.into())));
-        assert_eq!(bounds(Operation::Add, 255, 3), Some((0.into(), 1020.into())));
+        assert_eq!(bounds(Operation::Sub, 255, 1020), Some(((-765).into(), 255.into())));
+        assert_eq!(bounds(Operation::Add, 255, 1020), Some((0.into(), 1020.into())));
     }
 }
+
+#[cfg(test)]
+#[path = "region_test.rs"]
+mod region_test;
