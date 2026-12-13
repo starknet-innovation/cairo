@@ -39,6 +39,8 @@ pub enum OptimizationPhase<'db> {
     FuseWordSums,
     BranchInversion,
     ConstFolding,
+    /// Recover a typed field witness for checked conversions.
+    ReuseCastWitnesses,
     /// Recover type bounds after scalarization and forwarding.
     CheckedArithmetic,
     /// Share one range check across a monotone chain with a common failure edge.
@@ -148,6 +150,7 @@ impl<'db> ApplyOptimization<'db> for OptimizationPhase<'db> {
                     );
                 }
             }
+            OptimizationPhase::ReuseCastWitnesses => super::const_folding::casts::fold(db, lowered),
             OptimizationPhase::CheckedArithmetic => {
                 super::const_folding::arithmetic::fold(db, function, lowered);
             }
@@ -284,6 +287,7 @@ pub fn baseline_optimization_strategy<'db>(db: &'db dyn Database) -> Optimizatio
                 OptimizationPhase::VariableForwarding,
                 OptimizationPhase::ReorderStatements,
                 OptimizationPhase::ReorganizeBlocks,
+                OptimizationPhase::ReuseCastWitnesses,
                 OptimizationPhase::CheckedArithmetic,
                 // Performing CSE here after blocks are the most contiguous, to reach maximum
                 // effect.

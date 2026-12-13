@@ -138,3 +138,30 @@ fn test_parameter_ranges(
         &[OptimizationPhase::ConstFolding, OptimizationPhase::Validate],
     )
 }
+
+cairo_lang_test_utils::test_file_test!(
+    cast_witnesses,
+    "src/optimizations/test_data",
+    { cast_witnesses: "cast_witnesses", },
+    test_cast_witnesses
+);
+
+fn test_cast_witnesses(
+    inputs: &OrderedHashMap<String, String>,
+    _args: &OrderedHashMap<String, String>,
+) -> TestRunnerResult {
+    run_lowering_phases_test(
+        inputs,
+        LoweringStage::PreOptimizations,
+        &[
+            OptimizationPhase::ApplyInlining { enable_const_folding: false },
+            OptimizationPhase::ReorganizeBlocks,
+            OptimizationPhase::VariableForwarding,
+            OptimizationPhase::ReorganizeBlocks,
+            OptimizationPhase::ReorderStatements,
+            OptimizationPhase::OptimizeMatches,
+            OptimizationPhase::ReorganizeBlocks,
+        ],
+        &[OptimizationPhase::ReuseCastWitnesses, OptimizationPhase::Validate],
+    )
+}
