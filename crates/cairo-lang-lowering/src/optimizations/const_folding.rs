@@ -173,6 +173,9 @@ pub struct ConstFoldingContext<'db, 'mt> {
     pub variables: &'mt mut VariableArena<'db>,
     /// The accumulated information about the const values of variables.
     var_info: UnorderedHashMap<VariableId, Rc<VarInfo<'db>>>,
+    /// The narrowest known unsigned representation before a sequence of lossless casts.
+    /// Retain the SSA operand: a Sierra upcast needs a source type proving the bound.
+    widened_from: UnorderedHashMap<VariableId, VarUsage<'db>>,
     /// The libfunc information.
     libfunc_info: &'db ConstFoldingLibfuncInfo<'db>,
     /// The specialization base of the caller function (or the caller if the function is not
@@ -195,6 +198,7 @@ impl<'db, 'mt> ConstFoldingContext<'db, 'mt> {
         Self {
             db,
             var_info: UnorderedHashMap::default(),
+            widened_from: UnorderedHashMap::default(),
             variables,
             libfunc_info: priv_const_folding_info(db),
             caller_function: function_id,
@@ -708,8 +712,19 @@ impl<'db, 'mt> ConstFoldingContext<'db, 'mt> {
             }
             None
         } else if self.upcast_fns.contains(&id) {
-            let int_value = self.as_int(stmt.inputs[0].var_id)?;
+            let input = stmt.inputs[0];
             let output = stmt.outputs[0];
+            let Some(int_value) = self.as_int(input.var_id) else {
+                let original = self.widened_from.get(&input.var_id).copied().unwrap_or(input);
+                let ty = self.variables[original.var_id].ty;
+                if let Some(range) = self.type_value_ranges.get(&ty)
+                    && range.min.is_zero()
+                    && range.max.bits() <= 128
+                {
+                    self.widened_from.insert(output, original);
+                }
+                return None;
+            };
             let value = ConstValue::Int(int_value.clone(), self.variables[output].ty).intern(db);
             self.var_info.insert(output, VarInfo::Const(value).into());
             Some(Statement::Const(StatementConst::new_flat(value, output)))
@@ -1223,6 +1238,15 @@ impl<'db, 'mt> ConstFoldingContext<'db, 'mt> {
             let out_ty = self.variables[success_output].ty;
             let out_range = range(out_ty)?;
             let Some(value) = self.as_int(input_var) else {
+                // Preserve the checked branch when provenance or interval inclusion is unknown.
+                // A trim has a different failure payload and is deliberately excluded.
+                let source = if !*reversed && out_range.min.is_zero() && out_range.max.bits() <= 128
+                {
+                    self.widened_from.get(&input_var).copied().unwrap_or(info.inputs[0])
+                } else {
+                    info.inputs[0]
+                };
+                let in_ty = self.variables[source.var_id].ty;
                 let in_range = range(in_ty)?;
                 return if in_range.min < out_range.min || in_range.max > out_range.max {
                     None
@@ -1231,7 +1255,7 @@ impl<'db, 'mt> ConstFoldingContext<'db, 'mt> {
                     let function = db.core_info().upcast_fn.concretize(db, generic_args);
                     statements.push(Statement::Call(StatementCall {
                         function: function.lowered(db),
-                        inputs: vec![info.inputs[0]],
+                        inputs: vec![source],
                         with_coupon: false,
                         outputs: vec![success_output],
                         location: info.location,
