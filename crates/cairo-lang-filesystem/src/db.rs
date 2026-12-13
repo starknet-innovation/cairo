@@ -224,7 +224,22 @@ pub struct ExperimentalFeaturesConfig {
 pub type ExtAsVirtual =
     Arc<dyn for<'a> Fn(&'a dyn Database, salsa::Id) -> &'a VirtualFile<'a> + Send + Sync>;
 
+type OverrideMap = OrderedHashMap<FileInput, Arc<str>>;
+
+/// A document's text is invalidated independently from the set of open documents.
 #[salsa::input]
+pub struct FileOverride {
+    #[returns(ref)]
+    text: Arc<str>,
+}
+
+type OverrideSlots = OrderedHashMap<FileInput, FileOverride>;
+
+fn slots(db: &dyn Database, overrides: OverrideMap) -> OverrideSlots {
+    overrides.into_iter().map(|(file, text)| (file, FileOverride::new(db, text))).collect()
+}
+
+#[salsa::input(constructor = from_slots)]
 // TODO(eytan-starkware): Change this mechanism to hold input handles on the db struct outside
 // salsa mechanism, and invalidate manually.
 pub struct FilesGroupInput {
@@ -233,7 +248,7 @@ pub struct FilesGroupInput {
     pub crate_configs: Option<OrderedHashMap<CrateInput, CrateConfigurationInput>>,
     /// Overrides for file content. Mostly used by language server and tests.
     #[returns(ref)]
-    pub file_overrides: Option<OrderedHashMap<FileInput, Arc<str>>>,
+    override_slots: Option<OverrideSlots>,
     // TODO(yuval): consider moving this to a separate crate, or rename this crate.
     /// The compilation flags.
     #[returns(ref)]
@@ -243,6 +258,78 @@ pub struct FilesGroupInput {
     pub cfg_set: Option<CfgSet>,
     #[returns(ref)]
     pub ext_as_virtual_obj: Option<ExtAsVirtual>,
+}
+
+// Preserve the bulk API used by language-server database migration. Only enumeration
+// depends on every open document. A content query reads one document's Salsa input.
+#[salsa::tracked]
+impl FilesGroupInput {
+    pub fn new(
+        db: &dyn Database,
+        crate_configs: Option<OrderedHashMap<CrateInput, CrateConfigurationInput>>,
+        overrides: Option<OverrideMap>,
+        flags: Option<OrderedHashMap<FlagLongId, Flag>>,
+        cfg_set: Option<CfgSet>,
+        ext: Option<ExtAsVirtual>,
+    ) -> Self {
+        Self::from_slots(
+            db,
+            crate_configs,
+            overrides.map(|map| slots(db, map)),
+            flags,
+            cfg_set,
+            ext,
+        )
+    }
+
+    #[salsa::tracked(returns(ref))]
+    pub fn file_overrides(self, db: &dyn Database) -> Option<OverrideMap> {
+        Some(
+            self.override_slots(db)
+                .as_ref()?
+                .iter()
+                .map(|(file, slot)| (file.clone(), slot.text(db).clone()))
+                .collect(),
+        )
+    }
+
+    pub fn set_file_overrides(
+        self,
+        db: &mut dyn Database,
+    ) -> impl Setter<FieldTy = Option<OverrideMap>> + '_ {
+        BulkOverrides { input: self, db, durability: None }
+    }
+}
+
+struct BulkOverrides<'a> {
+    input: FilesGroupInput,
+    db: &'a mut dyn Database,
+    durability: Option<salsa::Durability>,
+}
+
+impl Setter for BulkOverrides<'_> {
+    type FieldTy = Option<OverrideMap>;
+
+    fn with_durability(mut self, durability: salsa::Durability) -> Self {
+        self.durability = Some(durability);
+        self
+    }
+
+    fn to(self, value: Self::FieldTy) -> Self::FieldTy {
+        let previous = self.input.file_overrides(self.db).clone();
+        let next = value.map(|map| slots(self.db, map));
+
+        let mut setter = self.input.set_override_slots(self.db);
+        if let Some(durability) = self.durability {
+            setter = setter.with_durability(durability);
+        }
+        let removed = setter.to(next);
+        // Salsa retains input handles for the database lifetime. Release closed buffers.
+        for (_, slot) in removed.into_iter().flatten() {
+            slot.set_text(self.db).to(Arc::default());
+        }
+        previous
+    }
 }
 
 #[salsa::tracked(returns(copy))]
@@ -446,16 +533,34 @@ pub fn update_file_overrides_input_helper(
     overrides
 }
 
+/// Update the membership map only when a file is opened or closed.
+pub fn set_file_override(db: &mut dyn Database, file: FileInput, content: Option<Arc<str>>) {
+    let input = files_group_input(db);
+    let current = input.override_slots(db).as_ref().expect("file_overrides is not set");
+    match (current.get(&file).copied(), content) {
+        (Some(slot), Some(text)) => {
+            slot.set_text(db).to(text);
+        }
+        (None, None) => {}
+        (_, replacement) => {
+            let mut next = current.clone();
+            if let Some(text) = replacement {
+                next.insert(file, FileOverride::new(db, text));
+            } else {
+                let closed = next.swap_remove(&file).unwrap();
+                closed.set_text(db).to(Arc::default());
+            }
+            input.set_override_slots(db).to(Some(next));
+        }
+    }
+}
+
 /// Overrides file content. None value removes the override.
 #[macro_export]
 macro_rules! override_file_content {
     ($self:expr, $file:expr, $content:expr) => {
         let file = $self.file_input($file).clone();
-        let overrides = $crate::db::update_file_overrides_input_helper($self, file, $content);
-        salsa::Setter::to(
-            $crate::db::files_group_input($self).set_file_overrides($self),
-            Some(overrides),
-        );
+        $crate::db::set_file_override($self, file, $content);
     };
 }
 
@@ -534,11 +639,22 @@ fn file_summary_helper<'db>(db: &'db dyn Database, file: FileId<'db>) -> Option<
     Some(FileSummary { line_offsets, last_offset: offset })
 }
 
+#[salsa::tracked(returns(ref))]
+fn override_handles<'db>(db: &'db dyn Database) -> OrderedHashMap<FileId<'db>, FileOverride> {
+    files_group_input(db)
+        .override_slots(db)
+        .as_ref()
+        .expect("file_overrides is not set")
+        .iter()
+        .map(|(file, slot)| (file.clone().into_file_long_id(db).intern(db), *slot))
+        .collect()
+}
+
 /// Query implementation of [FilesGroup::file_content].
 #[salsa::tracked(returns(ref))]
 fn file_content<'db>(db: &'db dyn Database, file_id: FileId<'db>) -> Option<Arc<str>> {
-    let overrides = db.file_overrides();
-    overrides.get(&file_id).map(|content| (**content).clone()).or_else(|| {
+    let overrides = override_handles(db);
+    overrides.get(&file_id).map(|slot| slot.text(db).clone()).or_else(|| {
         priv_raw_file_content(db, file_id).map(|content| content.long(db).clone().into())
     })
 }

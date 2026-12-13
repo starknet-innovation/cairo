@@ -58,3 +58,64 @@ fn test_cfgs() {
         &CfgSet::from_iter([Cfg::name("test"), Cfg::kv("k", "v1"), Cfg::kv("k", "v2")])
     )
 }
+
+#[test]
+fn document_edits_and_bulk_migration() {
+    use salsa::Setter;
+
+    use super::{files_group_input, set_file_override};
+    use crate::ids::FileInput;
+
+    let mut db = FilesDatabaseForTesting::default();
+    let group = files_group_input(&db);
+    let dir = Directory::Real("missing".into());
+    let a = FileInput::OnDisk("missing/a.cairo".into());
+    let b = FileInput::OnDisk("missing/b.cairo".into());
+    let read =
+        |db: &FilesDatabaseForTesting, path| db.file_content(dir.file(db, path)).map(str::to_owned);
+    assert_eq!(read(&db, "a.cairo"), None);
+    set_file_override(&mut db, a.clone(), Some("a".into()));
+    set_file_override(&mut db, b.clone(), Some("b".into()));
+    let before = group.file_overrides(&db).clone();
+    assert_eq!(db.file_overrides().len(), 2);
+    set_file_override(&mut db, a.clone(), Some("changed".into()));
+    assert_eq!(read(&db, "a.cairo").as_deref(), Some("changed"));
+    assert_eq!(read(&db, "b.cairo").as_deref(), Some("b"));
+    assert_eq!(db.file_overrides()[&dir.file(&db, "a.cairo")].as_ref(), "changed");
+    let replaced = group.set_file_overrides(&mut db).to(before).unwrap();
+    assert_eq!(&*replaced[&a], "changed");
+    assert_eq!(read(&db, "a.cairo").as_deref(), Some("a"));
+    set_file_override(&mut db, a.clone(), None);
+    assert_eq!(read(&db, "a.cairo"), None);
+    assert_eq!(read(&db, "b.cairo").as_deref(), Some("b"));
+    set_file_override(&mut db, a, Some("reopened".into()));
+    assert_eq!(read(&db, "a.cairo").as_deref(), Some("reopened"));
+    group.set_file_overrides(&mut db).to(Some(Default::default()));
+    assert!(db.file_overrides().is_empty());
+    assert_eq!(read(&db, "a.cairo"), None);
+    assert_eq!(read(&db, "b.cairo"), None);
+}
+
+#[test]
+fn closing_override_observes_current_disk_contents() {
+    use std::fs;
+
+    use crate::db::set_file_override;
+    use crate::ids::{FileInput, FileLongId};
+
+    let path = std::env::temp_dir().join(format!("cairo-override-{}.cairo", std::process::id()));
+    fs::File::create_new(&path).unwrap();
+    let mut db = FilesDatabaseForTesting::default();
+    let file = FileInput::OnDisk(path.clone());
+    let read = |db: &FilesDatabaseForTesting| {
+        let id = FileLongId::OnDisk(path.clone()).intern(db);
+        db.file_content(id).unwrap().to_string()
+    };
+    assert_eq!(read(&db), "");
+    set_file_override(&mut db, file.clone(), Some("buffer".into()));
+    fs::write(&path, "changed outside editor").unwrap();
+    assert_eq!(read(&db), "buffer");
+    set_file_override(&mut db, file, None);
+    assert_eq!(read(&db), "changed outside editor");
+    fs::remove_file(path).unwrap();
+}
