@@ -769,3 +769,77 @@ fn metering_only_groups_generated_span_loops() {
         assert_eq!(compile(policy, range), [1]);
     }
 }
+
+#[test]
+fn chunked_reductions_require_target_and_full_budget() {
+    use cairo_lang_lowering::optimizations::OptimizationTarget;
+    use cairo_lang_sierra::program::{BranchTarget, GenericArg, Statement};
+    use cairo_lang_sierra_generator::db::{ReductionWidth, set_reduction_width};
+
+    use crate::compile_prepared_db_program;
+
+    let mut db = RootDatabase::builder().detect_corelib().build().unwrap();
+    let src = indoc! {r#"
+        pub fn sum(items: Span<u32>, mut total: u64) -> u64 {
+            for v in items { total += (*v).into(); };
+            total
+        }
+    "#};
+    let compile = |db: &RootDatabase| {
+        let id = setup_test_crate(db, src);
+        let p = compile_prepared_db_program(db, vec![id], Default::default()).unwrap();
+        let decl = |id| &p.libfunc_declarations.iter().find(|d| d.id == id).unwrap().long_id;
+        let mut width = None;
+        let mut loops = 0;
+        for (i, row) in p.statements.iter().enumerate() {
+            let Statement::Invocation(call) = row else { continue };
+            let op = decl(call.libfunc_id.clone());
+            if op.generic_id == "array_snapshot_multi_pop_front".into() {
+                let [GenericArg::Type(ty)] = op.generic_args.as_slice() else { panic!() };
+                let bundle = p.type_declarations.iter().find(|t| t.id == *ty).unwrap();
+                assert!(width.replace(bundle.long_id.generic_args.len() - 1).is_none());
+            }
+            for edge in &call.branches {
+                if let BranchTarget::Statement(t) = edge.target
+                    && t.0 < i
+                {
+                    assert_eq!(op.generic_id, "jump".into());
+                    let Statement::Invocation(guard) = &p.statements[t.0] else { panic!() };
+                    assert_eq!(decl(guard.libfunc_id.clone()).generic_id, "withdraw_gas".into());
+                    loops += 1;
+                }
+            }
+        }
+        (width, loops, p.statements.len())
+    };
+    let original = compile(&db);
+    set_reduction_width(&mut db, ReductionWidth::Sixteen);
+    assert_eq!(compile(&db), original);
+    db.set_stack_loop_budget(512);
+    let sixteen = compile(&db);
+    assert_eq!((sixteen.0, sixteen.1), (Some(16), 3));
+    set_reduction_width(&mut db, ReductionWidth::Eight);
+    let eight = compile(&db);
+    assert_eq!((eight.0, eight.1), (Some(8), 3));
+    assert!(eight.2 < sixteen.2);
+    set_reduction_width(&mut db, ReductionWidth::Scalar);
+    let one = compile(&db);
+    assert_eq!((one.0, one.1), (None, 2));
+    set_reduction_width(&mut db, ReductionWidth::Sixteen);
+    for (budget, expected) in [
+        (sixteen.2 - original.2, sixteen),
+        (sixteen.2 - original.2 - 1, eight),
+        (eight.2 - original.2, eight),
+        (eight.2 - original.2 - 1, one),
+    ] {
+        db.set_stack_loop_budget(budget);
+        assert_eq!(compile(&db), expected);
+    }
+    db.set_stack_loop_budget(512);
+    for op in ["array_snapshot_multi_pop_front", "unbox", "struct_deconstruct"] {
+        OptimizationTarget::from_allowed(|id| id != op).install(&mut db);
+        assert_eq!(compile(&db), one);
+    }
+    OptimizationTarget::SIERRA.install(&mut db);
+    assert_eq!(compile(&db), sixteen);
+}

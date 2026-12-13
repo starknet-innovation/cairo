@@ -89,8 +89,19 @@ pub(crate) fn cost_comparison(db: &dyn Database) -> Option<CostComparison> {
 /// be deterministic and may not consult the database.
 pub type LoopCheck = fn(cairo_lang_sierra::program::Program) -> bool;
 
+/// Maximum successful transfer size on a guarded field reduction.
+/// Extra code and higher short-input gas requirements require explicit opt-in.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ReductionWidth {
+    #[default]
+    Scalar,
+    Eight,
+    Sixteen,
+}
+
 #[salsa::input]
 struct StackLoops {
+    width: ReductionWidth,
     extra_statements: usize,
     #[returns(ref)]
     check: Option<LoopCheck>,
@@ -98,7 +109,7 @@ struct StackLoops {
 
 #[salsa::tracked(returns(copy))]
 fn stack_loops(db: &dyn Database) -> StackLoops {
-    StackLoops::new(db, 0, None)
+    StackLoops::new(db, ReductionWidth::Scalar, 0, None)
 }
 
 /// Enable metered stack loops for targets supporting back jumps, renames
@@ -108,6 +119,23 @@ pub fn set_stack_loops(db: &mut dyn Database, extra_statements: usize, check: Lo
     let policy = stack_loops(db);
     policy.set_extra_statements(db).to(extra_statements);
     policy.set_check(db).to(Some(check));
+}
+
+/// Choose a maximum group for already enabled and verified span reductions.
+/// Non-scalar policies require array_snapshot_multi_pop_front on the target.
+pub fn set_reduction_width(db: &mut dyn Database, width: ReductionWidth) {
+    stack_loops(db).set_width(db).to(width);
+}
+
+pub(crate) fn reduction_width(db: &dyn Database) -> usize {
+    if !cairo_lang_lowering::optimizations::OptimizationTarget::supports_multi_pop(db) {
+        return 1;
+    }
+    match stack_loops(db).width(db) {
+        ReductionWidth::Scalar => 1,
+        ReductionWidth::Eight => 8,
+        ReductionWidth::Sixteen => 16,
+    }
 }
 
 pub(crate) fn stack_loop_policy(db: &dyn Database) -> Option<(usize, LoopCheck)> {

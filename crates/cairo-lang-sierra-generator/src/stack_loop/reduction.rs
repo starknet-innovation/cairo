@@ -79,6 +79,7 @@ fn maximum(name: &str) -> Option<u128> {
 
 /// Indices and operand bindings for a closed single-accumulator loop.
 struct Reduction<'a, 'db> {
+    pop_pos: usize,
     add_pos: usize,
     start_success: usize,
     overflow: usize,
@@ -134,6 +135,7 @@ fn recognize<'a, 'db>(
         snapshot = inner;
         pos += 1;
     }
+    let pop_pos = pos;
     let pop = op(pos, "array_snapshot_pop_front")?;
     if pop.args.as_slice() != std::slice::from_ref(snapshot) {
         return None;
@@ -203,6 +205,7 @@ fn recognize<'a, 'db>(
     op(empty + 1, "branch_align")?;
     op(out_of_gas + 1, "branch_align")?;
     Some(Reduction {
+        pop_pos,
         add_pos,
         start_success,
         overflow,
@@ -236,7 +239,9 @@ pub(super) fn promote<'db>(
     let acc_ty = sierra_concrete_long_id(db, acc.ty.clone()).ok()?;
     let width = acc_ty.generic_id.0.as_str();
     let entry = index.checked_sub(2)?;
+    let matched = recognize(db, f, entry, copy)?;
     let Reduction {
+        pop_pos: _,
         add_pos,
         start_success,
         overflow,
@@ -251,10 +256,10 @@ pub(super) fn promote<'db>(
         exhausted,
         failed,
         add,
-        elem,
+        ref elem,
         max,
-        snapshot_ty,
-    } = recognize(db, f, entry, copy)?;
+        ref snapshot_ty,
+    } = matched;
     let loc = f.body[index].location;
     let line = |statement| Line { statement, location: loc };
     let one =
@@ -355,6 +360,7 @@ pub(super) fn promote<'db>(
     body.extend_from_slice(&f.body[start_success + 2..index]);
     body.extend_from_slice(&transfer[..3]);
     body.push(one(raw.clone(), acc1, &acc.id));
+    let insertion = body.len();
     body.push(mark(header));
     // Only the accumulator changes representation. The same cursor,
     // gas and range-check slots cross the back edge.
@@ -396,10 +402,10 @@ pub(super) fn promote<'db>(
     body.extend_from_slice(&copy[empty + 2..out_of_gas]);
     body.extend_from_slice(&copy[overflow..overflow + 2]);
     body.extend(discard);
-    body.push(drop(snapshot_ty, exhausted));
+    body.push(drop(snapshot_ty.clone(), exhausted));
     body.extend_from_slice(&copy[overflow + 4..empty]);
     body.extend_from_slice(&copy[out_of_gas..out_of_gas + 2]);
-    body.push(drop(felt, &acc.id));
+    body.push(drop(felt.clone(), &acc.id));
     body.extend_from_slice(&copy[out_of_gas + 3..]);
     // Each failure arm reconstructs the original four arguments. Jump
     // only after placing all arguments on the stack in canonical order.
@@ -415,7 +421,8 @@ pub(super) fn promote<'db>(
     body.extend_from_slice(transfer);
     body.push(mark(cold_header));
     let mut cold = copy.to_vec();
-    let shift = cold_header.long(db).id.checked_add(1)?;
+    // Reserve three consecutive labels for the optional chunk loop.
+    let shift = cold_header.long(db).id.checked_add(4)?;
     let rename = |id: &mut LabelId<'db>| -> Option<()> {
         *id =
             LabelLongId { parent: last.parent, id: shift.checked_add(id.long(db).id)? }.intern(db);
@@ -442,5 +449,153 @@ pub(super) fn promote<'db>(
     let count = |code: &[Line<'db>]| {
         code.iter().filter(|l| matches!(l.statement, Statement::Sierra(_))).count()
     };
-    (count(&body) <= count(&f.body).checked_add(budget)?).then(|| Function { body, ..f.clone() })
+    let limit = count(&f.body).checked_add(budget)?;
+    let spare = limit.checked_sub(count(&body))?;
+    let width = crate::db::reduction_width(db);
+    if width > 1 {
+        let plan = ChunkPlan { f, index, copy, transfer, matched, cold_header, temp, felt };
+        for group in [16, 8] {
+            if group <= width
+                && let Some(rows) = plan.emit(db, group)
+                && count(&rows) <= spare
+            {
+                body.splice(insertion..insertion, rows);
+                break;
+            }
+        }
+    }
+    Some(Function { body, ..f.clone() })
+}
+
+/// Optional prefix of the scalar steady state. All three new labels live
+/// between the cold header and the renamed cold blocks. No new label may
+/// appear in the copied out-of-gas path.
+struct ChunkPlan<'a, 'db> {
+    f: &'a Function<'db>,
+    index: usize,
+    copy: &'a [Line<'db>],
+    transfer: &'a [Line<'db>],
+    matched: Reduction<'a, 'db>,
+    cold_header: LabelId<'db>,
+    temp: VarId,
+    felt: ConcreteTypeId,
+}
+
+impl<'db> ChunkPlan<'_, 'db> {
+    fn emit(&self, db: &'db dyn Database, group: usize) -> Option<Vec<Line<'db>>> {
+        let Self { f, index, copy, transfer, matched, cold_header, temp, felt } = self;
+        let [_, _, _, acc] = f.parameters.as_slice() else { return None };
+        let entry = index.checked_sub(2)?;
+        let Reduction {
+            pop_pos, start_success, out_of_gas, after, next, acc1, rest, ref elem, ..
+        } = *matched;
+        let loc = f.body[*index].location;
+        let line = |statement| Line { statement, location: loc };
+        let one = |id, x: &VarId, y: &VarId| {
+            line(call(id, std::slice::from_ref(x), std::slice::from_ref(y)))
+        };
+        let align = || line(call(branch_align_libfunc_id(db), &[], &[]));
+        let mark = |id| Statement::Label(Label { id }).into_statement_without_location();
+        let last = cold_header.long(db);
+        let mut body = vec![];
+        use cairo_lang_sierra::program::ConcreteTypeLongId;
+
+        use crate::db::SierraGeneratorTypeLongId;
+        use crate::utils::{struct_deconstruct_libfunc_id, unbox_libfunc_id};
+
+        let label = |offset| {
+            Some(
+                LabelLongId {
+                    parent: last.parent,
+                    id: cold_header.long(db).id.checked_add(offset)?,
+                }
+                .intern(db),
+            )
+        };
+        let vector = label(1)?;
+        let remainder = label(2)?;
+        let no_gas = label(3)?;
+        let mut generic_args = vec![GenericArg::UserType("Tuple".into())];
+        generic_args.extend(std::iter::repeat_n(GenericArg::Type(elem.clone()), group));
+        let tuple = db.intern_concrete_type(SierraGeneratorTypeLongId::Regular(
+            ConcreteTypeLongId { generic_id: "Struct".into(), generic_args }.into(),
+        ));
+        let multi =
+            get_libfunc_id_with_generic_arg(db, "array_snapshot_multi_pop_front", tuple.clone());
+        let pop = invocation(&copy[pop_pos])?;
+        let [snapshot] = pop.args.as_slice() else { return None };
+        let mut gas = copy[0].clone();
+        let Statement::Sierra(GenStatement::Invocation(i)) = &mut gas.statement else {
+            return None;
+        };
+        i.branches[1].target = Target::Statement(no_gas);
+        body.push(mark(vector));
+        body.push(gas);
+        body.extend_from_slice(&copy[1..pop_pos]);
+        body.push(line(split(
+            multi,
+            after,
+            snapshot,
+            vec![next.clone(), rest.clone(), temp.clone()],
+            vec![next.clone(), rest.clone()],
+            remainder,
+        )));
+        body.push(align());
+        body.push(one(unbox_libfunc_id(db, tuple.clone()), temp, temp));
+        let elements = (0..group)
+            .map(|i| Some(VarId::new(temp.id.checked_add(i as u64)?)))
+            .collect::<Option<Vec<_>>>()?;
+        body.push(line(call(
+            struct_deconstruct_libfunc_id(db, tuple).ok()?,
+            std::slice::from_ref(temp),
+            &elements,
+        )));
+        // The original span headroom check applies to every prefix, including
+        // prefixes in this tuple. Each load is an exact unsigned conversion.
+        let word = sierra_concrete_long_id(db, elem.clone()).ok()?;
+        let embed = plain(db, format!("{}_to_felt252", word.generic_id.0));
+        for value in &elements {
+            body.push(one(embed.clone(), value, value));
+            body.push(one(store_temp_libfunc_id(db, felt.clone()), value, value));
+            body.push(line(call(
+                plain(db, "felt252_add"),
+                &[acc.id.clone(), value.clone()],
+                std::slice::from_ref(&acc.id),
+            )));
+            body.push(one(store_temp_libfunc_id(db, felt.clone()), &acc.id, &acc.id));
+        }
+        let stack = |body: &mut Vec<Line<'db>>| {
+            body.extend_from_slice(&copy[start_success..entry - 1]);
+            body.push(one(store_temp_libfunc_id(db, felt.clone()), &acc.id, acc1));
+            body.extend_from_slice(&transfer[..3]);
+            body.push(one(rename_libfunc_id(db, felt.clone()), acc1, &acc.id));
+        };
+        stack(&mut body);
+        body.push(line(jump_statement(jump_libfunc_id(db), vector)));
+        body.push(mark(no_gas));
+        body.push(align());
+        body.push(line(call(
+            drop_libfunc_id(db, felt.clone()),
+            std::slice::from_ref(&acc.id),
+            &[],
+        )));
+        let abort = &copy[out_of_gas + 3..];
+        let ret = abort
+            .iter()
+            .position(|s| matches!(s.statement, Statement::Sierra(GenStatement::Return(_))))?;
+        for row in &abort[..=ret] {
+            if matches!(row.statement, Statement::Label(_))
+                || invocation(row)
+                    .is_some_and(|i| i.branches.iter().any(|b| b.target != Target::Fallthrough))
+            {
+                return None;
+            }
+            body.push(row.clone());
+        }
+        body.push(mark(remainder));
+        body.push(align());
+        stack(&mut body);
+
+        Some(body)
+    }
 }

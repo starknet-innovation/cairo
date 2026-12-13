@@ -7,6 +7,8 @@ use super::arithmetic::Operation;
 /// since corelib and source code may require other operations directly.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct OptimizationTarget {
+    /// A single range check for a fixed prefix of a span.
+    pub multi_pop: bool,
     pub bounded_add: bool,
     pub bounded_sub: bool,
     pub bounded_mul: bool,
@@ -28,6 +30,7 @@ pub struct OptimizationTarget {
 impl OptimizationTarget {
     /// A deferred binary expression and, at worst, one literal on the left.
     pub const SIERRA: Self = Self {
+        multi_pop: true,
         bounded_add: true,
         bounded_sub: true,
         bounded_mul: true,
@@ -46,6 +49,9 @@ impl OptimizationTarget {
     /// Derive the optimization subset from a backend's generic Sierra libfunc IDs.
     pub fn from_allowed(allows: impl Fn(&'static str) -> bool) -> Self {
         Self {
+            multi_pop: allows("array_snapshot_multi_pop_front")
+                && allows("unbox")
+                && allows("struct_deconstruct"),
             bounded_add: allows("bounded_int_add"),
             bounded_sub: allows("bounded_int_sub"),
             bounded_mul: allows("bounded_int_mul"),
@@ -62,6 +68,11 @@ impl OptimizationTarget {
             field_debit: allows("felt252_sub") && allows("const_as_immediate"),
             ..Self::SIERRA
         }
+    }
+
+    /// Whether a target can destructure a group of adjacent span entries.
+    pub fn supports_multi_pop(db: &dyn Database) -> bool {
+        Self::get(db).multi_pop
     }
 
     pub(crate) fn get(db: &dyn Database) -> Self {
