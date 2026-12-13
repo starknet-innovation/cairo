@@ -445,3 +445,35 @@ fn narrow_runtime_division_only_with_both_capabilities() {
     OptimizationTarget::SIERRA.install(&mut db);
     assert_eq!(compile(&db), chosen);
 }
+
+#[test]
+fn refine_product_fields_through_calls() {
+    use cairo_lang_lowering::optimizations::OptimizationTarget;
+
+    use crate::compile_prepared_db_program;
+
+    let mut db = RootDatabase::builder().detect_corelib().build().unwrap();
+    let compile = |db: &RootDatabase, src: &str| {
+        let id = setup_test_crate(db, src);
+        compile_prepared_db_program(db, vec![id], Default::default()).unwrap().to_string()
+    };
+    let src =
+        "pub fn scale(x:u64,y:u64)->u256 { let a:u256=x.into(); let b:u256=y.into(); a*b/100 }";
+    let narrow = compile(&db, src);
+    assert!(narrow.contains("bounded_int_mul<") && narrow.contains("bounded_int_div_rem<"));
+    assert!(!narrow.contains("u128_mul_guarantee_verify") && !narrow.contains("u256_safe_divmod"));
+    for disabled in ["upcast", "bounded_int_mul"] {
+        OptimizationTarget::from_allowed(|name| name != disabled).install(&mut db);
+        let wide = compile(&db, src);
+        assert!(wide.contains("u128_mul_guarantee_verify") && wide.contains("u256_safe_divmod"));
+    }
+    OptimizationTarget::SIERRA.install(&mut db);
+    for wider in [
+        src.replace("y:u64", "y:u128"),
+        src.replace("let a:u256=x.into()", "let a=u256{low:x.into(),high:1}"),
+    ] {
+        let wide = compile(&db, &wider);
+        assert!(wide.contains("u128_mul_guarantee_verify") && wide.contains("u256_safe_divmod"));
+    }
+    assert_eq!(compile(&db, src), narrow);
+}

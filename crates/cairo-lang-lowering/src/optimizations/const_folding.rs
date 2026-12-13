@@ -179,7 +179,12 @@ pub fn const_folding<'db>(
         for (pos, stmt) in block.statements.iter_mut().enumerate() {
             ctx.visit_statement(stmt);
             let Statement::Call(call) = stmt else { continue };
-            if call.outputs.len() == 2
+            if let Some(mut body) = ctx.inline_mixed_product(call) {
+                for op in &mut body {
+                    ctx.visit_statement(op);
+                }
+                edits.push((pos, Edit::Replace(body)));
+            } else if call.outputs.len() == 2
                 && let Some(casts) = ctx.specialize_divisor(call)
             {
                 edits.push((pos, Edit::After(casts)));
@@ -932,8 +937,8 @@ impl<'db, 'mt> ConstFoldingContext<'db, 'mt> {
             return None;
         }
 
-        // Parameter representations form a separate family of specializations.
-        // Never combine a flattened constant layout with positional range facts.
+        // Typed layouts are final. No positional facts can be attached to
+        // an already flattened call.
         if parameters::has_widen(self.db, called_function) {
             return None;
         }
@@ -961,6 +966,8 @@ impl<'db, 'mt> ConstFoldingContext<'db, 'mt> {
         mut called_function: ConcreteFunctionWithBodyId<'db>,
         recursive: bool,
     ) -> Option<Statement<'db>> {
+        let fresh = !recursive
+            && matches!(called_function.long(self.db), ConcreteFunctionWithBodyLongId::Semantic(_));
         // If we are specializing a recursive call, use only subset of the caller.
         let self_specializition = if let ConcreteFunctionWithBodyLongId::Specialized(specialized) =
             self.caller_function.long(self.db)
@@ -1043,6 +1050,14 @@ impl<'db, 'mt> ConstFoldingContext<'db, 'mt> {
             return None;
         }
 
+        let specialized_func_id = if fresh
+            && let Some((variant, inputs)) = self.refine_product(specialized_func_id, &new_args)
+        {
+            new_args = inputs;
+            variant
+        } else {
+            specialized_func_id
+        };
         Some(Statement::Call(StatementCall {
             function: specialized_func_id.function_id(self.db).unwrap(),
             inputs: new_args,

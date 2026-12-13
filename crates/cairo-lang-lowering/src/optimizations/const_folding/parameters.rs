@@ -1,5 +1,6 @@
 //! Transport runtime unsigned witnesses across non-inlined calls. The variant
 //! key depends on core types, never on particular values or caller variable IDs.
+use cairo_lang_semantic::items::constant::ConstValue;
 use cairo_lang_semantic::items::structure::StructSemantic;
 use cairo_lang_semantic::{ConcreteTypeId, TypeLongId};
 use cairo_lang_utils::Intern;
@@ -9,8 +10,13 @@ use salsa::Database;
 use super::ConstFoldingContext;
 use crate::db::{LoweringGroup, allow_parameter_specialization};
 use crate::ids::{ConcreteFunctionWithBodyId, ConcreteFunctionWithBodyLongId, SpecializedFunction};
+use crate::inline::Mapper;
 use crate::specialization::SpecializationArg;
-use crate::{LoweringStage, Statement, StatementCall, VarUsage, VariableId};
+use crate::utils::RebuilderEx;
+use crate::{
+    BlockEnd, BlockId, DependencyType, LoweringStage, Statement, StatementCall, VarUsage,
+    VariableId,
+};
 
 // Bound work on shared DAGs, where recursively expanding the same value
 // multiple times could otherwise create an exponential parameter list.
@@ -87,6 +93,157 @@ impl<'db> ConstFoldingContext<'db, '_> {
             return None;
         }
         Some((SpecializationArg::Widen(var.ty), src))
+    }
+
+    /// Refine a profitable constant layout before committing it. A zero
+    /// component and a widened operand can eliminate different proofs in
+    /// the same callee. Visit one level of product fields in ABI order.
+    /// A constant consumes no input, an ordinary input consumes exactly
+    /// one, and the narrower SSA value replaces that same input slot.
+    pub(super) fn refine_product(
+        &self,
+        incumbent: ConcreteFunctionWithBodyId<'db>,
+        inputs: &[VarUsage<'db>],
+    ) -> Option<(ConcreteFunctionWithBodyId<'db>, Vec<VarUsage<'db>>)> {
+        let db = self.db;
+        if self.widened_from.is_empty()
+            || inputs.len() > PRODUCT_BUDGET
+            || !inputs.iter().any(|v| self.widened_from.contains_key(&v.var_id))
+            || !db.optimizations().parameter_ranges()
+            || !crate::optimizations::OptimizationTarget::get(db).upcast
+        {
+            return None;
+        }
+        let ConcreteFunctionWithBodyLongId::Specialized(id) = incumbent.long(db) else {
+            return None;
+        };
+        let layout = id.long(db);
+        use SpecializationArg::{NotSpecialized, Struct};
+        if layout.args.len() > PRODUCT_BUDGET || !layout.args.iter().any(|a| matches!(a, Struct(_)))
+        {
+            return None;
+        }
+        let mut budget = PRODUCT_BUDGET;
+        let mut args = Vec::with_capacity(layout.args.len());
+        let mut narrow = inputs.to_vec();
+        let mut slots = narrow.iter_mut();
+        let mut changed = false;
+        for arg in &layout.args {
+            let fields = match arg {
+                NotSpecialized => {
+                    slots.next()?;
+                    args.push(NotSpecialized);
+                    continue;
+                }
+                Struct(fields) => fields,
+                _ => return None,
+            };
+            budget = budget.checked_sub(fields.len())?;
+            let mut modes = Vec::with_capacity(fields.len());
+            for field in fields {
+                let mode = match field {
+                    SpecializationArg::Const { value, boxed: false } => {
+                        let ConstValue::Int(v, _) = value.long(db) else { return None };
+                        if !v.is_zero() {
+                            return None;
+                        }
+                        field.clone()
+                    }
+                    NotSpecialized => {
+                        let slot = slots.next()?;
+                        if let Some((mode, source)) = self.witness(*slot) {
+                            *slot = source;
+                            changed = true;
+                            mode
+                        } else {
+                            NotSpecialized
+                        }
+                    }
+                    _ => return None,
+                };
+                modes.push(mode);
+            }
+            args.push(Struct(modes));
+        }
+        let base = layout.base;
+        if !changed
+            || slots.next().is_some()
+            || db
+                .concrete_in_cycle(base, DependencyType::Call, LoweringStage::PreOptimizations)
+                .ok()?
+            || !allow_parameter_specialization(db)
+        {
+            return None;
+        }
+        let id = SpecializedFunction { base, args, narrow_result: false }.intern(db);
+        let variant = ConcreteFunctionWithBodyLongId::Specialized(id).intern(db);
+        if !profitable(db, variant)?
+            || db.estimate_size(variant).ok()? >= db.estimate_size(incumbent).ok()?
+        {
+            return None;
+        }
+        let body = db.lowered_body(variant, LoweringStage::PostBaseline).ok()?;
+        body.parameters
+            .iter()
+            .map(|&p| body.variables[p].ty)
+            .eq(narrow.iter().map(|src| self.variables[src.var_id].ty))
+            .then_some((variant, narrow))
+    }
+
+    /// A specialization first discovered after general inlining can now
+    /// be a single constructor block. Rebuild that block once in place
+    /// to expose the result's component facts to downstream operations.
+    pub(super) fn inline_mixed_product(
+        &mut self,
+        call: &StatementCall<'db>,
+    ) -> Option<Vec<Statement<'db>>> {
+        let &[output] = call.outputs.as_slice() else { return None };
+        if self.products.is_empty() || call.with_coupon || call.is_specialization_base_call {
+            return None;
+        }
+        let db = self.db;
+        let function = call.function.body(db).ok()??;
+        let ConcreteFunctionWithBodyLongId::Specialized(id) = function.long(db) else {
+            return None;
+        };
+        if !id.long(db).args.iter().any(|arg| {
+            matches!(arg, SpecializationArg::Struct(fields)
+            if fields.iter().any(carries_witness) &&
+            fields.iter().any(|a| matches!(a, SpecializationArg::Const{..})))
+        }) || !db.priv_should_inline(function).ok()?
+        {
+            return None;
+        }
+        let lowered = db.lowered_body(function, LoweringStage::PostBaseline).ok()?;
+        if lowered.blocks.len() != 1
+            || !lowered
+                .parameters
+                .iter()
+                .map(|&p| lowered.variables[p].ty)
+                .eq(call.inputs.iter().map(|v| self.variables[v.var_id].ty))
+        {
+            return None;
+        }
+        let block = &lowered.blocks[BlockId::root()];
+        let BlockEnd::Return(values, _) = &block.end else { return None };
+        let [value] = values.as_slice() else { return None };
+        let Statement::StructConstruct(last) = block.statements.last()? else { return None };
+        // Cap duplication even when a custom cost estimator favors this body.
+        const MAX_STATEMENTS: usize = 16;
+        if value.var_id != last.output
+            || lowered.variables[value.var_id].ty != self.variables[output].ty
+            || block.statements.len() > MAX_STATEMENTS
+        {
+            return None;
+        }
+        // In SSA the last constructor's result cannot be used by any
+        // earlier instruction. All other definitions are fresh as usual.
+        let mut mapper = Mapper::new(db, self.variables, lowered, call.clone(), 0);
+        let mut code: Vec<_> =
+            block.statements.iter().map(|s| mapper.rebuild_statement(s)).collect();
+        let Statement::StructConstruct(result) = code.last_mut()? else { unreachable!() };
+        result.output = output;
+        Some(code)
     }
 
     /// Use the same depth-first order as the specialized signature and
