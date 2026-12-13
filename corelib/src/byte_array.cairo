@@ -845,17 +845,148 @@ impl ByteSpanPartialEq of PartialEq<ByteSpan> {
             }
             return equal_words(*lhs, *rhs);
         }
-        let mut lhs_iter = (*lhs).into_iter();
-        let mut rhs_iter = (*rhs).into_iter();
-        loop {
-            match lhs_iter.next() {
-                Some(lhs_byte) => if Some(lhs_byte) != rhs_iter.next() {
-                    break false;
-                },
-                None => { break true; },
-            }
+        // Orient the comparison so a left shift by at most 15 bytes
+        // puts the source on the target's word boundaries. A difference
+        // of 16..30 uses the other direction and a leading zero word.
+        let (later, earlier, distance) = if let Some(d) =
+            helpers::index_checked_sub(lhs.first_char_start_offset, rhs.first_char_start_offset) {
+            (*lhs, *rhs, d)
+        } else {
+            let Some(d) = helpers::index_checked_sub(
+                rhs.first_char_start_offset, lhs.first_char_start_offset,
+            ) else {
+                return false;
+            };
+            (*rhs, *lhs, d)
+        };
+        // With equal visible lengths the earlier start also fits
+        // in the remainder if the later one does.
+        if later.data.is_empty() {
+            return equal_tails(later, earlier);
+        }
+        let d: usize = upcast(distance);
+        if d <= 15 {
+            equal_misaligned(later, earlier, d, true)
+        } else {
+            equal_misaligned(earlier, later, 31 - d, false)
         }
     }
+}
+
+#[inline(always)]
+fn equal_tails(lhs: ByteSpan, rhs: ByteSpan) -> bool {
+    let Some(len) = helpers::index_checked_sub(
+        lhs.remainder_len, lhs.first_char_start_offset,
+    ) else {
+        return false;
+    };
+    equal_suffix(lhs.remainder_word, rhs.remainder_word, upcast(len))
+}
+
+const POW_2_120: felt252 = 0x1000000000000000000000000000000;
+const POW_2_248: felt252 = POW_2_120 * POW_2_128;
+
+/// Keep the low len bytes and zero-pad on the right to 31 bytes.
+/// The low limb of each product drops any unwanted prefix. Both
+/// multiplications fit in 248 bits, including for a noncanonical input.
+#[inline(never)]
+fn padded_word(data: felt252, len: Bytes31Index) -> felt252 {
+    let Some(n) = helpers::index_non_zero(len) else {
+        return 0;
+    };
+    let p: u256 = data.into();
+    let lo: felt252 = p.low.into();
+    let (limb, shift, carry) = match helpers::chunk_index(upcast(n)) {
+        Ok(i) => (lo, Into::<u128, felt252>::into(one_shift_left_bytes_u128(15 - upcast(i))), 0),
+        Err(i) => {
+            let factor: felt252 = one_shift_left_bytes_u128(14 - upcast(i)).into();
+            (Into::<u128, felt252>::into(p.high), factor * 256, lo * factor)
+        },
+    };
+    let part: u256 = (limb * shift).into();
+    Into::<u128, felt252>::into(part.low) * POW_2_120 + carry
+}
+
+/// Read full words, then the padded tail once, then zeros.
+#[inline(never)]
+fn pop_padded_word(ref words: Span<bytes31>, ref tail: felt252) -> felt252 {
+    if let Some(word) = words.pop_front() {
+        return (*word).into();
+    }
+    let last = tail;
+    tail = 0;
+    last
+}
+
+/// Split word * 256^d at 31 bytes for 1 <= d <= 15. The high limb of
+/// word has 15 bytes. Scaling that limb by 256^(d+1) fits in 248 bits
+/// and moves the leading d bytes above bit 127. Subtract their weight
+/// in the field. The exact difference is below 2^248, even if the
+/// two terms independently wrap.
+#[inline(never)]
+fn shift_word(word: felt252, scale: felt252) -> U256Split {
+    let parts: u256 = word.into();
+    let high: felt252 = parts.high.into();
+    let shifted: u256 = (high * scale * 256).into();
+    let top: felt252 = shifted.high.into();
+    U256Split { high: top, low: word * scale - top * POW_2_248 }
+}
+
+/// Both inputs fit in 31 bytes, so a + 2^248 - b fits in 249 bits.
+/// Its low 31-k bytes vanish exactly when those bytes match.
+#[inline(never)]
+fn equal_visible_word(a: felt252, b: felt252, k: Bytes31Index) -> bool {
+    let Some(n) = helpers::index_non_zero(k) else {
+        return a == b;
+    };
+    padded_word(a + POW_2_248 - b, upcast(helpers::complement_to_31(n))) == 0
+}
+
+/// With preload, the source starts d bytes later in its first word.
+/// Otherwise the target starts 31-d bytes later. In either case the
+/// first comparison ignores precisely the target's hidden prefix.
+/// Checked lengths agree, so both streams end at the same padded byte.
+#[inline(never)]
+fn equal_misaligned(mut source: ByteSpan, mut target: ByteSpan, d: usize, preload: bool) -> bool {
+    let scale: felt252 = one_shift_left_bytes_u128(d).into();
+    let mut tail = padded_word(source.remainder_word, source.remainder_len);
+    let mut carry = if preload {
+        let next = pop_padded_word(ref source.data, ref tail);
+        shift_word(next, scale).low
+    } else {
+        0
+    };
+    let word = pop_padded_word(ref source.data, ref tail);
+    let shifted = shift_word(word, scale);
+    let first = carry + shifted.high;
+    let Some(other) = target.data.pop_front() else {
+        if target.remainder_len == 0 {
+            return true;
+        }
+        return equal_visible_word(
+            first,
+            padded_word(target.remainder_word, target.remainder_len),
+            target.first_char_start_offset,
+        );
+    };
+    if !equal_visible_word(first, (*other).into(), target.first_char_start_offset) {
+        return false;
+    }
+    carry = shifted.low;
+    while let Some(other) = target.data.pop_front() {
+        let word = pop_padded_word(ref source.data, ref tail);
+        let shifted = shift_word(word, scale);
+        if carry + shifted.high != Into::<bytes31, felt252>::into(*other) {
+            return false;
+        }
+        carry = shifted.low;
+    }
+    if target.remainder_len == 0 {
+        return true;
+    }
+    let word = pop_padded_word(ref source.data, ref tail);
+    let shifted = shift_word(word, scale);
+    carry + shifted.high == padded_word(target.remainder_word, target.remainder_len)
 }
 
 /// Compare the visible low bytes, ignoring bytes outside either view.
@@ -895,17 +1026,12 @@ fn equal_final(
 fn equal_shifted(mut lhs: ByteSpan, mut rhs: ByteSpan, offset: BoundedInt<1, 30>) -> bool {
     let Some(first) = lhs.data.pop_front() else {
         // The start offset lies inside the final partial word.
-        let Some(len) = helpers::index_checked_sub(
-            lhs.remainder_len, lhs.first_char_start_offset,
-        ) else {
-            return false;
-        };
-        return equal_suffix(lhs.remainder_word, rhs.remainder_word, upcast(len));
+        return equal_tails(lhs, rhs);
     };
     let Some(second) = rhs.data.pop_front() else {
         return false;
     };
-    if !equal_suffix((*first).into(), (*second).into(), upcast(helpers::complement_to_31(offset))) {
+    if !equal_visible_word((*first).into(), (*second).into(), upcast(offset)) {
         return false;
     }
     equal_words(lhs, rhs)
