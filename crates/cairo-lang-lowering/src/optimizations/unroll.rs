@@ -13,11 +13,16 @@ use salsa::Database;
 
 use super::config::{LoopMetering, Optimizations};
 use crate::db::LoweringGroup;
-use crate::ids::{ConcreteFunctionWithBodyId, FunctionId, FunctionLongId, SemanticFunctionIdEx};
+use crate::ids::{
+    ConcreteFunctionWithBodyId, ConcreteFunctionWithBodyLongId, FunctionId, FunctionLongId,
+    SemanticFunctionIdEx,
+};
 use crate::utils::{Rebuilder, RebuilderEx};
 use crate::{
     BlockEnd, BlockId, Lowered, MatchInfo, Statement, StatementCall, VariableArena, VariableId,
 };
+
+mod known_tail;
 
 struct Iteration<'a, 'db> {
     arena: &'a mut VariableArena<'db>,
@@ -165,7 +170,14 @@ pub(super) fn pair<'db>(
     f: ConcreteFunctionWithBodyId<'db>,
     lowered: &mut Lowered<'db>,
 ) {
-    if !super::loop_invariant::is_loop(db, f) || lowered.blocks.len() > 32 {
+    // Apply the same tail cost policy to a specialized loop entry as to
+    // its target. Otherwise late duplication on the base alone can
+    // incorrectly reward a second copy for the constant first iteration.
+    let base = match f.long(db) {
+        ConcreteFunctionWithBodyLongId::Specialized(id) => id.long(db).base,
+        _ => f,
+    };
+    if !super::loop_invariant::is_loop(db, base) || lowered.blocks.len() > 32 {
         return;
     }
     let calls = storage_calls(db);
@@ -173,6 +185,12 @@ pub(super) fn pair<'db>(
         matches!(&b.end,
         BlockEnd::Match{info:MatchInfo::Extern(m)} if calls.contains(&m.function))
     });
+    if !storage && known_tail::split(db, lowered, base) {
+        return;
+    }
+    if f != base {
+        return;
+    }
     // Splitting duplicates just the terminal call. Preserve the stricter
     // whole-body duplication limit for storage loops.
     if !storage || lowered.blocks.len() <= 20 {

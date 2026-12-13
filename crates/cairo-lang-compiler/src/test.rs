@@ -1231,3 +1231,54 @@ fn signed_linear_witness_is_valid_only_after_success() {
     assert_eq!(checks("(x-y)+z"), [true, true]);
     assert_eq!(checks("let q=if p {x-y} else {z}; q+y"), [true, true]);
 }
+
+#[test]
+fn thread_known_loop_variant_only_for_unmodified_payload() {
+    use cairo_lang_lowering::LoweringStage;
+    use cairo_lang_lowering::db::LoweringGroup;
+    use cairo_lang_lowering::optimizations::validate::validate;
+    use cairo_lang_sierra_generator::db::SierraGenGroup;
+
+    let db = RootDatabase::builder().detect_corelib().build().unwrap();
+    let compile = |src: &str| {
+        let id = setup_test_crate(&db, src);
+        let program =
+            crate::compile_prepared_db_program(&db, vec![id], Default::default()).unwrap();
+        for function in &program.funcs {
+            if let Some(body) = db.lookup_sierra_function(&function.id).body(&db).unwrap() {
+                validate(db.lowered_body(body, LoweringStage::Final).unwrap()).unwrap();
+            }
+        }
+        crate::replace_sierra_ids_in_program(&db, &program).to_string()
+    };
+    let source = indoc! {"
+        #[inline(never)]
+        fn read(ref input: Span<u16>) -> Option<u16> {
+            Some(*input.pop_front()?)
+        }
+        #[inline(always)]
+        fn pick(ref first: Span<u16>, ref second: Span<u16>) -> Option<u16> {
+            if let Some(value) = read(ref first) {
+                return Some(value);
+            }
+            read(ref second)
+        }
+        pub fn consume(mut first: Span<u16>, mut second: Span<u16>, mut total: u64) -> u64 {
+            while let Some(value) = pick(ref first, ref second) {
+                total += value.into();
+            };
+            total
+        }
+    "};
+    let threaded = compile(source);
+    let changed = compile(&source.replace("return Some(value)", "return Some(value + 1)"));
+    // The shared checked accumulator has two static sites after splitting.
+    // Each path must execute only its own check and retain the fallback.
+    assert_eq!(threaded.matches("\nu64_overflowing_add(").count(), 2);
+    assert_eq!(changed.matches("\nu64_overflowing_add(").count(), 1);
+    assert!(changed.contains("\nbounded_int_trim_max<u16>("));
+    assert!(!threaded.contains("\nbounded_int_trim_max<u16>("));
+    for text in [threaded, changed] {
+        assert_eq!(text.matches("\nwithdraw_gas(").count(), 1);
+    }
+}

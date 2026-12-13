@@ -53,7 +53,7 @@ pub fn get_inline_diagnostics<'db>(
 }
 
 /// Default weight budget for inlining small functions, based on profiling sample contracts.
-const DEFAULT_INLINE_SMALL_FUNCTIONS_THRESHOLD: usize = 120;
+pub(crate) const DEFAULT_INLINE_SMALL_FUNCTIONS_THRESHOLD: usize = 120;
 
 /// Query implementation of [LoweringGroup::priv_should_inline].
 #[salsa::tracked(returns(copy))]

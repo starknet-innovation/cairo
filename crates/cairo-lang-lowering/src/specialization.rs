@@ -371,7 +371,41 @@ pub fn priv_should_specialize<'db>(
         panic!("Expected a specialized function");
     };
 
-    // The heuristic is that the size is 8/10*orig_size > specialized_size of the original size.
-    Ok(db.estimate_size(specialized.long(db).base)?.saturating_mul(8)
-        > db.estimate_size(function_id)?.saturating_mul(10))
+    let base = specialized.long(db).base;
+    let original = db.estimate_size(base)?;
+    let candidate = db.estimate_size(function_id)?;
+    if original.saturating_mul(8) <= candidate.saturating_mul(10) {
+        return Ok(false);
+    }
+    // A split tail can make the first constant iteration look relatively
+    // cheap while still retaining the entire dynamic loop. Do not add a
+    // large entry-only copy with multiple direct transfers back to it.
+    if candidate >= crate::inline::DEFAULT_INLINE_SMALL_FUNCTIONS_THRESHOLD as isize
+        && matches!(
+            base.long(db),
+            ids::ConcreteFunctionWithBodyLongId::Generated(ids::GeneratedFunction {
+                key: ids::GeneratedFunctionKey::Loop(_),
+                ..
+            })
+        )
+    {
+        let body = db.lowered_body(function_id, LoweringStage::Final)?;
+        let mut exits = 0;
+        for (_, b) in body.blocks.iter() {
+            for stmt in &b.statements {
+                let Statement::Call(call) = stmt else { continue };
+                let target = call.function.body(db)?;
+                if target == Some(function_id) {
+                    return Ok(true);
+                }
+                if target == Some(base) {
+                    exits += 1;
+                }
+            }
+        }
+        if exits >= 2 {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
