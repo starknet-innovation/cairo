@@ -1531,3 +1531,51 @@ fn reuse_only_total_integer_operations_with_matching_inputs() {
     // result must still retain the signed overflow check.
     assert_eq!(count("let _=x*y+u*v; (x,y)", "bounded_int_trim_max"), 1);
 }
+
+#[test]
+fn normalize_only_existing_certified_subtotals() {
+    use cairo_lang_lowering::optimizations::OptimizationTarget;
+    use cairo_lang_sierra::program::Statement;
+
+    use crate::compile_prepared_db_program;
+    let mut db = RootDatabase::builder().detect_corelib().build().unwrap();
+    let counts = |db: &RootDatabase, src: &str| {
+        let id = setup_test_crate(db, src);
+        let p = compile_prepared_db_program(db, vec![id], Default::default()).unwrap();
+        [
+            "i128_overflowing_add_impl",
+            "i128_overflowing_sub_impl",
+            "bounded_int_mul",
+            "bounded_int_sub",
+        ]
+        .map(|op| {
+            p.libfunc_declarations
+                .iter()
+                .filter(|d| d.long_id.generic_id.0.as_str() == op)
+                .map(|d| {
+                    p.statements
+                        .iter()
+                        .filter(|s| matches!(s,Statement::Invocation(c) if c.libfunc_id==d.id))
+                        .count()
+                })
+                .sum::<usize>()
+        })
+    };
+    let src = "pub fn post(b:i128,x:u8)->i128{
+        let a:i128=x.into(); b+256-a+256-a+256-a+256
+    }";
+    assert_eq!(counts(&db, src), [1, 0, 1, 1]);
+    let distinct = src.replace("x:u8", "x:u8,y:u8,z:u8").replace(
+        "b+256-a+256-a+256-a",
+        "let d:i128=y.into();let e:i128=z.into();b+256-d+256-e+256-a",
+    );
+    assert_eq!(counts(&db, &distinct), [1, 0, 0, 3]);
+    let unsafe_prefix = src.replace("b+256-a+256-a+256-a+256", "b+254-a+256");
+    assert_eq!(counts(&db, &unsafe_prefix), [2, 1, 0, 0]);
+    for disabled in ["const_as_immediate", "bounded_int_mul"] {
+        OptimizationTarget::from_allowed(|name| name != disabled).install(&mut db);
+        assert_eq!(counts(&db, src), [1, 0, 0, 3]);
+    }
+    OptimizationTarget::SIERRA.install(&mut db);
+    assert_eq!(counts(&db, src), [1, 0, 1, 1]);
+}

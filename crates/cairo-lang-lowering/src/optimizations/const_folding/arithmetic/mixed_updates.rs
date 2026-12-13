@@ -18,6 +18,9 @@ use crate::optimizations::validate::validate;
 use crate::reorganize_blocks::reorganize_blocks;
 use crate::{BlockEnd, BlockId, Lowered, MatchExternInfo, VarUsage};
 
+#[path = "subtotal.rs"]
+mod subtotal;
+
 struct Movement<'db> {
     block: BlockId,
     base: VarUsage<'db>,
@@ -113,8 +116,6 @@ fn emit<'db>(
     let site = (last.block, end.location);
     let dest = lowered.variables[first.base.var_id].ty;
     let mut range = first.amount.range;
-    let mut ty = first.amount.ty;
-    let mut sum = first.amount.emit(db, lowered, site);
     let mut peak = range.lo;
     if first.op != last.op || !limit.includes(range) {
         return None;
@@ -140,17 +141,30 @@ fn emit<'db>(
         let op = if same { Operation::Add } else { Operation::Sub };
         range = range.plan(op, m.amount.range, limit, target)?;
         peak = peak.max(range.lo);
-        let result = bounded_int_ty(db, range.lo.into(), range.hi.into());
-        let (helper, name) = names(op);
-        let args = [ty, m.amount.ty].map(GenericArgumentId::Type).to_vec();
-        let function = bounded_function(db, helper, name, args, &[("Result", result)])?;
-        let rhs = m.amount.emit(db, lowered, site);
-        sum = wide::call(db, lowered, site, function, vec![sum, rhs], result);
-        ty = result;
     }
     if range.lo != peak {
         return None;
     }
+    // Keep the source-order proof independent of subtotal selection.
+    let (ty, sum) = if let Some(plan) = subtotal::cheaper(db, xs, limit, range) {
+        plan.emit(db, lowered, site)
+    } else {
+        let mut ty = first.amount.ty;
+        let mut sum = first.amount.emit(db, lowered, site);
+        let mut interval = first.amount.range;
+        for m in &xs[1..] {
+            let op = if m.op == last.op { Operation::Add } else { Operation::Sub };
+            interval = interval.plan(op, m.amount.range, limit, target)?;
+            let result = bounded_int_ty(db, interval.lo.into(), interval.hi.into());
+            let (helper, name) = names(op);
+            let args = [ty, m.amount.ty].map(GenericArgumentId::Type).to_vec();
+            let function = bounded_function(db, helper, name, args, &[("Result", result)])?;
+            let rhs = m.amount.emit(db, lowered, site);
+            sum = wide::call(db, lowered, site, function, vec![sum, rhs], result);
+            ty = result;
+        }
+        (ty, sum)
+    };
     let args = [ty, dest].map(GenericArgumentId::Type).to_vec();
     let cast = db.core_info().upcast_fn.concretize(db, args).lowered(db);
     let total = wide::call(db, lowered, site, cast, vec![sum], dest);
