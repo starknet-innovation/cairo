@@ -15,7 +15,7 @@ use cairo_lang_runnable_utils::builder::RunnableBuilder;
 use cairo_lang_semantic::db::{PluginSuiteInput, init_semantic_group};
 use cairo_lang_semantic::inline_macros::get_default_plugin_suite;
 use cairo_lang_semantic::plugin::PluginSuite;
-use cairo_lang_sierra_generator::db::init_sierra_gen_group;
+use cairo_lang_sierra_generator::db::{init_sierra_gen_group, set_cost_comparison};
 use cairo_lang_sierra_generator::program_generator::get_dummy_program_for_size_estimation;
 use cairo_lang_utils::CloneableDatabase;
 use salsa::Database;
@@ -87,6 +87,7 @@ impl RootDatabase {
         init_defs_group(&mut res);
         init_semantic_group(&mut res);
         init_sierra_gen_group(&mut res);
+        set_cost_comparison(&mut res, Some(cairo_lang_runnable_utils::cost::prefer_candidate));
 
         res.set_default_plugins_from_suite(default_plugin_suite);
 

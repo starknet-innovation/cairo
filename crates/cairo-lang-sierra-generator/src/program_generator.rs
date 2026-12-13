@@ -312,7 +312,7 @@ struct AssembledProgram<'db> {
 /// Returns the program and the locations of the statements in the program.
 fn assemble_program<'db>(
     db: &dyn Database,
-    functions: Vec<&'db pre_sierra::Function<'db>>,
+    functions: Vec<&pre_sierra::Function<'db>>,
     statements: Vec<pre_sierra::StatementWithLocation<'db>>,
 ) -> AssembledProgram<'db> {
     let label_replacer = LabelReplacer::from_statements(&statements);
@@ -354,6 +354,15 @@ fn assemble_program<'db>(
         funcs,
     };
     AssembledProgram { program, statements_locations, functions_info }
+}
+
+/// Assemble a closed function with its real labels, return types and stores.
+/// This path does not call the Salsa query for the function being generated.
+pub(crate) fn single_function_program<'db>(
+    db: &dyn Database,
+    f: &pre_sierra::Function<'db>,
+) -> Program {
+    assemble_program(db, vec![f], f.body.clone()).program
 }
 
 /// Tries extracting a ConcreteFunctionWithBodyId from a pre-Sierra statement.

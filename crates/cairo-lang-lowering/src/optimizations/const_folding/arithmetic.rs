@@ -1,5 +1,6 @@
 //! Recover actual typed operands for checked arithmetic. An analysis fact alone
 //! does not authorize a narrower Sierra signature.
+pub mod affine;
 mod merge;
 mod refine;
 
@@ -20,6 +21,14 @@ use crate::{
     BlockEnd, MatchExternInfo, Statement, StatementCall, StatementConst, VarUsage, Variable,
     VariableId,
 };
+
+fn names(op: Operation) -> (&'static str, &'static str) {
+    match op {
+        Operation::Add => ("AddHelper", "bounded_int_add"),
+        Operation::Sub => ("SubHelper", "bounded_int_sub"),
+        Operation::Mul => ("MulHelper", "bounded_int_mul"),
+    }
+}
 
 /// Supply the exact associated types for a single use of an existing core
 /// libfunc. Sierra independently derives the result types from the operands.
@@ -205,11 +214,7 @@ impl<'db> ConstFoldingContext<'db, '_> {
     ) -> Option<()> {
         let db = self.db;
         let ty = self.variables[output].ty;
-        let (helper, name) = match op {
-            Operation::Add => ("AddHelper", "bounded_int_add"),
-            Operation::Sub => ("SubHelper", "bounded_int_sub"),
-            Operation::Mul => ("MulHelper", "bounded_int_mul"),
-        };
+        let (helper, name) = names(op);
         let mut a = self.operand(lhs)?;
         let mut b = self.operand(rhs)?;
         // Sierra accepts an immediate only in the second position. SSA operands

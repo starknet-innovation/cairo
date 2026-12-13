@@ -5,6 +5,7 @@ mod test;
 use cairo_lang_diagnostics::Maybe;
 use cairo_lang_lowering::db::LoweringGroup;
 use cairo_lang_lowering::ids::ConcreteFunctionWithBodyId;
+use cairo_lang_lowering::optimizations::const_folding::affine_candidate;
 use cairo_lang_lowering::{self as lowering, Lowered, LoweringStage};
 use cairo_lang_sierra::extensions::lib_func::SierraApChange;
 use cairo_lang_sierra::ids::ConcreteLibfuncId;
@@ -56,7 +57,36 @@ pub fn priv_function_with_body_sierra_data<'db>(
         lowered_function,
         analyze_ap_changes_result,
     );
+    let function = match function {
+        Ok(original) if matches!(ap_change, SierraApChange::Known { .. }) => {
+            Ok(select_alternative(db, function_id, lowered_function, &original).unwrap_or(original))
+        }
+        other => other,
+    };
     Ok(SierraFunctionWithBodyData { ap_change, function })
+}
+
+/// Cost alternatives only after final lowering. Recompute locals, stores
+/// and AP tracking independently. Neither function may contain dummy callees.
+fn select_alternative<'db>(
+    db: &'db dyn Database,
+    id: ConcreteFunctionWithBodyId<'db>,
+    lowered: &Lowered<'db>,
+    original: &pre_sierra::Function<'db>,
+) -> Option<pre_sierra::Function<'db>> {
+    use crate::program_generator::{single_function_program, try_get_function_with_body_id};
+    let candidate = affine_candidate(db, id, lowered)?;
+    let compare = crate::db::cost_comparison(db)?;
+    if original.body.iter().any(|stmt| try_get_function_with_body_id(db, stmt).is_some()) {
+        return None;
+    }
+    let analysis = analyze_ap_changes(db, &candidate).ok()?;
+    if !analysis.known_ap_change {
+        return None;
+    }
+    let replacement = get_function_ap_change_and_code(db, id, &candidate, analysis).ok()?;
+    compare(single_function_program(db, original), single_function_program(db, &replacement))
+        .then_some(replacement)
 }
 
 fn get_function_ap_change_and_code<'db>(

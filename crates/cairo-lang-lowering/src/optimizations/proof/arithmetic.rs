@@ -49,7 +49,7 @@ fn exact_product(x: u128, y: u128, value: u128) -> bool {
 /// Recheck the exact Sierra result signature independently of candidate generation.
 /// Subtraction is checked by reconstructing the endpoints with addition. Never
 /// validate on saturating or wrapping endpoints.
-fn valid(op: Operation, a: Interval, b: Interval, out: Interval, limit: u128) -> bool {
+pub(crate) fn valid(op: Operation, a: Interval, b: Interval, out: Interval, limit: u128) -> bool {
     if a.lo > a.hi
         || b.lo > b.hi
         || a.hi > limit

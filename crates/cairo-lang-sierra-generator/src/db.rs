@@ -59,6 +59,32 @@ pub trait ExternalConstPlugin: std::fmt::Debug + Send + Sync {
     ) -> Option<Maybe<ConstValueId<'db>>>;
 }
 
+/// A backend's comparison of two complete equivalent programs. This must be a
+/// deterministic function of the two arguments to be used by a Salsa query.
+pub type CostComparison =
+    fn(cairo_lang_sierra::program::Program, cairo_lang_sierra::program::Program) -> bool;
+
+#[salsa::input]
+struct ComparisonInput {
+    #[returns(ref)]
+    compare: Option<CostComparison>,
+}
+
+#[salsa::tracked(returns(copy))]
+fn comparison_input(db: &dyn Database) -> ComparisonInput {
+    ComparisonInput::new(db, None)
+}
+
+/// Set the backend for whole-function selection. Without a backend, emit
+/// the original function. Drop all database snapshots before changing this.
+pub fn set_cost_comparison(db: &mut dyn Database, compare: Option<CostComparison>) {
+    comparison_input(db).set_compare(db).to(compare);
+}
+
+pub(crate) fn cost_comparison(db: &dyn Database) -> Option<CostComparison> {
+    *comparison_input(db).compare(db)
+}
+
 /// The inputs of [`SierraGenGroup`], set through its `set_*` methods.
 #[salsa::input]
 pub struct SierraGenGroupInput {

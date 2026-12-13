@@ -1,4 +1,5 @@
 pub(super) mod arithmetic;
+pub use arithmetic::affine::affine_candidate;
 mod divisor;
 pub(super) mod guards;
 mod joins;
@@ -1823,6 +1824,8 @@ pub struct ConstFoldingLibfuncInfo<'db> {
     div_rem_fns: OrderedHashSet<ExternFunctionId<'db>>,
     /// The `bounded_int_add` libfunc.
     bounded_int_add: ExternFunctionId<'db>,
+    /// The `bounded_int_mul` libfunc.
+    bounded_int_mul: ExternFunctionId<'db>,
     /// The `bounded_int_sub` libfunc.
     bounded_int_sub: ExternFunctionId<'db>,
     /// The `bounded_int_constrain` libfunc.
@@ -1970,6 +1973,7 @@ impl<'db> ConstFoldingLibfuncInfo<'db> {
             isub_fns,
             wide_mul_fns,
             div_rem_fns,
+            bounded_int_mul: bounded_int_module.extern_function_id("bounded_int_mul"),
             bounded_int_add: bounded_int_module.extern_function_id("bounded_int_add"),
             bounded_int_sub: bounded_int_module.extern_function_id("bounded_int_sub"),
             bounded_int_constrain: bounded_int_module.extern_function_id("bounded_int_constrain"),

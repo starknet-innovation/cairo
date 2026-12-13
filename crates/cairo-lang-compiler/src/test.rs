@@ -87,3 +87,31 @@ fn can_collect_executables_from_macro_generated_modules() {
     let f_ids = executables.get("some").unwrap();
     assert_eq!(f_ids.len(), 1);
 }
+
+#[test]
+fn compare_closed_function_representations() {
+    use cairo_lang_runnable_utils::cost::{FunctionCost, prefer_candidate};
+    use cairo_lang_sierra::extensions::gas::CostTokenType::Step;
+    use cairo_lang_sierra_generator::db::set_cost_comparison;
+
+    use crate::compile_prepared_db_program;
+    let mut db = RootDatabase::builder().detect_corelib().build().unwrap();
+    let src = "pub fn stride(x:u8) -> u32 { let y:u32=x.into(); ((y+7)*5+3)*11+6 }";
+    let compile = |db: &RootDatabase| {
+        let id = setup_test_crate(db, src);
+        compile_prepared_db_program(db, vec![id], Default::default()).unwrap()
+    };
+    let chosen = compile(&db);
+    set_cost_comparison(&mut db, None);
+    let original = compile(&db);
+    assert_ne!(original, chosen);
+    assert!(prefer_candidate(original.clone(), chosen.clone()));
+    let old = FunctionCost::measure(original.clone()).unwrap();
+    let new = FunctionCost::measure(chosen.clone()).unwrap();
+    assert!(new.tokens[&Step] < old.tokens[&Step]);
+    assert!(new.words < old.words);
+    set_cost_comparison(&mut db, Some(|_, _| false));
+    assert_eq!(compile(&db), original);
+    set_cost_comparison(&mut db, Some(prefer_candidate));
+    assert_eq!(compile(&db), chosen);
+}
