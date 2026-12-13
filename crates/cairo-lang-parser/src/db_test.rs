@@ -136,3 +136,64 @@ fn reparse_reuses_canonical_root_node_id() {
         "canonical root node id must stay stable across a reparse"
     );
 }
+
+#[test]
+fn child_indices_count_preceding_equal_keys() {
+    use cairo_lang_syntax::node::SyntaxNodeId;
+    use cairo_lang_syntax::node::key_fields::key_fields_range;
+
+    let db = SimpleParserDatabase::default();
+    // Repeated keys occur before and after distinct names fill the inline slots.
+    let mut source = String::from("fn repeat() {}\n");
+    for i in 0..24 {
+        source.push_str(&format!("fn f{i}() {{}}\n"));
+    }
+    source.push_str("fn repeat() { let _x = 1; }\nfn f23() {}\nfn f23() {}\nfn repeat() {}\n");
+    source.push_str("struct Record { x: u32, y: u32, x: u32 }\n");
+    let root = db.parse_virtual(source).unwrap();
+    let mut largest_index = 0;
+    for parent in root.descendants(&db) {
+        let mut previous = Vec::new();
+        let mut offset = parent.offset(&db);
+        for child in parent.get_children(&db) {
+            let green = child.green_node(&db);
+            let fields = &green.children()[key_fields_range(green.kind)];
+            let key = (green.kind, fields);
+            let expected = previous.iter().filter(|&prev| *prev == key).count();
+            let SyntaxNodeId::Child { parent: owner, kind, key_fields, index } = child.raw_id(&db)
+            else {
+                panic!("A child must have a parent.");
+            };
+            assert_eq!(parent, *owner);
+            assert_eq!((*kind, key_fields.as_ref()), key);
+            assert_eq!(*index, expected);
+            assert_eq!(child.offset(&db), offset);
+            offset = offset.add_width(green.width(&db));
+            largest_index = largest_index.max(*index);
+            previous.push(key);
+        }
+    }
+    assert!(largest_index >= 2);
+}
+
+#[test]
+fn reparse_moves_equal_keys_between_inline_and_overflow_counts() {
+    fn edit(db: &mut SimpleParserDatabase, prefix: &str) -> Vec<String> {
+        let text = format!("{prefix}fn keep() {{}}\nfn keep() {{ let _x = 1; }}\n");
+        let file_id = Directory::Real("src".into()).file(db, "lib.cairo");
+        override_file_content!(db, file_id, Some(text.into()));
+        let file_id = Directory::Real("src".into()).file(db, "lib.cairo");
+        let file = db.file_module_syntax(file_id).unwrap();
+        let mut items = file.items(db).elements(db).rev();
+        let second = items.next().unwrap().as_syntax_node();
+        let first = items.next().unwrap().as_syntax_node();
+        assert_ne!(first, second);
+        assert_eq!(first.offset(db), cairo_lang_filesystem::span::TextOffset::from_str(prefix));
+        [first, second].iter().map(|node| format!("{node:?}")).collect()
+    }
+    let mut db = SimpleParserDatabase::default();
+    let ids = edit(&mut db, "");
+    let prefix = (0..20).map(|i| format!("fn before{i}() {{}}\n")).collect::<String>();
+    assert_eq!(edit(&mut db, &prefix), ids);
+    assert_eq!(edit(&mut db, ""), ids);
+}

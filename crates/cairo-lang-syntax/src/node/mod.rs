@@ -309,6 +309,38 @@ fn new_detached_root_node<'db>(
     new_syntax_node(db, green, offset, SyntaxNodeId::Root(file_id), kind)
 }
 
+type ChildKey<'a> = (SyntaxKind, &'a [GreenId<'a>]);
+
+/// Counts preceding siblings in source order. Most parents have only a few distinct
+/// keys, even on long lists of statements or separators. Keep those keys inline.
+/// Further keys use one table lookup instead of a scan of all previous declarations.
+#[derive(Default)]
+struct SiblingCounts<'a> {
+    inline: [Option<(ChildKey<'a>, usize)>; 8],
+    overflow: Option<UnorderedHashMap<ChildKey<'a>, usize>>,
+}
+
+impl<'a> SiblingCounts<'a> {
+    fn count_mut(&mut self, key: ChildKey<'a>) -> &mut usize {
+        // Slots fill in order and are never evicted. At the first empty slot, the
+        // key cannot appear later in the array or in the overflow table.
+        for slot in &mut self.inline {
+            let (candidate, count) = slot.get_or_insert((key, 0));
+            if *candidate == key {
+                return count;
+            }
+        }
+        self.overflow.get_or_insert_default().entry(key).or_default()
+    }
+
+    fn next_index(&mut self, key: ChildKey<'a>) -> usize {
+        let count = self.count_mut(key);
+        let index = *count;
+        *count += 1;
+        index
+    }
+}
+
 // Construction methods
 impl<'a> SyntaxNode<'a> {
     /// Creates **the canonical root** for a file's syntax tree. Must be called only from the
@@ -477,25 +509,17 @@ impl<'a> SyntaxNode<'a> {
         let mut offset = TextOffset::START;
         let self_green = self.green_node(db);
         let children = self_green.children();
-        let mut key_map = Vec::<(_, usize)>::with_capacity(children.len());
+        if children.is_empty() {
+            return;
+        }
+        let mut counts = SiblingCounts::default();
         for green_id in children {
             let green = green_id.long(db);
             let width = green.width(db);
             let kind = green.kind;
             let rng = key_fields::key_fields_range(kind);
             let key_fields: &'a [GreenId<'a>] = &green.children()[rng];
-            let index = key_map
-                .iter_mut()
-                .find(|(k, _v)| *k == (kind, key_fields))
-                .map(|(_k, v)| {
-                    let index = *v;
-                    *v += 1;
-                    index
-                })
-                .unwrap_or_else(|| {
-                    key_map.push(((kind, key_fields), 1));
-                    0
-                });
+            let index = counts.next_index((kind, key_fields));
             // Create the SyntaxNode view for the child.
             res.push(new_syntax_node(
                 db,
