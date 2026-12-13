@@ -1,6 +1,7 @@
 //! Handles the automatic addition of store_temp() and store_local() statements.
 
 mod known_stack;
+mod materialize;
 mod state;
 
 #[cfg(test)]
@@ -90,10 +91,16 @@ where
     }
     let mut state_opt = Some(VariablesState { variables, known_stack: Default::default() });
     // Go over the statements, restarting whenever we see a branch or a label.
-    for statement in statements {
+    let mut statements = statements.into_iter();
+    while let Some(statement) = statements.next() {
         let prev_len = handler.result.len();
         let location = statement.location;
-        state_opt = handler.handle_statement(state_opt, statement, get_libfunc_signature);
+        state_opt = handler.handle_statement(
+            state_opt,
+            statement,
+            statements.as_slice(),
+            get_libfunc_signature,
+        );
         for statement in &mut handler.result[prev_len..] {
             statement.set_location(location)
         }
@@ -137,6 +144,7 @@ impl<'db> AddStoreVariableStatements<'db> {
         &mut self,
         state_opt: Option<VariablesState>,
         statement: pre_sierra::StatementWithLocation<'db>,
+        following: &[pre_sierra::StatementWithLocation<'db>],
         get_libfunc_signature: &GetLibfuncSignature,
     ) -> Option<VariablesState>
     where
@@ -150,6 +158,24 @@ impl<'db> AddStoreVariableStatements<'db> {
 
                 let libfunc_long_id = self.db.lookup_concrete_lib_func(&invocation.libfunc_id);
                 let arg_states = match libfunc_long_id.generic_id.0.as_str() {
+                    DupLibfunc::STR_ID
+                        if self.share_constant(
+                            &state,
+                            invocation,
+                            following,
+                            get_libfunc_signature,
+                        ) =>
+                    {
+                        // Every leaf would materialize its own copy. Store the
+                        // constant once, then let SameAsParam alias that cell.
+                        vec![self.prepare_libfunc_argument(
+                            &mut state,
+                            &invocation.args[0],
+                            false,
+                            false,
+                            false,
+                        )]
+                    }
                     FunctionCallLibfunc::STR_ID | CouponCallLibfunc::STR_ID => {
                         // The arguments were already stored using `push_values`.
                         // Avoid calling `prepare_libfunc_arguments` as it might copy the

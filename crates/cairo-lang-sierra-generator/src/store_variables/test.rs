@@ -873,3 +873,45 @@ fn push_values_with_hole() {
         ]
     );
 }
+
+#[test]
+fn strict_constant_copies_share_one_stack_cell() {
+    let db = SierraGenDatabaseForTesting::default();
+    let s = |name, args: &[&str], outs: &[&str]| dummy_simple_statement(&db, name, args, outs);
+    let code = vec![
+        s("felt252_const", &[], &["1"]),
+        s("dup", &["1"], &["1", "2"]),
+        s("array_append", &["0", "2"], &["0"]),
+        s("dup", &["1"], &["1", "3"]),
+        s("array_append", &["0", "3"], &["0"]),
+        s("array_append", &["0", "1"], &["0"]),
+        dummy_return_statement(&[]),
+    ];
+    let output = test_add_store_statements(&db, code, LocalVariables::default(), &["0"]);
+    assert_eq!(output.iter().filter(|s| s.starts_with("store_temp")).count(), 1);
+    assert_eq!(output[1], "store_temp<felt252>(1) -> (1)");
+    assert_eq!(output[2], "dup(1) -> (1, 2)");
+}
+
+#[test]
+fn preserve_immediates_and_stop_before_ap_revocation() {
+    let db = SierraGenDatabaseForTesting::default();
+    let s = |name, args: &[&str], outs: &[&str]| dummy_simple_statement(&db, name, args, outs);
+    for barrier in [false, true] {
+        let mut code = vec![
+            s("felt252_const", &[], &["1"]),
+            s("dup", &["1"], &["1", "2"]),
+            s("array_append", &["0", "2"], &["0"]),
+        ];
+        if barrier {
+            code.push(s("revoke_ap", &[], &[]));
+            code.push(s("felt252_add", &["1", "5"], &["3"]));
+        } else {
+            code.push(s("felt252_add", &["5", "1"], &["3"]));
+        }
+        code.push(dummy_return_statement(&[]));
+        let output = test_add_store_statements(&db, code, LocalVariables::default(), &["0", "5"]);
+        assert_eq!(output[1], "dup(1) -> (1, 2)");
+        assert_eq!(output[2], "store_temp<felt252>(2) -> (2)");
+    }
+}
