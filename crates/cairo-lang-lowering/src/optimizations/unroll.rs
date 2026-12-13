@@ -1,20 +1,23 @@
 //! Inline the next iteration at a single direct tail recursion site.
 //! The optional pre-metering policy changes charge boundaries. The storage
 //! optimization below runs after implicit lowering and preserves all charges.
-use cairo_lang_defs::ids::ModuleItemId;
+use cairo_lang_defs::ids::{ModuleItemId, NamedLanguageElementId};
 use cairo_lang_diagnostics::Maybe;
 use cairo_lang_filesystem::ids::SmolStrId;
 use cairo_lang_semantic::helper::ModuleHelper;
+use cairo_lang_semantic::items::functions::GenericFunctionId;
+use cairo_lang_semantic::items::imp::ImplLongId;
 use cairo_lang_semantic::items::module::ModuleSemantic;
-use cairo_lang_semantic::{ConcreteTypeId, TypeLongId};
 use cairo_lang_utils::unordered_hash_map::UnorderedHashMap;
 use salsa::Database;
 
 use super::config::{LoopMetering, Optimizations};
 use crate::db::LoweringGroup;
-use crate::ids::{ConcreteFunctionWithBodyId, FunctionId, SemanticFunctionIdEx};
+use crate::ids::{ConcreteFunctionWithBodyId, FunctionId, FunctionLongId, SemanticFunctionIdEx};
 use crate::utils::{Rebuilder, RebuilderEx};
-use crate::{BlockEnd, BlockId, Lowered, MatchInfo, Statement, VariableArena, VariableId};
+use crate::{
+    BlockEnd, BlockId, Lowered, MatchInfo, Statement, StatementCall, VariableArena, VariableId,
+};
 
 struct Iteration<'a, 'db> {
     arena: &'a mut VariableArena<'db>,
@@ -62,20 +65,7 @@ pub(crate) fn group<'db>(
     {
         return Ok(());
     }
-    // Avoid duplicating arbitrary iterators. Their advancement may itself
-    // recurse, leaving large AP gaps on each duplicated exit.
-    let array = ModuleHelper::core(db).submodule("array");
-    let spans = ["Span", "SpanIter"].map(|name| {
-        match db.module_item_by_name(array.id, SmolStrId::from(db, name)) {
-            Ok(Some(ModuleItemId::Struct(id))) => Some(id),
-            _ => None,
-        }
-    });
-    if !lowered.parameters.iter().any(|&v| {
-        matches!(lowered.variables[v].ty.long(db),
-            TypeLongId::Concrete(ConcreteTypeId::Struct(s))
-            if spans.contains(&Some(s.long(db).struct_id)))
-    }) {
+    if !span_header(db, lowered) {
         return Ok(());
     }
     for _ in 0..rounds {
@@ -85,6 +75,61 @@ pub(crate) fn group<'db>(
         rewrite_tail(db, f, lowered, true);
     }
     Ok(())
+}
+
+/// Match core implementations by semantic identity. In particular a user
+/// iterator or extension method with the same name is not a span operation.
+fn core_method<'db>(
+    db: &'db dyn Database,
+    call: &StatementCall<'db>,
+    module: &'static str,
+    implementation: &str,
+    methods: &[&str],
+) -> bool {
+    let FunctionLongId::Semantic(id) = call.function.long(db) else { return false };
+    let GenericFunctionId::Impl(method) = id.get_concrete(db).generic_function else {
+        return false;
+    };
+    let ImplLongId::Concrete(imp) = method.impl_id.long(db) else { return false };
+    if !methods.iter().any(|name| method.function.name(db) == SmolStrId::from(db, *name)) {
+        return false;
+    }
+    let module = ModuleHelper::core(db).submodule(module);
+    matches!(db.module_item_by_name(module.id, SmolStrId::from(db, implementation)),
+        Ok(Some(ModuleItemId::Impl(id))) if id == imp.impl_def_id(db))
+}
+
+/// A captured span is insufficient: advancing a different iterator can
+/// recurse, leaving large AP gaps on each duplicated exit. Recognize only
+/// a direct span advance or a bounded access on the very same span.
+fn span_header<'db>(db: &'db dyn Database, lowered: &Lowered<'db>) -> bool {
+    let Ok(root) = lowered.blocks.root_block() else { return false };
+    let BlockEnd::Match { info: MatchInfo::Enum(test) } = &root.end else { return false };
+    let [Statement::Call(first), rest @ ..] = &root.statements[..] else { return false };
+    let [receiver] = &first.inputs[..] else { return false };
+    if !lowered.parameters.contains(&receiver.var_id) {
+        return false;
+    }
+    if rest.is_empty() {
+        return matches!(&first.outputs[..], [_, result] if *result == test.input.var_id)
+            && (core_method(db, first, "array", "SpanIterator", &["next"])
+                || core_method(db, first, "array", "SpanImpl", &["pop_front", "pop_back"]));
+    }
+
+    // while i < xs.len() { ... xs.at(i) ... }
+    let [Statement::Call(lt)] = rest else { return false };
+    let [index, len] = &lt.inputs[..] else { return false };
+    let [_, yes] = &test.arms[..] else { return false };
+    let Some(Statement::Call(at)) = lowered.blocks[yes.block_id].statements.first() else {
+        return false;
+    };
+    lowered.parameters.contains(&index.var_id)
+        && first.outputs == [len.var_id]
+        && lt.outputs == [test.input.var_id]
+        && matches!(&at.inputs[..], [xs,i] if xs.var_id == receiver.var_id && i.var_id == index.var_id)
+        && core_method(db, first, "array", "SpanImpl", &["len"])
+        && core_method(db, lt, "integer", "U32PartialOrd", &["lt"])
+        && core_method(db, at, "array", "SpanImpl", &["at"])
 }
 
 pub(super) fn pair<'db>(

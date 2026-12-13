@@ -742,7 +742,12 @@ fn metering_only_groups_generated_span_loops() {
                 for stmt in &block.statements {
                     if let Statement::Call(c) = stmt {
                         calls += usize::from(c.function.body(&db).unwrap() == Some(body));
-                        advances += usize::from(c.function.full_path(&db).ends_with("::next"));
+                        let path = c.function.full_path(&db);
+                        advances += usize::from(
+                            ["::next", "::pop_front", "::pop_back", "::at"]
+                                .iter()
+                                .any(|suffix| path.ends_with(suffix)),
+                        );
                     }
                 }
             }
@@ -751,22 +756,54 @@ fn metering_only_groups_generated_span_loops() {
         }
         loops
     };
-    let span = indoc! {r#"
-        pub fn total(xs: Span<u32>, mut s: u64) -> u64 {
+    let direct = indoc! {r#"
+        pub fn span(xs: Span<u32>, mut s: u64) -> u64 {
             for x in xs { s += (*x).into(); };
             s
         }
+        pub fn streaming(mut xs: Span<u32>, mut s: u64) -> u64 {
+            while let Some(x) = xs.pop_front() { s += (*x).into(); };
+            s
+        }
+        pub fn reverse(mut xs: Span<u32>, mut s: u64) -> u64 {
+            while let Some(x) = xs.pop_back() { s += (*x).into(); };
+            s
+        }
+        pub fn indexed(xs: Span<u32>, mut s: u64) -> u64 {
+            let mut i = 0;
+            while i < xs.len() { s += (*xs.at(i)).into(); i += 1; };
+            s
+        }
     "#};
-    let range = indoc! {r#"
-        pub fn total(n: u32, mut s: u64) -> u64 {
+    let indirect = indoc! {r#"
+        #[feature("byte-span")]
+        use core::byte_array::ToByteSpanTrait;
+        pub fn adjacent(input: @ByteArray, xs: Span<u32>, mut s: u64) -> u64 {
+            for byte in input.span() {
+                s += byte.into();
+                s += xs.len().into();
+            };
+            s
+        }
+        pub fn range(n: u32, mut s: u64) -> u64 {
             for x in 0..n { s += x.into(); };
+            s
+        }
+        pub fn other(xs: Span<u32>, ys: Span<u32>, mut s: u64) -> u64 {
+            let mut i = 0;
+            while i < xs.len() { s += (*ys.at(i)).into(); i += 1; };
+            s
+        }
+        pub fn other_index(xs: Span<u32>, j: u32, mut s: u64) -> u64 {
+            let mut i = 0;
+            while i < xs.len() { s += (*xs.at(j)).into(); i += 1; };
             s
         }
     "#};
     for (policy, n) in [(LoopMetering::Single, 1), (LoopMetering::Pair, 2), (LoopMetering::Quad, 4)]
     {
-        assert_eq!(compile(policy, span), [n]);
-        assert_eq!(compile(policy, range), [1]);
+        assert_eq!(compile(policy, direct), [n; 4]);
+        assert_eq!(compile(policy, indirect), [1; 4]);
     }
 }
 
