@@ -29,11 +29,15 @@ fn unused_parameters<'db>(
         return vec![];
     }
     let use_sites = UseSites::analyze(lowered);
+    let hoisted = super::loop_invariant::redundant_parameter(db, function);
     lowered
         .parameters
         .iter()
         .enumerate()
         .filter(|(position, param)| {
+            if Some(*position) == hoisted {
+                return true;
+            }
             // Trimming a parameter leaves the value unconsumed at every call site, so only
             // droppable parameters may be trimmed. Undroppable params are otherwise guaranteed a
             // destruct use, but a param threaded into the recursion is consumed by the call, so
@@ -79,6 +83,9 @@ pub fn trim_unused_params<'db>(
     if matches!(db.optimizations(), Optimizations::Disabled) {
         return Ok(());
     }
+    // Hoisting and trimming share the PostBaseline argument layout. Apply
+    // them together so the caller and callee always agree on removed slots.
+    super::loop_invariant::hoist(db, function, lowered)?;
     // Only compiler-generated loop functions and specialized functions are trimmed, as trimming
     // the parameters of a user-visible function would change its externally callable signature.
     let trimmable = |function: ConcreteFunctionWithBodyId<'db>| {

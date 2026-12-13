@@ -21,6 +21,7 @@ pub mod cse;
 pub mod dedup_blocks;
 pub mod early_unsafe_panic;
 pub mod gas_redeposit;
+mod loop_invariant;
 pub mod match_optimizer;
 pub mod reboxing;
 pub mod remappings;
