@@ -161,7 +161,7 @@ impl<'db> Merges<'db> {
     }
 }
 
-fn upcast<'db>(
+pub(super) fn upcast<'db>(
     ctx: &ConstFoldingContext<'db, '_>,
     src: VarUsage<'db>,
     ty: TypeId<'db>,

@@ -1,6 +1,7 @@
 //! Recover actual typed operands for checked arithmetic. An analysis fact alone
 //! does not authorize a narrower Sierra signature.
 mod merge;
+mod refine;
 
 use cairo_lang_filesystem::ids::SmolStrId;
 use cairo_lang_semantic::corelib::{CorelibSemantic, bounded_int_ty, try_extract_bounded_int_type};
@@ -228,11 +229,14 @@ pub(crate) fn fold<'db>(
     }) {
         return;
     }
+    let mut guards = refine::Guards::analyze(db, lowered);
     let mut ctx = ConstFoldingContext::new(db, function, &mut lowered.variables);
     let mut merges = merge::Merges::new(&lowered.blocks);
     let mut changed = false;
     for i in 0..lowered.blocks.len() {
+        guards.leave(&mut ctx);
         merges.analyze(&mut ctx, &lowered.blocks, BlockId(i));
+        guards.enter(&mut ctx, BlockId(i));
         let block = &mut lowered.blocks[BlockId(i)];
         for stmt in &block.statements {
             match stmt {
@@ -257,7 +261,24 @@ pub(crate) fn fold<'db>(
         }
         let BlockEnd::Match { info: MatchInfo::Extern(info) } = &mut block.end else { continue };
         let Some((id, _)) = info.function.get_extern(db) else { continue };
-        let replacement = if lib.downcast_fns.get(&id) == Some(&false) {
+        let replacement = if id == lib.bounded_int_trim_min || id == lib.bounded_int_trim_max {
+            // A unit increment or decrement uses a reversed Option. A
+            // dominating guard can rule out the excluded endpoint.
+            let Some(&source) = ctx.widened_from.get(&info.inputs[0].var_id) else { continue };
+            let output = info.arms[1].var_ids[0];
+            let (Some(from), Some(to)) = (
+                ctx.unsigned_interval(ctx.variables[source.var_id].ty),
+                ctx.unsigned_interval(ctx.variables[output].ty),
+            ) else {
+                continue;
+            };
+            if from.lo < to.lo || from.hi > to.hi {
+                continue;
+            }
+            block.statements.push(merge::upcast(&ctx, source, ctx.variables[output].ty, output));
+            ctx.widened_from.insert(output, source);
+            Some(BlockEnd::Goto(info.arms[1].block_id, Default::default()))
+        } else if lib.downcast_fns.get(&id) == Some(&false) {
             if ctx.product_for_cast(info, &mut block.statements).is_some() {
                 changed = true;
             }
@@ -268,7 +289,11 @@ pub(crate) fn fold<'db>(
             }
             end
         } else if lib.uadd_fns.contains(&id) || lib.usub_fns.contains(&id) {
-            ctx.reduce_checked(info, &mut block.statements)
+            let replacement = ctx.reduce_checked(info, &mut block.statements);
+            if replacement.is_none() && lib.usub_fns.contains(&id) {
+                guards.record(&mut ctx, BlockId(i), info);
+            }
+            replacement
         } else {
             None
         };
@@ -279,6 +304,7 @@ pub(crate) fn fold<'db>(
     }
     if changed {
         merges.finish(&mut ctx, &mut lowered.blocks);
+        guards.finish(&ctx, &mut lowered.blocks);
         crate::reorganize_blocks::reorganize_blocks(lowered);
     }
 }

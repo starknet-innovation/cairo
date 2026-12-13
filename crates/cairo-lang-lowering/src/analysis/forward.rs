@@ -122,7 +122,7 @@ impl<'db, 'a, TAnalyzer: DataflowAnalyzer<'db, 'a>> ForwardDataflowAnalysis<'db,
 }
 
 /// Computes the number of predecessors for each block.
-fn compute_predecessor_counts(lowered: &Lowered<'_>) -> Vec<usize> {
+pub(crate) fn compute_predecessor_counts(lowered: &Lowered<'_>) -> Vec<usize> {
     let n_blocks = lowered.blocks.len();
     let mut counts = vec![0usize; n_blocks];
 

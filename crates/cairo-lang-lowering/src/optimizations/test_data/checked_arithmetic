@@ -428,3 +428,440 @@ End:
   Return(v11)
 
 //! > lowering_diagnostics
+
+//! > ==========================================================================
+
+//! > Reuse the loop guard for the increment.
+
+//! > test_runner_name
+test_checked_arithmetic
+
+//! > cairo_code
+#[target_function]
+fn walk(i: u32) -> u32 {
+    if i < 1000 {
+        i + 1
+    } else {
+        i
+    }
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::integer::u32
+blk0 (root):
+Statements:
+  (v1: core::integer::u32) <- 1000
+End:
+  Match(match core::integer::u32_overflowing_sub(v0, v1) {
+    Result::Ok(v2) => blk1,
+    Result::Err(v3) => blk2,
+  })
+
+blk1:
+Statements:
+End:
+  Goto(blk5, {v0 -> v4})
+
+blk2:
+Statements:
+End:
+  Match(match core::internal::bounded_int::bounded_int_trim_max::<core::integer::u32, core::internal::bounded_int::trim_impl::Max::<core::integer::u32, 0, 4294967294>>(v0) {
+    OptionRev::None => blk3,
+    OptionRev::Some(v5) => blk4,
+  })
+
+blk3:
+Statements:
+  (v6: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<155785504323917466144735657540098748279>()
+  (v7: core::panics::PanicResult::<(core::integer::u32,)>) <- PanicResult::Err(v6)
+End:
+  Return(v7)
+
+blk4:
+Statements:
+  (v8: core::internal::bounded_int::BoundedInt::<1, 1>) <- 1
+  (v9: core::internal::bounded_int::BoundedInt::<1, 4294967295>) <- core::internal::bounded_int::bounded_int_add::<core::internal::bounded_int::BoundedInt::<0, 4294967294>, core::internal::bounded_int::BoundedInt::<1, 1>, core::internal::bounded_int::AddOneToU32Helper>(v5, v8)
+  (v10: core::integer::u32) <- core::internal::bounded_int::upcast::<core::internal::bounded_int::BoundedInt::<1, 4294967295>, core::integer::u32>(v9)
+End:
+  Goto(blk5, {v10 -> v4})
+
+blk5:
+Statements:
+  (v11: (core::integer::u32,)) <- struct_construct(v4)
+  (v12: core::panics::PanicResult::<(core::integer::u32,)>) <- PanicResult::Ok(v11)
+End:
+  Return(v12)
+
+//! > after
+Parameters: v0: core::integer::u32
+blk0 (root):
+Statements:
+  (v1: core::integer::u32) <- 1000
+End:
+  Match(match core::internal::bounded_int::downcast::<core::integer::u32, core::internal::bounded_int::BoundedInt::<0, 999>>(v0) {
+    Option::Some(v2) => blk1,
+    Option::None => blk2,
+  })
+
+blk1:
+Statements:
+  (v3: core::internal::bounded_int::BoundedInt::<0, 4294967294>) <- core::internal::bounded_int::upcast::<core::internal::bounded_int::BoundedInt::<0, 999>, core::internal::bounded_int::BoundedInt::<0, 4294967294>>(v2)
+  (v4: core::internal::bounded_int::BoundedInt::<1, 1>) <- 1
+  (v5: core::internal::bounded_int::BoundedInt::<1, 4294967295>) <- core::internal::bounded_int::bounded_int_add::<core::internal::bounded_int::BoundedInt::<0, 4294967294>, core::internal::bounded_int::BoundedInt::<1, 1>, core::internal::bounded_int::AddOneToU32Helper>(v3, v4)
+  (v6: core::integer::u32) <- core::internal::bounded_int::upcast::<core::internal::bounded_int::BoundedInt::<1, 4294967295>, core::integer::u32>(v5)
+End:
+  Goto(blk3, {v6 -> v7})
+
+blk2:
+Statements:
+End:
+  Goto(blk3, {v0 -> v7})
+
+blk3:
+Statements:
+  (v8: (core::integer::u32,)) <- struct_construct(v7)
+  (v9: core::panics::PanicResult::<(core::integer::u32,)>) <- PanicResult::Ok(v8)
+End:
+  Return(v9)
+
+//! > lowering_diagnostics
+
+//! > ==========================================================================
+
+//! > Protect the join from a branch local range.
+
+//! > test_runner_name
+test_checked_arithmetic
+
+//! > cairo_code
+#[target_function]
+fn step(i: u32) -> u32 {
+    let offset = if i < 1000 {
+        i + 2
+    } else {
+        3
+    };
+    i + offset
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::integer::u32
+blk0 (root):
+Statements:
+  (v1: core::integer::u32) <- 1000
+End:
+  Match(match core::integer::u32_overflowing_sub(v0, v1) {
+    Result::Ok(v2) => blk1,
+    Result::Err(v3) => blk2,
+  })
+
+blk1:
+Statements:
+  (v4: core::integer::u32) <- 3
+End:
+  Goto(blk4, {v4 -> v5})
+
+blk2:
+Statements:
+  (v6: core::integer::u32) <- 2
+End:
+  Match(match core::integer::u32_overflowing_add(v0, v6) {
+    Result::Ok(v7) => blk3,
+    Result::Err(v8) => blk7,
+  })
+
+blk3:
+Statements:
+End:
+  Goto(blk4, {v7 -> v5})
+
+blk4:
+Statements:
+End:
+  Match(match core::integer::u32_overflowing_add(v0, v5) {
+    Result::Ok(v9) => blk5,
+    Result::Err(v10) => blk6,
+  })
+
+blk5:
+Statements:
+  (v11: (core::integer::u32,)) <- struct_construct(v9)
+  (v12: core::panics::PanicResult::<(core::integer::u32,)>) <- PanicResult::Ok(v11)
+End:
+  Return(v12)
+
+blk6:
+Statements:
+  (v13: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<155785504323917466144735657540098748279>()
+  (v14: core::panics::PanicResult::<(core::integer::u32,)>) <- PanicResult::Err(v13)
+End:
+  Return(v14)
+
+blk7:
+Statements:
+  (v15: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<155785504323917466144735657540098748279>()
+  (v16: core::panics::PanicResult::<(core::integer::u32,)>) <- PanicResult::Err(v15)
+End:
+  Return(v16)
+
+//! > after
+Parameters: v0: core::integer::u32
+blk0 (root):
+Statements:
+  (v1: core::integer::u32) <- 1000
+End:
+  Match(match core::internal::bounded_int::downcast::<core::integer::u32, core::internal::bounded_int::BoundedInt::<0, 999>>(v0) {
+    Option::Some(v2) => blk1,
+    Option::None => blk2,
+  })
+
+blk1:
+Statements:
+  (v3: core::integer::u32) <- 2
+  (v4: core::internal::bounded_int::BoundedInt::<2, 2>) <- 2
+  (v5: core::internal::bounded_int::BoundedInt::<2, 1001>) <- core::internal::bounded_int::bounded_int_add::<core::internal::bounded_int::BoundedInt::<0, 999>, core::internal::bounded_int::BoundedInt::<2, 2>, Generated core::internal::bounded_int::AddHelper::<core::internal::bounded_int::BoundedInt::<0, 999>, core::internal::bounded_int::BoundedInt::<2, 2>>>(v2, v4)
+  (v6: core::integer::u32) <- core::internal::bounded_int::upcast::<core::internal::bounded_int::BoundedInt::<2, 1001>, core::integer::u32>(v5)
+End:
+  Goto(blk3, {v6 -> v7})
+
+blk2:
+Statements:
+  (v8: core::integer::u32) <- 3
+End:
+  Goto(blk3, {v8 -> v7})
+
+blk3:
+Statements:
+End:
+  Match(match core::integer::u32_overflowing_add(v0, v7) {
+    Result::Ok(v9) => blk4,
+    Result::Err(v10) => blk5,
+  })
+
+blk4:
+Statements:
+  (v11: (core::integer::u32,)) <- struct_construct(v9)
+  (v12: core::panics::PanicResult::<(core::integer::u32,)>) <- PanicResult::Ok(v11)
+End:
+  Return(v12)
+
+blk5:
+Statements:
+  (v13: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<155785504323917466144735657540098748279>()
+  (v14: core::panics::PanicResult::<(core::integer::u32,)>) <- PanicResult::Err(v13)
+End:
+  Return(v14)
+
+//! > lowering_diagnostics
+
+//! > ==========================================================================
+
+//! > Do not discard a live unsigned difference.
+
+//! > test_runner_name
+test_checked_arithmetic
+
+//! > cairo_code
+#[feature("corelib-internal-use")]
+#[target_function]
+fn step(i: u32) -> u32 {
+    match core::integer::u32_overflowing_sub(i, 1000) {
+        Result::Ok(k) => k,
+        Result::Err(_) => i + 2,
+    }
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::integer::u32
+blk0 (root):
+Statements:
+  (v1: core::integer::u32) <- 1000
+End:
+  Match(match core::integer::u32_overflowing_sub(v0, v1) {
+    Result::Ok(v2) => blk1,
+    Result::Err(v3) => blk2,
+  })
+
+blk1:
+Statements:
+End:
+  Goto(blk4, {v2 -> v4})
+
+blk2:
+Statements:
+  (v5: core::integer::u32) <- 2
+End:
+  Match(match core::integer::u32_overflowing_add(v0, v5) {
+    Result::Ok(v6) => blk3,
+    Result::Err(v7) => blk5,
+  })
+
+blk3:
+Statements:
+End:
+  Goto(blk4, {v6 -> v4})
+
+blk4:
+Statements:
+  (v8: (core::integer::u32,)) <- struct_construct(v4)
+  (v9: core::panics::PanicResult::<(core::integer::u32,)>) <- PanicResult::Ok(v8)
+End:
+  Return(v9)
+
+blk5:
+Statements:
+  (v10: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<155785504323917466144735657540098748279>()
+  (v11: core::panics::PanicResult::<(core::integer::u32,)>) <- PanicResult::Err(v10)
+End:
+  Return(v11)
+
+//! > after
+Parameters: v0: core::integer::u32
+blk0 (root):
+Statements:
+  (v1: core::integer::u32) <- 1000
+End:
+  Match(match core::integer::u32_overflowing_sub(v0, v1) {
+    Result::Ok(v2) => blk1,
+    Result::Err(v3) => blk2,
+  })
+
+blk1:
+Statements:
+End:
+  Goto(blk4, {v2 -> v4})
+
+blk2:
+Statements:
+  (v5: core::integer::u32) <- 2
+End:
+  Match(match core::integer::u32_overflowing_add(v0, v5) {
+    Result::Ok(v6) => blk3,
+    Result::Err(v7) => blk5,
+  })
+
+blk3:
+Statements:
+End:
+  Goto(blk4, {v6 -> v4})
+
+blk4:
+Statements:
+  (v8: (core::integer::u32,)) <- struct_construct(v4)
+  (v9: core::panics::PanicResult::<(core::integer::u32,)>) <- PanicResult::Ok(v8)
+End:
+  Return(v9)
+
+blk5:
+Statements:
+  (v10: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<155785504323917466144735657540098748279>()
+  (v11: core::panics::PanicResult::<(core::integer::u32,)>) <- PanicResult::Err(v10)
+End:
+  Return(v11)
+
+//! > lowering_diagnostics
+
+//! > ==========================================================================
+
+//! > Infer the lower bound for a decrement.
+
+//! > test_runner_name
+test_checked_arithmetic
+
+//! > cairo_code
+#[target_function]
+fn step(i: u32) -> u32 {
+    if 1000 < i {
+        i - 1
+    } else {
+        i
+    }
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::integer::u32
+blk0 (root):
+Statements:
+  (v1: core::integer::u32) <- 1000
+End:
+  Match(match core::integer::u32_overflowing_sub(v1, v0) {
+    Result::Ok(v2) => blk1,
+    Result::Err(v3) => blk2,
+  })
+
+blk1:
+Statements:
+End:
+  Goto(blk5, {v0 -> v4})
+
+blk2:
+Statements:
+End:
+  Match(match core::internal::bounded_int::bounded_int_trim_min::<core::integer::u32, core::internal::bounded_int::trim_impl::Min::<core::integer::u32, 1, 4294967295>>(v0) {
+    OptionRev::None => blk3,
+    OptionRev::Some(v5) => blk4,
+  })
+
+blk3:
+Statements:
+  (v6: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<155785504329508738615720351733824384887>()
+  (v7: core::panics::PanicResult::<(core::integer::u32,)>) <- PanicResult::Err(v6)
+End:
+  Return(v7)
+
+blk4:
+Statements:
+  (v8: core::internal::bounded_int::BoundedInt::<1, 1>) <- 1
+  (v9: core::internal::bounded_int::BoundedInt::<0, 4294967294>) <- core::internal::bounded_int::bounded_int_sub::<core::internal::bounded_int::BoundedInt::<1, 4294967295>, core::internal::bounded_int::BoundedInt::<1, 1>, core::internal::bounded_int::SubOneToU32Helper>(v5, v8)
+  (v10: core::integer::u32) <- core::internal::bounded_int::upcast::<core::internal::bounded_int::BoundedInt::<0, 4294967294>, core::integer::u32>(v9)
+End:
+  Goto(blk5, {v10 -> v4})
+
+blk5:
+Statements:
+  (v11: (core::integer::u32,)) <- struct_construct(v4)
+  (v12: core::panics::PanicResult::<(core::integer::u32,)>) <- PanicResult::Ok(v11)
+End:
+  Return(v12)
+
+//! > after
+Parameters: v0: core::integer::u32
+blk0 (root):
+Statements:
+  (v1: core::integer::u32) <- 1000
+End:
+  Match(match core::internal::bounded_int::downcast::<core::integer::u32, core::internal::bounded_int::BoundedInt::<1001, 4294967295>>(v0) {
+    Option::Some(v2) => blk1,
+    Option::None => blk2,
+  })
+
+blk1:
+Statements:
+  (v3: core::internal::bounded_int::BoundedInt::<1, 4294967295>) <- core::internal::bounded_int::upcast::<core::internal::bounded_int::BoundedInt::<1001, 4294967295>, core::internal::bounded_int::BoundedInt::<1, 4294967295>>(v2)
+  (v4: core::internal::bounded_int::BoundedInt::<1, 1>) <- 1
+  (v5: core::internal::bounded_int::BoundedInt::<0, 4294967294>) <- core::internal::bounded_int::bounded_int_sub::<core::internal::bounded_int::BoundedInt::<1, 4294967295>, core::internal::bounded_int::BoundedInt::<1, 1>, core::internal::bounded_int::SubOneToU32Helper>(v3, v4)
+  (v6: core::integer::u32) <- core::internal::bounded_int::upcast::<core::internal::bounded_int::BoundedInt::<0, 4294967294>, core::integer::u32>(v5)
+End:
+  Goto(blk3, {v6 -> v7})
+
+blk2:
+Statements:
+End:
+  Goto(blk3, {v0 -> v7})
+
+blk3:
+Statements:
+  (v8: (core::integer::u32,)) <- struct_construct(v7)
+  (v9: core::panics::PanicResult::<(core::integer::u32,)>) <- PanicResult::Ok(v8)
+End:
+  Return(v9)
+
+//! > lowering_diagnostics
