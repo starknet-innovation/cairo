@@ -7,6 +7,22 @@ pub(crate) struct Interval {
     pub hi: u128,
 }
 
+impl Interval {
+    /// Compute the smallest closed interval containing every edge and
+    /// independently check inclusion before using it as a Sierra signature.
+    pub(crate) fn merge(
+        mut values: impl Iterator<Item = Self> + Clone,
+        wide: Self,
+    ) -> Option<Self> {
+        let result =
+            values.clone().reduce(|a, b| Self { lo: a.lo.min(b.lo), hi: a.hi.max(b.hi) })?;
+        if result == wide || result.lo < wide.lo || result.hi > wide.hi {
+            return None;
+        }
+        values.all(|v| v.lo <= v.hi && result.lo <= v.lo && v.hi <= result.hi).then_some(result)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Operation {
     Add,
@@ -83,6 +99,21 @@ mod tests {
         assert_eq!(select(Target::SIERRA, Operation::Mul, full, b, u128::MAX), None);
         assert_eq!(select(Target::SIERRA, Operation::Add, full, b, u128::MAX), None);
         assert_eq!(select(Target::SIERRA, Operation::Sub, full, b, u128::MAX), None);
+    }
+
+    #[test]
+    fn merge_checks_every_edge_and_keeps_nonzero_lower_bounds() {
+        let wide = Interval { lo: 0, hi: u128::MAX };
+        let a = Interval { lo: 19, hi: 255 };
+        let b = Interval { lo: 512, hi: 512 };
+        let bad = Interval { lo: 3, hi: 2 };
+        let merged = Interval { lo: 19, hi: 512 };
+        assert_eq!(Interval::merge([a, b, a].into_iter(), wide), Some(merged));
+        assert_eq!(Interval::merge([b, a].into_iter(), wide), Some(merged));
+        assert_eq!(Interval::merge([a, wide, b].into_iter(), wide), None);
+        assert_eq!(Interval::merge([a, bad, b].into_iter(), wide), None);
+        assert_eq!(Interval::merge([b, a].into_iter(), a), None);
+        assert_eq!(Interval::merge([].into_iter(), wide), None);
     }
 
     #[test]

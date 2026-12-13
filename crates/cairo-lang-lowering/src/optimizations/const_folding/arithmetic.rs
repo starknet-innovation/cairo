@@ -1,5 +1,7 @@
 //! Recover actual typed operands for checked arithmetic. An analysis fact alone
 //! does not authorize a narrower Sierra signature.
+mod merge;
+
 use cairo_lang_filesystem::ids::SmolStrId;
 use cairo_lang_semantic::corelib::{CorelibSemantic, bounded_int_ty, try_extract_bounded_int_type};
 use cairo_lang_semantic::helper::ModuleHelper;
@@ -227,8 +229,10 @@ pub(crate) fn fold<'db>(
         return;
     }
     let mut ctx = ConstFoldingContext::new(db, function, &mut lowered.variables);
+    let mut merges = merge::Merges::new(&lowered.blocks);
     let mut changed = false;
     for i in 0..lowered.blocks.len() {
+        merges.analyze(&mut ctx, &lowered.blocks, BlockId(i));
         let block = &mut lowered.blocks[BlockId(i)];
         for stmt in &block.statements {
             match stmt {
@@ -274,6 +278,7 @@ pub(crate) fn fold<'db>(
         }
     }
     if changed {
+        merges.finish(&mut ctx, &mut lowered.blocks);
         crate::reorganize_blocks::reorganize_blocks(lowered);
     }
 }

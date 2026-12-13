@@ -124,3 +124,307 @@ End:
   Return(v9)
 
 //! > lowering_diagnostics
+
+//! > ==========================================================================
+
+//! > An inner witness is also returned at its original width.
+
+//! > test_runner_name
+test_checked_arithmetic
+
+//! > cairo_code
+#[target_function]
+fn nested(f: bool, g: bool, a: u8, b: u16) -> (u64, u32) {
+    let x: u64 = if f {
+        a.into()
+    } else {
+        b.into()
+    };
+    let y: u64 = if g {
+        x
+    } else {
+        80000
+    };
+    (x, (y + 17).try_into().unwrap())
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::bool, v1: core::bool, v2: core::integer::u8, v3: core::integer::u16
+blk0 (root):
+Statements:
+End:
+  Match(match_enum(v0) {
+    bool::False(v4) => blk1,
+    bool::True(v5) => blk2,
+  })
+
+blk1:
+Statements:
+  (v6: core::integer::u64) <- core::internal::bounded_int::upcast::<core::integer::u16, core::integer::u64>(v3)
+End:
+  Goto(blk3, {v6 -> v7})
+
+blk2:
+Statements:
+  (v8: core::integer::u64) <- core::internal::bounded_int::upcast::<core::integer::u8, core::integer::u64>(v2)
+End:
+  Goto(blk3, {v8 -> v7})
+
+blk3:
+Statements:
+End:
+  Match(match_enum(v1) {
+    bool::False(v9) => blk4,
+    bool::True(v10) => blk5,
+  })
+
+blk4:
+Statements:
+  (v11: core::integer::u64) <- 80000
+End:
+  Goto(blk6, {v11 -> v12})
+
+blk5:
+Statements:
+End:
+  Goto(blk6, {v7 -> v12})
+
+blk6:
+Statements:
+  (v13: core::integer::u64) <- 17
+End:
+  Match(match core::integer::u64_overflowing_add(v12, v13) {
+    Result::Ok(v14) => blk7,
+    Result::Err(v15) => blk10,
+  })
+
+blk7:
+Statements:
+  (v16: core::option::Option::<core::integer::u32>) <- core::integer::DowncastableIntTryInto::<core::integer::u64, core::integer::u32, core::integer::DowncastableU64, core::integer::DowncastableU32, _>::try_into(v14)
+  (v17: core::panics::PanicResult::<(core::integer::u32,)>) <- core::option::OptionTraitImpl::<core::integer::u32>::unwrap(v16)
+End:
+  Match(match_enum(v17) {
+    PanicResult::Ok(v18) => blk8,
+    PanicResult::Err(v19) => blk9,
+  })
+
+blk8:
+Statements:
+  (v20: core::integer::u32) <- struct_destructure(v18)
+  (v21: (core::integer::u64, core::integer::u32)) <- struct_construct(v7, v20)
+  (v22: ((core::integer::u64, core::integer::u32),)) <- struct_construct(v21)
+  (v23: core::panics::PanicResult::<((core::integer::u64, core::integer::u32),)>) <- PanicResult::Ok(v22)
+End:
+  Return(v23)
+
+blk9:
+Statements:
+  (v24: core::panics::PanicResult::<((core::integer::u64, core::integer::u32),)>) <- PanicResult::Err(v19)
+End:
+  Return(v24)
+
+blk10:
+Statements:
+  (v25: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<155801121779312277930962096923588980599>()
+  (v26: core::panics::PanicResult::<((core::integer::u64, core::integer::u32),)>) <- PanicResult::Err(v25)
+End:
+  Return(v26)
+
+//! > after
+Parameters: v0: core::bool, v1: core::bool, v2: core::integer::u8, v3: core::integer::u16
+blk0 (root):
+Statements:
+End:
+  Match(match_enum(v0) {
+    bool::False(v4) => blk1,
+    bool::True(v5) => blk2,
+  })
+
+blk1:
+Statements:
+  (v6: core::integer::u64) <- core::internal::bounded_int::upcast::<core::integer::u16, core::integer::u64>(v3)
+  (v7: core::internal::bounded_int::BoundedInt::<0, 65535>) <- core::internal::bounded_int::upcast::<core::integer::u16, core::internal::bounded_int::BoundedInt::<0, 65535>>(v3)
+End:
+  Goto(blk3, {v7 -> v8})
+
+blk2:
+Statements:
+  (v9: core::integer::u64) <- core::internal::bounded_int::upcast::<core::integer::u8, core::integer::u64>(v2)
+  (v10: core::internal::bounded_int::BoundedInt::<0, 65535>) <- core::internal::bounded_int::upcast::<core::integer::u8, core::internal::bounded_int::BoundedInt::<0, 65535>>(v2)
+End:
+  Goto(blk3, {v10 -> v8})
+
+blk3:
+Statements:
+  (v11: core::integer::u64) <- core::internal::bounded_int::upcast::<core::internal::bounded_int::BoundedInt::<0, 65535>, core::integer::u64>(v8)
+End:
+  Match(match_enum(v1) {
+    bool::False(v12) => blk4,
+    bool::True(v13) => blk5,
+  })
+
+blk4:
+Statements:
+  (v14: core::integer::u64) <- 80000
+  (v15: core::internal::bounded_int::BoundedInt::<0, 80000>) <- 80000
+End:
+  Goto(blk6, {v15 -> v16})
+
+blk5:
+Statements:
+  (v17: core::internal::bounded_int::BoundedInt::<0, 80000>) <- core::internal::bounded_int::upcast::<core::internal::bounded_int::BoundedInt::<0, 65535>, core::internal::bounded_int::BoundedInt::<0, 80000>>(v8)
+End:
+  Goto(blk6, {v17 -> v16})
+
+blk6:
+Statements:
+  (v18: core::integer::u64) <- core::internal::bounded_int::upcast::<core::internal::bounded_int::BoundedInt::<0, 80000>, core::integer::u64>(v16)
+  (v19: core::integer::u64) <- 17
+  (v20: core::internal::bounded_int::BoundedInt::<17, 17>) <- 17
+  (v21: core::internal::bounded_int::BoundedInt::<17, 80017>) <- core::internal::bounded_int::bounded_int_add::<core::internal::bounded_int::BoundedInt::<0, 80000>, core::internal::bounded_int::BoundedInt::<17, 17>, Generated core::internal::bounded_int::AddHelper::<core::internal::bounded_int::BoundedInt::<0, 80000>, core::internal::bounded_int::BoundedInt::<17, 17>>>(v16, v20)
+  (v22: core::integer::u64) <- core::internal::bounded_int::upcast::<core::internal::bounded_int::BoundedInt::<17, 80017>, core::integer::u64>(v21)
+  (v23: core::option::Option::<core::integer::u32>) <- core::integer::DowncastableIntTryInto::<core::integer::u64, core::integer::u32, core::integer::DowncastableU64, core::integer::DowncastableU32, _>::try_into(v22)
+  (v24: core::panics::PanicResult::<(core::integer::u32,)>) <- core::option::OptionTraitImpl::<core::integer::u32>::unwrap(v23)
+End:
+  Match(match_enum(v24) {
+    PanicResult::Ok(v25) => blk7,
+    PanicResult::Err(v26) => blk8,
+  })
+
+blk7:
+Statements:
+  (v27: core::integer::u32) <- struct_destructure(v25)
+  (v28: (core::integer::u64, core::integer::u32)) <- struct_construct(v11, v27)
+  (v29: ((core::integer::u64, core::integer::u32),)) <- struct_construct(v28)
+  (v30: core::panics::PanicResult::<((core::integer::u64, core::integer::u32),)>) <- PanicResult::Ok(v29)
+End:
+  Return(v30)
+
+blk8:
+Statements:
+  (v31: core::panics::PanicResult::<((core::integer::u64, core::integer::u32),)>) <- PanicResult::Err(v26)
+End:
+  Return(v31)
+
+//! > lowering_diagnostics
+
+//! > ==========================================================================
+
+//! > One unrestricted edge forces the overflow arm to remain.
+
+//! > test_runner_name
+test_checked_arithmetic
+
+//! > cairo_code
+use core::num::traits::CheckedAdd;
+#[target_function]
+fn risk(flag: bool, a: u8, b: u64) -> Option<u64> {
+    let x: u64 = if flag {
+        a.into()
+    } else {
+        b
+    };
+    x.checked_add(513)
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::bool, v1: core::integer::u8, v2: core::integer::u64
+blk0 (root):
+Statements:
+End:
+  Match(match_enum(v0) {
+    bool::False(v3) => blk1,
+    bool::True(v4) => blk2,
+  })
+
+blk1:
+Statements:
+End:
+  Goto(blk3, {v2 -> v5})
+
+blk2:
+Statements:
+  (v6: core::integer::u64) <- core::internal::bounded_int::upcast::<core::integer::u8, core::integer::u64>(v1)
+End:
+  Goto(blk3, {v6 -> v5})
+
+blk3:
+Statements:
+  (v7: core::integer::u64) <- 513
+End:
+  Match(match core::integer::u64_overflowing_add(v5, v7) {
+    Result::Ok(v8) => blk4,
+    Result::Err(v9) => blk5,
+  })
+
+blk4:
+Statements:
+  (v10: core::option::Option::<core::integer::u64>) <- Option::Some(v8)
+End:
+  Goto(blk6, {v10 -> v11})
+
+blk5:
+Statements:
+  (v12: ()) <- struct_construct()
+  (v13: core::option::Option::<core::integer::u64>) <- Option::None(v12)
+End:
+  Goto(blk6, {v13 -> v11})
+
+blk6:
+Statements:
+End:
+  Return(v11)
+
+//! > after
+Parameters: v0: core::bool, v1: core::integer::u8, v2: core::integer::u64
+blk0 (root):
+Statements:
+End:
+  Match(match_enum(v0) {
+    bool::False(v3) => blk1,
+    bool::True(v4) => blk2,
+  })
+
+blk1:
+Statements:
+End:
+  Goto(blk3, {v2 -> v5})
+
+blk2:
+Statements:
+  (v6: core::integer::u64) <- core::internal::bounded_int::upcast::<core::integer::u8, core::integer::u64>(v1)
+End:
+  Goto(blk3, {v6 -> v5})
+
+blk3:
+Statements:
+  (v7: core::integer::u64) <- 513
+End:
+  Match(match core::integer::u64_overflowing_add(v5, v7) {
+    Result::Ok(v8) => blk4,
+    Result::Err(v9) => blk5,
+  })
+
+blk4:
+Statements:
+  (v10: core::option::Option::<core::integer::u64>) <- Option::Some(v8)
+End:
+  Goto(blk6, {v10 -> v11})
+
+blk5:
+Statements:
+  (v12: ()) <- struct_construct()
+  (v13: core::option::Option::<core::integer::u64>) <- Option::None(v12)
+End:
+  Goto(blk6, {v13 -> v11})
+
+blk6:
+Statements:
+End:
+  Return(v11)
+
+//! > lowering_diagnostics
