@@ -78,24 +78,86 @@ impl<'db> ConstFoldingContext<'db, '_> {
             return None;
         }
         let (id, _) = info.function.get_extern(db)?;
-        let (op, helper, name) = if self.uadd_fns.contains(&id) {
-            (Operation::Add, "AddHelper", "bounded_int_add")
+        let op = if self.uadd_fns.contains(&id) {
+            Operation::Add
         } else if self.usub_fns.contains(&id) {
-            (Operation::Sub, "SubHelper", "bounded_int_sub")
+            Operation::Sub
         } else {
             return None;
         };
-        let mut a = self.operand(*lhs)?;
-        let mut b = self.operand(*rhs)?;
+        let limit = range.max.to_u128()?;
+        self.emit(op, [*lhs, *rhs], output, limit, info.location, statements)?;
+        Some(BlockEnd::Goto(success.block_id, Default::default()))
+    }
+
+    /// Replace a wide multiply at its definition, without moving any other
+    /// statements. The original output remains available for additional uses.
+    fn product_for_cast(
+        &mut self,
+        info: &MatchExternInfo<'db>,
+        statements: &mut Vec<Statement<'db>>,
+    ) -> Option<()> {
+        let [input] = info.inputs.as_slice() else { return None };
+        let &[dest] = info.arms.first()?.var_ids.as_slice() else { return None };
+        let dest_range = self.type_value_ranges.get(&self.variables[dest].ty)?;
+        let limit = dest_range.max.to_u128()?;
+        let wide = self.type_value_ranges.get(&self.variables[input.var_id].ty)?;
+        if !dest_range.min.is_zero() || !wide.min.is_zero() || wide.max.to_u128()? <= limit {
+            return None;
+        }
+        let (idx, call) = statements.iter().enumerate().rev().find_map(|(i, stmt)| {
+            let Statement::Call(call) = stmt else { return None };
+            (call.outputs.as_slice() == [input.var_id]).then_some((i, call))
+        })?;
+        let (id, args) = call.function.get_extern(self.db)?;
+        if !args.is_empty()
+            || !self.wide_mul_fns.contains(&id)
+            || call.with_coupon
+            || call.is_specialization_base_call
+        {
+            return None;
+        }
+        let [lhs, rhs] = call.inputs.as_slice() else { return None };
+        let mut replacement = Vec::new();
+        self.emit(
+            Operation::Mul,
+            [*lhs, *rhs],
+            input.var_id,
+            limit,
+            call.location,
+            &mut replacement,
+        )?;
+        statements.splice(idx..=idx, replacement);
+        Some(())
+    }
+
+    fn emit(
+        &mut self,
+        op: Operation,
+        [lhs, rhs]: [VarUsage<'db>; 2],
+        output: crate::VariableId,
+        limit: u128,
+        location: crate::ids::LocationId<'db>,
+        statements: &mut Vec<Statement<'db>>,
+    ) -> Option<()> {
+        let db = self.db;
+        let ty = self.variables[output].ty;
+        let (helper, name) = match op {
+            Operation::Add => ("AddHelper", "bounded_int_add"),
+            Operation::Sub => ("SubHelper", "bounded_int_sub"),
+            Operation::Mul => ("MulHelper", "bounded_int_mul"),
+        };
+        let mut a = self.operand(lhs)?;
+        let mut b = self.operand(rhs)?;
         // Sierra accepts an immediate only in the second position. SSA operands
         // have already been evaluated, so swapping them cannot reorder effects.
-        if op == Operation::Add && a.source.is_none() {
+        if op != Operation::Sub && a.source.is_none() {
             std::mem::swap(&mut a, &mut b);
         }
         if (a.source.is_none() && b.source.is_none()) || (b.source.is_none() && b.bounds.hi == 0) {
             return None;
         }
-        let result = select(Target::SIERRA, op, a.bounds, b.bounds, range.max.to_u128()?)?;
+        let result = select(Target::SIERRA, op, a.bounds, b.bounds, limit)?;
         let narrow = bounded_int_ty(db, result.lo.into(), result.hi.into());
         let module = ModuleHelper::core(db).submodule("internal").submodule("bounded_int");
         let trait_id = module.trait_id(helper);
@@ -111,7 +173,6 @@ impl<'db> ConstFoldingContext<'db, '_> {
         .intern(db);
         args.push(GenericArgumentId::Impl(ImplLongId::GeneratedImpl(witness).intern(db)));
         let function = module.function_id(name, args).lowered(db);
-        let location = info.location;
         let inputs = [a, b].map(|arg| {
             arg.source.unwrap_or_else(|| {
                 let var_id =
@@ -141,7 +202,7 @@ impl<'db> ConstFoldingContext<'db, '_> {
             with_coupon: false,
             is_specialization_base_call: false,
         }));
-        Some(BlockEnd::Goto(success.block_id, Default::default()))
+        Some(())
     }
 }
 
@@ -157,9 +218,11 @@ pub(crate) fn fold<'db>(
     let lib = super::priv_const_folding_info(db);
     if !lowered.blocks.iter().any(|(_, block)| {
         let BlockEnd::Match { info: MatchInfo::Extern(info) } = &block.end else { return false };
-        info.function
-            .get_extern(db)
-            .is_some_and(|(id, _)| lib.uadd_fns.contains(&id) || lib.usub_fns.contains(&id))
+        info.function.get_extern(db).is_some_and(|(id, _)| {
+            lib.uadd_fns.contains(&id)
+                || lib.usub_fns.contains(&id)
+                || lib.downcast_fns.get(&id) == Some(&false)
+        })
     }) {
         return;
     }
@@ -190,10 +253,16 @@ pub(crate) fn fold<'db>(
         }
         let BlockEnd::Match { info: MatchInfo::Extern(info) } = &mut block.end else { continue };
         let Some((id, _)) = info.function.get_extern(db) else { continue };
-        let replacement = if lib.downcast_fns.get(&id) == Some(&false)
-            && ctx.widened_from.contains_key(&info.inputs[0].var_id)
-        {
-            ctx.handle_extern_block_end(info, &mut block.statements)
+        let replacement = if lib.downcast_fns.get(&id) == Some(&false) {
+            if ctx.product_for_cast(info, &mut block.statements).is_some() {
+                changed = true;
+            }
+            let Some(&source) = ctx.widened_from.get(&info.inputs[0].var_id) else { continue };
+            let end = ctx.handle_extern_block_end(info, &mut block.statements);
+            if matches!(&end, Some(BlockEnd::Goto(dest, _)) if *dest == info.arms[0].block_id) {
+                ctx.widened_from.insert(info.arms[0].var_ids[0], source);
+            }
+            end
         } else if lib.uadd_fns.contains(&id) || lib.usub_fns.contains(&id) {
             ctx.reduce_checked(info, &mut block.statements)
         } else {

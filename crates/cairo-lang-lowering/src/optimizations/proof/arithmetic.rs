@@ -11,6 +11,14 @@ pub(crate) struct Interval {
 pub(crate) enum Operation {
     Add,
     Sub,
+    Mul,
+}
+
+fn exact_product(x: u128, y: u128, value: u128) -> bool {
+    match value.checked_div(x) {
+        None => value == 0,
+        Some(q) => q == y && value.is_multiple_of(x),
+    }
 }
 
 /// Recheck the exact Sierra result signature independently of candidate generation.
@@ -30,6 +38,7 @@ fn valid(op: Operation, a: Interval, b: Interval, out: Interval, limit: u128) ->
         Operation::Add => {
             out.lo.checked_sub(a.lo) == Some(b.lo) && out.hi.checked_sub(a.hi) == Some(b.hi)
         }
+        Operation::Mul => exact_product(a.lo, b.lo, out.lo) && exact_product(a.hi, b.hi, out.hi),
         Operation::Sub => {
             out.lo.checked_add(b.hi) == Some(a.lo) && out.hi.checked_add(b.lo) == Some(a.hi)
         }
@@ -45,6 +54,7 @@ pub(crate) fn select(
 ) -> Option<Interval> {
     let result = match op {
         Operation::Add => Interval { lo: a.lo.checked_add(b.lo)?, hi: a.hi.checked_add(b.hi)? },
+        Operation::Mul => Interval { lo: a.lo.checked_mul(b.lo)?, hi: a.hi.checked_mul(b.hi)? },
         Operation::Sub => Interval { lo: a.lo.checked_sub(b.hi)?, hi: a.hi.checked_sub(b.lo)? },
     };
     (valid(op, a, b, result, limit) && target.prefers_bounded(op, limit)).then_some(result)
@@ -68,7 +78,9 @@ mod tests {
         assert_eq!(select(unavailable, Operation::Sub, a, b, 10), None);
         let expensive = Target { max_materializations: 3, ..Target::SIERRA };
         assert_eq!(select(expensive, Operation::Sub, a, b, 10), None);
+        assert!(!valid(Operation::Mul, a, b, Interval { lo: 0, hi: 81 }, 100));
         let full = Interval { lo: 0, hi: u128::MAX };
+        assert_eq!(select(Target::SIERRA, Operation::Mul, full, b, u128::MAX), None);
         assert_eq!(select(Target::SIERRA, Operation::Add, full, b, u128::MAX), None);
         assert_eq!(select(Target::SIERRA, Operation::Sub, full, b, u128::MAX), None);
     }
@@ -79,7 +91,7 @@ mod tests {
             let intervals = (0..=limit).flat_map(|hi| (0..=hi).map(move |lo| Interval { lo, hi }));
             for a in intervals.clone() {
                 for b in intervals.clone() {
-                    for op in [Operation::Add, Operation::Sub] {
+                    for op in [Operation::Add, Operation::Sub, Operation::Mul] {
                         let result = select(Target::SIERRA, op, a, b, limit);
                         let mut exact = Interval { lo: limit, hi: 0 };
                         let mut safe = true;
@@ -88,6 +100,7 @@ mod tests {
                                 let z = match op {
                                     Operation::Add => x + y,
                                     Operation::Sub => x.wrapping_sub(y),
+                                    Operation::Mul => x * y,
                                 };
                                 safe &= z <= limit;
                                 exact.lo = exact.lo.min(z);

@@ -15,7 +15,9 @@ impl Target {
     pub(super) fn prefers_bounded(self, op: Operation, limit: u128) -> bool {
         let checked_steps = match op {
             Operation::Add if limit != u128::MAX => 4,
-            _ => 3,
+            // The original wide multiply is deferred. Its unsigned downcast
+            // has only an upper failure edge and costs three steps plus a check.
+            Operation::Mul | Operation::Sub | Operation::Add => 3,
         };
         // Checked operations also use one range check. Bounded add/sub and upcast use
         // none. Require strict improvement in both resources without gas weights.
