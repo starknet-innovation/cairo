@@ -212,3 +212,42 @@ fn identical_snapshot_still_validates_disk_dependencies() {
     group.refresh_file_overrides(&mut db, buffers());
     assert_eq!(db.file_content(file().intern(&db)), None);
 }
+
+#[test]
+fn refresh_reuses_exact_keys_and_releases_closed_buffers() {
+    use super::files_group_input;
+    use crate::ids::FileInput;
+
+    let mut db = FilesDatabaseForTesting::default();
+    let group = files_group_input(&db);
+    let dir = Directory::Real("absent".into());
+    let files = ["a.cairo", "b.cairo", "c.cairo", "d.cairo"];
+    let input = |i: usize| FileInput::OnDisk(std::path::Path::new("absent").join(files[i]));
+    // Include simultaneous membership, order and equal-length content changes,
+    // a complete close, and reopening the same key with a fresh handle.
+    for keys in [&[0, 1, 2][..], &[2, 0, 1], &[3, 1, 2], &[0, 3], &[], &[2, 3, 1, 0], &[0, 1, 2, 3]]
+    {
+        let prior = group.override_slots(&db).clone().unwrap_or_default();
+        let snapshot: super::OverrideMap = keys
+            .iter()
+            .enumerate()
+            .map(|(index, &id)| (input(id), format!("{index}").into()))
+            .collect();
+        group.refresh_file_overrides(&mut db, snapshot.clone());
+        assert_eq!(group.file_overrides(&db), &Some(snapshot.clone()));
+        let next = group.override_slots(&db).as_ref().unwrap();
+        for (key, handle) in prior {
+            if let Some(slot) = next.get(&key) {
+                assert!(handle == *slot);
+            } else {
+                assert!(handle.text(&db).is_empty());
+            }
+        }
+        for (i, &name) in files.iter().enumerate() {
+            assert_eq!(
+                db.file_content(dir.file(&db, name)),
+                snapshot.get(&input(i)).map(AsRef::as_ref)
+            );
+        }
+    }
+}

@@ -304,19 +304,21 @@ impl FilesGroupInput {
     /// supply the complete set of overrides each time, including any unsaved
     /// edits. Files outside the set continue to come from disk.
     ///
-    /// When membership and iteration order are unchanged, preserve the handles
-    /// of every file and lower the durability of edited buffers only. Compare
-    /// actual contents, never timestamps or hashes. Rebuild on a structural
-    /// change so readers of the override map see insertions, removals and moves.
+    /// Keep the handle of every continuing file, including across reorders.
+    /// Lower the durability of edited buffers only. Compare exact text, never
+    /// timestamps or hashes. Republish the ordered map on structural changes.
     pub fn refresh_file_overrides(self, db: &mut dyn Database, snapshot: OverrideMap) {
-        let Some(current) =
-            self.override_slots(db).as_ref().filter(|map| map.keys().eq(snapshot.keys()))
-        else {
-            self.set_file_overrides(db)
+        let Some(current) = self.override_slots(db).as_ref() else {
+            let initial = slots(db, snapshot, salsa::Durability::MEDIUM);
+            self.set_override_slots(db)
                 .with_durability(salsa::Durability::MEDIUM)
-                .to(Some(snapshot));
+                .to(Some(initial));
             return;
         };
+        if !current.keys().eq(snapshot.keys()) {
+            self.reconcile_membership(db, snapshot);
+            return;
+        }
         let changes: Vec<_> = current
             .values()
             .zip(snapshot)
@@ -328,6 +330,42 @@ impl FilesGroupInput {
         }
         for (slot, text) in changes {
             slot.set_text(db).with_durability(salsa::Durability::LOW).to(text);
+        }
+    }
+
+    /// A full replacement also clears every old input. Here live handles
+    /// are deliberately shared, so only clear the ones absent from `next`.
+    fn reconcile_membership(self, db: &mut dyn Database, snapshot: OverrideMap) {
+        let current = self.override_slots(db).as_ref().unwrap();
+        let mut edits = vec![];
+        // Iterate the supplied map, preserving its exact key order.
+        let next: OverrideSlots = snapshot
+            .into_iter()
+            .map(|(file, text)| {
+                let handle = match current.get(&file).copied() {
+                    Some(slot) => {
+                        if slot.text(db) != &text {
+                            edits.push((slot, text));
+                        }
+                        slot
+                    }
+                    None => {
+                        FileOverride::builder(text).durability(salsa::Durability::MEDIUM).new(db)
+                    }
+                };
+                (file, handle)
+            })
+            .collect();
+        let closed: Vec<_> = current
+            .iter()
+            .filter_map(|(file, &slot)| (!next.contains_key(file)).then_some(slot))
+            .collect();
+        self.set_override_slots(db).with_durability(salsa::Durability::MEDIUM).to(Some(next));
+        for (slot, text) in edits {
+            slot.set_text(db).with_durability(salsa::Durability::LOW).to(text);
+        }
+        for slot in closed {
+            slot.set_text(db).to(Arc::default());
         }
     }
 
