@@ -215,6 +215,39 @@ impl<'db, 'mt> Rebuilder<'db> for Mapper<'db, 'mt, '_> {
     }
 }
 
+/// A nested function's blocks, ending with its caller's return block.
+/// Only that last block can have a deferred suffix.
+struct InlineFrame<'db> {
+    blocks: std::vec::IntoIter<BlockId>,
+    suffix: std::vec::IntoIter<Statement<'db>>,
+}
+
+/// Remove the call, retaining the already visited prefix in `statements`.
+/// Return the unvisited part either directly or via the cursor in `suffix`.
+/// A second split in the same deferred tail never copies that tail again.
+fn split_call<T>(
+    statements: &mut Vec<T>,
+    index: usize,
+    suffix: &mut std::vec::IntoIter<T>,
+) -> Vec<T> {
+    if suffix.len() > 0 {
+        // Only one pending statement at a time is materialized during the scan.
+        debug_assert_eq!(index + 1, statements.len());
+        statements.pop();
+        Vec::new()
+    } else if statements.len() - index - 1 > index {
+        // Move the shorter prefix. Leave the tail in its original allocation.
+        *suffix = std::mem::take(statements).into_iter();
+        statements.extend(suffix.by_ref().take(index));
+        suffix.next();
+        Vec::new()
+    } else {
+        // The prefix already occupies at least half the block. Splitting off
+        // the smaller tail is cheap and keeps short blocks on the usual path.
+        statements.drain(index..).skip(1).collect()
+    }
+}
+
 /// Inner function for applying inlining.
 ///
 /// This function should be called through `apply_inlining` to remove all the lowered blocks in the
@@ -227,19 +260,30 @@ fn inner_apply_inlining<'db>(
 ) -> Maybe<()> {
     blocks.has_root()?;
 
-    let mut stack: Vec<std::vec::IntoIter<BlockId>> =
-        vec![(0..blocks.len()).map(BlockId).collect_vec().into_iter()];
+    let mut stack = vec![InlineFrame {
+        blocks: (0..blocks.len()).map(BlockId).collect_vec().into_iter(),
+        suffix: Default::default(),
+    }];
 
     let mut const_folding_ctx = ConstFoldingContext::new(db, calling_function_id, variables);
 
     enable_const_folding = enable_const_folding && !const_folding_ctx.should_skip_const_folding(db);
 
-    while let Some(mut func_blocks) = stack.pop() {
-        for block_id in func_blocks.by_ref() {
+    while let Some(mut frame) = stack.pop() {
+        while let Some(block_id) = frame.blocks.next() {
             let blocks = &mut *blocks;
+            let mut suffix = if frame.blocks.len() == 0 {
+                std::mem::take(&mut frame.suffix)
+            } else {
+                Default::default()
+            };
             if enable_const_folding
                 && !const_folding_ctx.visit_block_start(block_id, |block_id| &blocks[block_id])
             {
+                // Even an unreachable return block must retain its original IR.
+                if suffix.len() > 0 {
+                    blocks[block_id].statements = suffix.collect();
+                }
                 continue;
             }
 
@@ -250,6 +294,11 @@ fn inner_apply_inlining<'db>(
             let mut stmt_idx = 0;
             let mut end_visited = false;
             let opt_inline_info = loop {
+                if stmt_idx == block.statements.len()
+                    && let Some(next) = suffix.next()
+                {
+                    block.statements.push(next);
+                }
                 let Some(statement) = block.statements.get_mut(stmt_idx) else {
                     if enable_const_folding && !end_visited {
                         end_visited = true;
@@ -278,8 +327,7 @@ fn inner_apply_inlining<'db>(
             let inlined_lowered = db.lowered_body(called_func, LoweringStage::PostBaseline)?;
             inlined_lowered.blocks.has_root()?;
 
-            // Drain the statements starting at the call to the inlined function.
-            let remaining_statements = block.statements.drain(stmt_idx..).skip(1).collect_vec();
+            let remaining_statements = split_call(&mut block.statements, stmt_idx, &mut suffix);
 
             // Replace the end of the block with a goto to the root block of the inlined function.
             let orig_block_end = std::mem::replace(
@@ -319,8 +367,10 @@ fn inner_apply_inlining<'db>(
 
             // Return the remaining blocks from the current function to the stack and add the blocks
             // of the inlined function to the top of the stack.
-            stack.push(func_blocks);
-            stack.push(inlined_blocks_ids.into_iter());
+            if frame.blocks.len() > 0 {
+                stack.push(frame);
+            }
+            stack.push(InlineFrame { blocks: inlined_blocks_ids.into_iter(), suffix });
             break;
         }
     }
