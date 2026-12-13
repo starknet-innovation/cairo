@@ -448,7 +448,7 @@ pub fn compile(
     compile_impl(program, program_info, metadata, config, &[])
 }
 
-/// Opt in to sharing range checks across eligible constant divisions.
+/// Opt in to sharing range checks across eligible trees of constant divisions.
 /// Preserves the Sierra gas tariff and AP changes. Changes CASM offsets,
 /// builtin consumption and compiled hashes. Use only on targets accepting
 /// this backend. The canonical compiler remains [compile].

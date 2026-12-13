@@ -392,3 +392,29 @@ fn wide_multiplication_requires_typed_evidence_for_the_entire_product() {
     assert!(!wide(&db, &observe));
     assert!(!wide(&db, src));
 }
+
+#[test]
+fn choose_single_word_division_only_when_supported() {
+    use cairo_lang_lowering::optimizations::OptimizationTarget;
+
+    use crate::compile_prepared_db_program;
+    let mut db = RootDatabase::builder().detect_corelib().build().unwrap();
+    let compile = |db: &RootDatabase| {
+        let id =
+            setup_test_crate(db, "pub fn fee(x:u128)->u256 { let w:u256 = x.into(); w / 10000 }");
+        compile_prepared_db_program(db, vec![id], Default::default()).unwrap().to_string()
+    };
+    let chosen = compile(&db);
+    assert!(chosen.contains("bounded_int_div_rem<"));
+    assert!(!chosen.contains("u256_safe_divmod") && !chosen.contains("u128_mul_guarantee_verify"));
+    OptimizationTarget::from_allowed(|name| name != "bounded_int_div_rem").install(&mut db);
+    let scalar = compile(&db);
+    assert!(scalar.contains("u128_safe_divmod") && !scalar.contains("bounded_int_div_rem<"));
+    assert!(!scalar.contains("u128_mul_guarantee_verify"));
+    OptimizationTarget::from_allowed(|name| name != "u128_safe_divmod").install(&mut db);
+    let wide = compile(&db);
+    assert!(wide.contains("u256_safe_divmod") && wide.contains("u128_mul_guarantee_verify"));
+    assert!(!wide.contains("bounded_int_div_rem<") && !wide.contains("u128_safe_divmod"));
+    OptimizationTarget::SIERRA.install(&mut db);
+    assert_eq!(compile(&db), chosen);
+}

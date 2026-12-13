@@ -1,38 +1,49 @@
-//! Backward demand analysis for straight-line, constant-divisor chains.
-//! The successor constrains exactly one limb of its predecessor. No other pass
-//! may remove that constraint without re-establishing the chain invariant.
+//! Backward demand analysis for straight-line, constant-divisor forests.
+//! Each omitted check has a consuming division that proves its bound.
+//! A later pass must preserve those dependencies or replan the region.
 use cairo_lang_sierra::extensions::bounded_int::{
     BoundedIntConcreteLibfunc, BoundedIntDivRemAlgorithm,
 };
 use cairo_lang_sierra::extensions::casts::CastConcreteLibfunc;
 use cairo_lang_sierra::extensions::const_type::ConstConcreteLibfunc;
 use cairo_lang_sierra::extensions::core::CoreConcreteLibfunc as Core;
+use cairo_lang_sierra::extensions::mem::MemConcreteLibfunc;
 use cairo_lang_sierra::ids::VarId;
 use cairo_lang_sierra::program::{BranchTarget, Program, Statement};
 use cairo_lang_sierra_type_size::ProgramRegistryInfo;
+use cairo_lang_utils::unordered_hash_map::UnorderedHashMap;
 use num_traits::ToPrimitive;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum SharedLimb {
     Quotient,
     Remainder,
+    Both,
 }
 
-/// An already checked suffix needs this dividend and range-check buffer.
-/// The dividend is bounded by 2^128 times the suffix product even *before*
-/// assuming it is well typed. This breaks the apparent circular dependency.
-struct Demand<'a> {
-    value: &'a VarId,
+/// Each demand bounds the *untrusted* input x of a consumer by W*k,
+/// W = 2^128. Several consumers may prove different bounds for one
+/// variable. Use their minimum. Every k is in [1, 2^122].
+struct Demands<'a> {
     buffer: &'a VarId,
-    product: u128,
+    bounds: UnorderedHashMap<&'a VarId, u128>,
 }
 
-// At each step the other limb is range checked. Both limbs therefore fit
-// below the suffix cap C = 2^128 * product. C + 2^128 < p ensures the shifted
-// remainder check cannot wrap, hence r < d. Then q*d+r < C*d <= 2^250 < p.
-// Induction from the typed root x < 2^128 recovers every omitted bound.
+impl<'a> Demands<'a> {
+    fn insert(&mut self, value: &'a VarId, k: u128) {
+        let prior = self.bounds.entry(value).or_insert(k);
+        *prior = (*prior).min(k);
+    }
+}
+
+// A raw check provides k=1. A downstream subtree can bound either or
+// both limbs instead. In particular r + W - d < 2^250 + W < prime,
+// so its retained shifted check forces r < d. Then q < W*k implies
+// q*d + r < W*k*d <= 2^250. Only the quotient demand propagates into
+// this product. The remainder subtree discharges an independent obligation.
+// Induction from the typed roots recovers all original raw checks.
 fn extend(product: u128, d: u128) -> Option<u128> {
-    product.checked_mul(d).filter(|&n| n <= 1 << 122)
+    product.checked_mul(d).filter(|&n| n != 0 && n <= 1 << 122)
 }
 
 pub(crate) fn plan(program: &Program, info: &ProgramRegistryInfo) -> Vec<Option<SharedLimb>> {
@@ -67,9 +78,9 @@ pub(crate) fn plan(program: &Program, info: &ProgramRegistryInfo) -> Vec<Option<
 fn step<'a>(
     statement: &'a Statement,
     info: &ProgramRegistryInfo,
-    next: Option<Demand<'a>>,
+    next: Option<Demands<'a>>,
     shared: &mut Option<SharedLimb>,
-) -> Option<Demand<'a>> {
+) -> Option<Demands<'a>> {
     let Statement::Invocation(inv) = statement else { return None };
     let [branch] = inv.branches.as_slice() else { return None };
     if branch.target != BranchTarget::Fallthrough {
@@ -90,34 +101,54 @@ fn step<'a>(
             return None;
         };
         let d = extend(1, d.to_u128()?)?;
-        let mut product = d;
-        if let Some(next) = next
-            && next.buffer == out
-            && (next.value == q || next.value == r)
-            && let Some(total) = extend(next.product, d)
-        {
-            *shared =
-                Some(if next.value == q { SharedLimb::Quotient } else { SharedLimb::Remainder });
-            product = total;
+        if out == q || out == r || q == r {
+            return None;
         }
-        return Some(Demand { value, buffer, product });
+        let mut region = next
+            .filter(|state| state.buffer == out)
+            .unwrap_or_else(|| Demands { buffer, bounds: Default::default() });
+        // Resolve all results before mapping to inputs. Sierra permits
+        // reusing the name of a consumed argument.
+        let quotient = region.bounds.remove(q).and_then(|k| extend(k, d));
+        let remainder = region.bounds.remove(r).is_some();
+        if region.bounds.contains_key(out)
+            || inv.args.iter().any(|arg| region.bounds.contains_key(arg))
+        {
+            return None;
+        }
+        *shared = match (quotient.is_some(), remainder) {
+            (true, true) => Some(SharedLimb::Both),
+            (true, false) => Some(SharedLimb::Quotient),
+            (false, true) => Some(SharedLimb::Remainder),
+            (false, false) => None,
+        };
+        region.buffer = buffer;
+        region.insert(value, quotient.unwrap_or(d));
+        return Some(region);
     }
     let mut next = next?;
-    // Only cross erased operations. Resolve definitions before uses because
-    // Sierra permits a result to reuse a consumed variable's name.
     if results.contains(next.buffer) || inv.args.contains(next.buffer) {
         return None;
     }
     match lib {
-        Core::Dup(_) | Core::Cast(CastConcreteLibfunc::Upcast(_)) => {
-            if results.contains(next.value) {
-                let [input] = inv.args.as_slice() else { return None };
-                next.value = input;
-            }
-        }
+        Core::Dup(_) if results.len() == 2 => {}
+        Core::Cast(CastConcreteLibfunc::Upcast(_))
+        | Core::Mem(MemConcreteLibfunc::Rename(_) | MemConcreteLibfunc::StoreTemp(_))
+            if results.len() == 1 => {}
         Core::Drop(_) | Core::Const(ConstConcreteLibfunc::AsImmediate(_))
-            if !results.contains(next.value) && !inv.args.contains(next.value) => {}
+            if results.iter().chain(&inv.args).all(|v| !next.bounds.contains_key(v)) =>
+        {
+            return Some(next);
+        }
         _ => return None,
+    }
+    let [input] = inv.args.as_slice() else { return None };
+    let bound = results.iter().filter_map(|v| next.bounds.remove(v)).min();
+    if next.bounds.contains_key(input) {
+        return None;
+    }
+    if let Some(k) = bound {
+        next.insert(input, k);
     }
     Some(next)
 }

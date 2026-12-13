@@ -10,6 +10,7 @@ cairo_lang_test_utils::test_file_test!(
     "src/optimizations/test_data",
     {
         const_folding: "const_folding",
+        elide_guarantee: "elide_guarantee",
     },
     test_const_folding
 );

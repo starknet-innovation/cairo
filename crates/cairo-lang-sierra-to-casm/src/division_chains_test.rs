@@ -86,3 +86,84 @@ fn rejects_large_suffixes_including_overflow() {
     assert_eq!(extend(1 << 61, (1 << 61) + 1), None);
     assert_eq!(extend(1 << 64, 1 << 64), None);
 }
+
+#[test]
+fn both_outputs_feed_separate_divisions() {
+    let s = SOURCE
+        .replace("drop([5]) -> ();", "")
+        .replace(
+            "save([0]) -> ([0]);",
+            "
+          second([0], [5], [9]) -> ([0], [10], [11]);
+          discard([10]) -> ();
+          discard([11]) -> ();
+          save([0]) -> ([0]);",
+        )
+        .replace("[3]: NZE)", "[3]: NZE, [9]: NZE)");
+    let program = ProgramParser::new().parse(&s).unwrap();
+    let info = ProgramRegistryInfo::new(&program).unwrap();
+    let decisions = plan(&program, &info);
+    assert_eq!(decisions[0], Some(SharedLimb::Both));
+    assert_eq!(decisions.iter().flatten().count(), 1);
+    let meta = calc_metadata(&program, &info, Default::default()).unwrap();
+    let cfg = SierraToCasmConfig { gas_usage_check: true, max_bytecode_size: usize::MAX };
+    let a = compile(&program, &info, &meta, cfg).unwrap();
+    let b = compile_with_division_chains(&program, &info, &meta, cfg).unwrap();
+    assert_eq!(a.assemble().bytecode.len(), b.assemble().bytecode.len() + 2);
+    assert_eq!(a.instructions.len(), b.instructions.len() + 2);
+    assert_eq!(b.assemble().hints.len(), 3);
+    assert_eq!(b.assemble().hints[1].0, 6);
+    assert!(b.to_string().contains("[fp + -7] + 7"));
+}
+
+#[test]
+fn unrelated_roots_can_interleave_without_exchanging_limbs() {
+    let s = SOURCE
+        .replace("dup([4])", "first([0], [10], [11]) -> ([0], [12], [13]); dup([4])")
+        .replace(
+            "save([0])",
+            "
+          second([0], [13], [14]) -> ([0], [15], [16]);
+          drop([12]) -> ();
+          discard([15]) -> ();
+          discard([16]) -> ();
+          save([0])",
+        )
+        .replace("[3]: NZE)", "[3]: NZE, [10]: Byte, [11]: NZD, [14]: NZE)");
+    let p = ProgramParser::new().parse(&s).unwrap();
+    let info = ProgramRegistryInfo::new(&p).unwrap();
+    let decisions = plan(&p, &info);
+    assert_eq!(decisions[0], Some(SharedLimb::Quotient));
+    assert_eq!(decisions[1], Some(SharedLimb::Remainder));
+    let meta = calc_metadata(&p, &info, Default::default()).unwrap();
+    let cfg = SierraToCasmConfig { gas_usage_check: true, max_bytecode_size: usize::MAX };
+    let a = compile(&p, &info, &meta, cfg).unwrap();
+    let b = compile_with_division_chains(&p, &info, &meta, cfg).unwrap();
+    assert_eq!(a.assemble().bytecode.len(), b.assemble().bytecode.len() + 2);
+    for i in 2..=5 {
+        let mut p = p.clone();
+        p.funcs[0].entry_point = StatementIdx(i);
+        let decisions = plan(&p, &info);
+        assert_eq!(decisions[0], None);
+        assert_eq!(decisions[1], None);
+    }
+}
+
+#[test]
+fn follows_copies_but_not_a_redefined_value() {
+    let s = SOURCE
+        .replace("libfunc dup = dup<Limb>;", "libfunc copy = store_temp<Limb>;")
+        .replace("dup([4]) -> ([4], [6]);", "copy([4]) -> ([6]);")
+        .replace("drop([4]) -> ();", "");
+    let p = ProgramParser::new().parse(&s).unwrap();
+    let info = ProgramRegistryInfo::new(&p).unwrap();
+    assert_eq!(plan(&p, &info)[0], Some(SharedLimb::Quotient));
+    let meta = calc_metadata(&p, &info, Default::default()).unwrap();
+    let cfg = SierraToCasmConfig { gas_usage_check: true, max_bytecode_size: usize::MAX };
+    let a = compile(&p, &info, &meta, cfg).unwrap();
+    let b = compile_with_division_chains(&p, &info, &meta, cfg).unwrap();
+    assert_eq!(a.assemble().bytecode.len(), b.assemble().bytecode.len() + 1);
+    let p = ProgramParser::new().parse(&s.replace("copy([4])", "copy([9])")).unwrap();
+    assert_eq!(plan(&p, &info)[0], None);
+    assert_eq!(extend(1, 0), None);
+}
