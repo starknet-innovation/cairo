@@ -58,6 +58,31 @@ pub fn lowering_group_input(db: &dyn Database) -> LoweringGroupInput {
     LoweringGroupInput::new(db, None, None)
 }
 
+/// A temporary veto for class-level representation search. Keep this
+/// separate from the full optimization settings to avoid invalidating every
+/// lowered body and size estimate when comparing the two policies.
+#[salsa::input]
+struct ParameterSearch {
+    #[returns(copy)]
+    enabled: bool,
+}
+
+#[salsa::tracked(returns(copy))]
+fn parameter_search(db: &dyn Database) -> ParameterSearch {
+    ParameterSearch::new(db, true)
+}
+
+/// Enable or suppress runtime argument specialization in this revision.
+/// Enabling it cannot override a disabled optimization configuration.
+/// Drop all read-only database snapshots before changing the input.
+pub fn set_parameter_specialization(db: &mut dyn Database, enabled: bool) {
+    parameter_search(db).set_enabled(db).to(enabled);
+}
+
+pub(crate) fn allow_parameter_specialization(db: &dyn Database) -> bool {
+    parameter_search(db).enabled(db)
+}
+
 /// Trait for information over the lowering.
 pub trait LoweringGroup: Database {
     /// Computes the lowered representation of a function with a body, along with all it generated

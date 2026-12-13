@@ -5,7 +5,7 @@ use num_traits::Zero;
 use salsa::Database;
 
 use super::ConstFoldingContext;
-use crate::db::LoweringGroup;
+use crate::db::{LoweringGroup, allow_parameter_specialization};
 use crate::ids::{ConcreteFunctionWithBodyId, ConcreteFunctionWithBodyLongId, SpecializedFunction};
 use crate::specialization::SpecializationArg;
 use crate::{LoweringStage, Statement, StatementCall, VarUsage};
@@ -77,13 +77,16 @@ impl<'db> ConstFoldingContext<'db, '_> {
         }
         let id = SpecializedFunction { base, args }.intern(db);
         let variant = ConcreteFunctionWithBodyLongId::Specialized(id).intern(db);
+        // Read the switch only at an eligible entry. The profitability of
+        // a recursive variant must be evaluated with its own back edges
+        // intact, even while the caller is compiling the wide alternative.
         if recursive {
             // Only re-enter the exact current variant. A mismatch retains
             // the wide call and disqualifies the variant at its entry site.
             if variant != self.caller_function {
                 return None;
             }
-        } else if !profitable(db, variant)? {
+        } else if !profitable(db, variant)? || !allow_parameter_specialization(db) {
             return None;
         }
         Some(Statement::Call(StatementCall {

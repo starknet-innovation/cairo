@@ -7,11 +7,10 @@ use cairo_lang_compiler::db::RootDatabaseBuilder;
 use cairo_lang_compiler::project::setup_project;
 use cairo_lang_compiler::{CompilerConfig, ensure_diagnostics};
 use cairo_lang_filesystem::ids::CrateInput;
-use cairo_lang_lowering::db::{LoweringGroup, lowering_group_input};
+use cairo_lang_lowering::db::set_parameter_specialization;
 use cairo_lang_starknet_classes::allowed_libfuncs::ListSelector;
 use cairo_lang_starknet_classes::casm_contract_class::CasmContractClass;
 use cairo_lang_starknet_classes::contract_class::{ContractClass, ContractEntryPoint};
-use salsa::Setter;
 
 use super::{compile_contract_with_prepared_and_checked_db, select_contract};
 
@@ -85,13 +84,9 @@ pub fn compile_for_size(
     ensure_diagnostics(&db, &mut config.diagnostics_reporter)?;
     let specialized = compile_contract_with_prepared_and_checked_db(&db, &contract, &config)?;
 
-    // Do not retain IDs or snapshots across the input change. Only lowering
-    // and downstream queries depending on the optimization settings are invalidated.
-    let wide_opts = db.optimizations().clone().without_parameter_ranges();
-    lowering_group_input(&db)
-        .set_optimizations(&mut db)
-        .with_durability(salsa::Durability::MEDIUM)
-        .to(Some(wide_opts));
+    // Only callers with a profitable layout depend directly on this
+    // switch. Reacquire all function and contract IDs in the new revision.
+    set_parameter_specialization(&mut db, false);
     let ids = CrateInput::into_crate_ids(&db, inputs);
     let contract = select_contract(&db, contract_path, ids, &mut config)?;
     let wide = compile_contract_with_prepared_and_checked_db(&db, &contract, &config)?;
@@ -144,6 +139,45 @@ mod tests {
         assert_eq!(compile(cost).unwrap(), compact);
         let err = compile(ClassSize { casm: cost.casm - 1, ..cost }).unwrap_err();
         assert!(err.to_string().contains("Neither class fits"));
+    }
+
+    #[test]
+    fn parameter_policy_roundtrip() {
+        use cairo_lang_compiler::CompilerConfig;
+        use cairo_lang_compiler::diagnostics::DiagnosticsReporter;
+        use cairo_lang_compiler::project::setup_project;
+        use cairo_lang_filesystem::ids::CrateInput;
+        use cairo_lang_lowering::db::set_parameter_specialization;
+        use cairo_lang_lowering::optimizations::config::Optimizations;
+
+        use crate::compile::compile_contract_in_prepared_db;
+
+        let path = get_example_file_path("size_policy.cairo");
+        let mut builder = RootDatabase::builder();
+        builder.detect_corelib().with_default_plugin_suite(starknet_plugin_suite());
+        let mut db = builder.build().unwrap();
+        let inputs = setup_project(&mut db, &path).unwrap();
+        let compile = |db: &RootDatabase| {
+            let ids = CrateInput::into_crate_ids(db, inputs.clone());
+            let config = CompilerConfig {
+                diagnostics_reporter: DiagnosticsReporter::stderr().with_crates(&inputs),
+                ..Default::default()
+            };
+            compile_contract_in_prepared_db(db, None, ids, config).unwrap()
+        };
+        let specialized = compile(&db);
+        let options = Optimizations::enabled_with_default_movable_functions(Default::default());
+        let mut cold =
+            builder.with_optimizations(options.without_parameter_ranges()).build().unwrap();
+        setup_project(&mut cold, &path).unwrap();
+        let wide = compile(&cold);
+        assert_ne!(wide.sierra_program, specialized.sierra_program);
+        for enabled in [false, true, true, false, false, true] {
+            set_parameter_specialization(&mut db, enabled);
+            assert_eq!(compile(&db), if enabled { specialized.clone() } else { wide.clone() });
+        }
+        set_parameter_specialization(&mut cold, true);
+        assert_eq!(compile(&cold), wide);
     }
 
     #[test]
