@@ -6,7 +6,7 @@ use indoc::indoc;
 use test_case::test_case;
 
 use super::SierraToCasmConfig;
-use crate::compiler::compile;
+use crate::compiler::{compile, compile_instruction_size};
 use crate::metadata::{calc_metadata, calc_metadata_ap_change_only};
 use crate::test_utils::{read_sierra_example_file, strip_comments_and_linebreaks};
 
@@ -770,12 +770,19 @@ fn sierra_to_casm(sierra_code: &str, gas_usage_check: bool, expected_casm: &str)
     };
     // `max_bytecode_size` is a small value to ensure we can pass with small values.
     let config = SierraToCasmConfig { gas_usage_check, max_bytecode_size: 100 };
-    pretty_assertions::assert_eq!(
-        compile(&program, &program_info, &metadata, config)
-            .expect("Compilation failed.")
-            .to_string(),
-        strip_comments_and_linebreaks(expected_casm)
-    );
+    let casm = compile(&program, &program_info, &metadata, config).expect("Compilation failed.");
+    pretty_assertions::assert_eq!(casm.to_string(), strip_comments_and_linebreaks(expected_casm));
+    let expected = casm.instructions.iter().map(|inst| inst.body.op_size()).sum::<usize>();
+    assert_eq!(compile_instruction_size(&program, &program_info, &metadata, config), Ok(expected));
+    // The returned size excludes constants, but the compilation limit includes them.
+    let exact_limit = expected + casm.consts_info.total_segments_size;
+    for limit in [exact_limit, exact_limit.saturating_sub(1)] {
+        let config = SierraToCasmConfig { max_bytecode_size: limit, ..config };
+        assert_eq!(
+            compile_instruction_size(&program, &program_info, &metadata, config),
+            compile(&program, &program_info, &metadata, config).map(|_| expected),
+        );
+    }
 }
 
 cairo_lang_test_utils::test_file_test!(
@@ -818,14 +825,16 @@ fn compiler_errors(
         .unwrap_or(usize::MAX);
 
     let error_str = match metadata_and_info {
-        Ok((metadata, info)) => compile(
-            &program,
-            &info,
-            &metadata,
-            SierraToCasmConfig { gas_usage_check: false, max_bytecode_size },
-        )
-        .expect_err("Compilation is expected to fail.")
-        .to_string(),
+        Ok((metadata, info)) => {
+            let config = SierraToCasmConfig { gas_usage_check: false, max_bytecode_size };
+            let error = compile(&program, &info, &metadata, config)
+                .expect_err("Compilation is expected to fail.");
+            assert_eq!(
+                compile_instruction_size(&program, &info, &metadata, config).unwrap_err(),
+                error,
+            );
+            error.to_string()
+        }
         Err(err) => err,
     };
     TestRunnerResult::success(OrderedHashMap::from([("error".into(), error_str)]))

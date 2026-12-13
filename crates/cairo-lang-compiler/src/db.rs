@@ -34,8 +34,8 @@ fn estimate_code_size(
     let n_dummy_functions = program.funcs.len() - 1;
 
     // TODO(ilya): Consider adding set costs to dummy functions.
-    let builder = match RunnableBuilder::new(program, Default::default()) {
-        Ok(builder) => builder,
+    let total_size = match RunnableBuilder::instruction_size(&program) {
+        Ok(size) => size,
         Err(err) => {
             if err.is_ap_overflow_error() {
                 // If the compilation failed due to an AP overflow, we don't want to panic as it can
@@ -57,8 +57,6 @@ fn estimate_code_size(
             );
         }
     };
-    let casm = builder.casm_program();
-    let total_size = casm.instructions.iter().map(|inst| inst.body.op_size()).sum::<usize>();
 
     // The size of a dummy function is currently 3 felts. call (2) + ret (1).
     const DUMMY_FUNCTION_SIZE: usize = 3;

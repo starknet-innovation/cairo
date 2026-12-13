@@ -8,9 +8,8 @@ use cairo_lang_filesystem::location_marks::get_location_marks;
 use cairo_lang_lowering::ids::{ConcreteFunctionWithBodyId, LocationId};
 use cairo_lang_sierra::extensions::GenericLibfuncEx;
 use cairo_lang_sierra::extensions::core::CoreLibfunc;
-use cairo_lang_sierra::ids::{ConcreteLibfuncId, ConcreteTypeId, FunctionId};
+use cairo_lang_sierra::ids::{ConcreteLibfuncId, ConcreteTypeId};
 use cairo_lang_sierra::program::{self, DeclaredTypeInfo, Program, StatementIdx};
-use cairo_lang_utils::ordered_hash_map::OrderedHashMap;
 use cairo_lang_utils::ordered_hash_set::OrderedHashSet;
 use cairo_lang_utils::try_extract_matches;
 use cairo_lang_utils::unordered_hash_set::UnorderedHashSet;
@@ -287,35 +286,7 @@ pub fn get_sierra_program_for_functions<'db>(
         }
     }
 
-    let AssembledProgram { program, statements_locations, functions_info } =
-        assemble_program(db, functions, statements);
-    Ok(SierraProgramWithDebug {
-        program,
-        debug_info: SierraProgramDebugInfo {
-            statements_locations: StatementsLocations::from_locations_vec(db, statements_locations),
-            functions_info: AllFunctionsDebugInfo::new(functions_info),
-        },
-    })
-}
-
-/// Return value of `assemble_program`.
-struct AssembledProgram<'db> {
-    /// The actual program.
-    program: program::Program,
-    /// The locations per statement.
-    statements_locations: Vec<Option<LocationId<'db>>>,
-    /// The debug info of sierra functions.
-    functions_info: OrderedHashMap<FunctionId, FunctionDebugInfo<'db>>,
-}
-
-/// Given a list of functions and statements, generates a Sierra program.
-/// Returns the program and the locations of the statements in the program.
-fn assemble_program<'db>(
-    db: &dyn Database,
-    functions: Vec<&pre_sierra::Function<'db>>,
-    statements: Vec<pre_sierra::StatementWithLocation<'db>>,
-) -> AssembledProgram<'db> {
-    let label_replacer = LabelReplacer::from_statements(&statements);
+    // Cost queries need only the linked Sierra. Build location maps for debug clients here.
     let functions_info = functions
         .iter()
         .map(|f| {
@@ -329,6 +300,24 @@ fn assemble_program<'db>(
             )
         })
         .collect();
+    let (program, statements_locations) = assemble_program(db, functions, statements);
+    Ok(SierraProgramWithDebug {
+        program,
+        debug_info: SierraProgramDebugInfo {
+            statements_locations: StatementsLocations::from_locations_vec(db, statements_locations),
+            functions_info: AllFunctionsDebugInfo::new(functions_info),
+        },
+    })
+}
+
+/// Given a list of functions and statements, generates a Sierra program.
+/// Returns the program and the locations of the statements in the program.
+fn assemble_program<'db>(
+    db: &dyn Database,
+    functions: Vec<&pre_sierra::Function<'db>>,
+    statements: Vec<pre_sierra::StatementWithLocation<'db>>,
+) -> (Program, Vec<Option<LocationId<'db>>>) {
+    let label_replacer = LabelReplacer::from_statements(&statements);
     let funcs = functions
         .into_iter()
         .map(|function| {
@@ -353,7 +342,7 @@ fn assemble_program<'db>(
         statements: resolved_statements,
         funcs,
     };
-    AssembledProgram { program, statements_locations, functions_info }
+    (program, statements_locations)
 }
 
 /// Assemble a closed function with its real labels, return types and stores.
@@ -362,7 +351,7 @@ pub(crate) fn single_function_program<'db>(
     db: &dyn Database,
     f: &pre_sierra::Function<'db>,
 ) -> Program {
-    assemble_program(db, vec![f], f.body.clone()).program
+    assemble_program(db, vec![f], f.body.clone()).0
 }
 
 /// Tries extracting a ConcreteFunctionWithBodyId from a pre-Sierra statement.
@@ -473,5 +462,5 @@ pub(crate) fn with_dummy_callees<'db>(
         .map(|s| s.statement.clone().into_statement_without_location())
         .collect();
 
-    Ok(assemble_program(db, functions, statements).program)
+    Ok(assemble_program(db, functions, statements).0)
 }

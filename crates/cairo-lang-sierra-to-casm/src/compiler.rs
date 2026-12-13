@@ -35,7 +35,8 @@ use crate::invocations::{
 };
 use crate::metadata::Metadata;
 use crate::references::{ReferenceValue, ReferencesError, check_types_match};
-use crate::relocations::{RelocationEntry, relocate_instructions};
+mod output;
+use output::{FullProgram, InstructionSize, Output};
 
 #[cfg(test)]
 #[path = "compiler_test.rs"]
@@ -445,7 +446,19 @@ pub fn compile(
     metadata: &Metadata,
     config: SierraToCasmConfig,
 ) -> Result<CairoProgram, Box<CompilationError>> {
-    compile_impl(program, program_info, metadata, config, &[])
+    compile_impl::<FullProgram>(program, program_info, metadata, config, &[])
+}
+
+/// Returns the exact instruction size in field words produced by [compile].
+/// Constant segments count toward the configured limit but are excluded from the result.
+/// Performs the same validation, including applying all relocations.
+pub fn compile_instruction_size(
+    program: &Program,
+    program_info: &ProgramRegistryInfo,
+    metadata: &Metadata,
+    config: SierraToCasmConfig,
+) -> Result<usize, Box<CompilationError>> {
+    compile_impl::<InstructionSize>(program, program_info, metadata, config, &[])
 }
 
 /// Opt in to sharing range checks across eligible trees of constant divisions.
@@ -462,26 +475,23 @@ pub fn compile_with_division_chains(
     if plan.iter().any(Option::is_some) {
         // A shorter buffer may no longer agree with an incoming reference at
         // a later join. Never bypass annotation or cost validation.
-        if let Ok(program) = compile_impl(program, program_info, metadata, config, &plan) {
+        if let Ok(program) =
+            compile_impl::<FullProgram>(program, program_info, metadata, config, &plan)
+        {
             return Ok(program);
         }
     }
     compile(program, program_info, metadata, config)
 }
 
-fn compile_impl(
+fn compile_impl<O: Output>(
     program: &Program,
     program_info: &ProgramRegistryInfo,
     metadata: &Metadata,
     config: SierraToCasmConfig,
     plan: &[Option<crate::division_chains::SharedLimb>],
-) -> Result<CairoProgram, Box<CompilationError>> {
-    let mut instructions = Vec::new();
-    let mut relocations: Vec<RelocationEntry> = Vec::new();
-
-    // Maps statement_idx to its debug info.
-    let mut sierra_statement_info: Vec<SierraStatementDebugInfo> =
-        Vec::with_capacity(program.statements.len());
+) -> Result<O::Product, Box<CompilationError>> {
+    let mut output = O::new(program.statements.len());
 
     validate_metadata(program, &program_info.registry, metadata)?;
     let mut backwards_jump_indices = UnorderedHashSet::<_>::default();
@@ -548,21 +558,16 @@ fn compile_impl(
                     _ => CompilationError::InvocationError { statement_idx, error },
                 })?;
 
-                let start_offset = program_offset;
-
-                let ret_instruction = RetInstruction {};
-                program_offset += ret_instruction.op_size();
-
-                sierra_statement_info.push(SierraStatementDebugInfo {
-                    start_offset,
-                    end_offset: program_offset,
-                    instruction_idx: instructions.len(),
-                    additional_kind_info: StatementKindDebugInfo::Return(
-                        ReturnStatementDebugInfo { ref_values: return_refs },
-                    ),
-                });
-
-                instructions.push(Instruction::new(InstructionBody::Ret(ret_instruction), false));
+                program_offset = output.emit(
+                    program_offset,
+                    [Instruction::new(InstructionBody::Ret(RetInstruction {}), false)],
+                    vec![],
+                    || {
+                        StatementKindDebugInfo::Return(ReturnStatementDebugInfo {
+                            ref_values: return_refs,
+                        })
+                    },
+                );
             }
             Statement::Invocation(invocation) => {
                 let (annotations, invoke_refs) = program_annotations
@@ -601,40 +606,26 @@ fn compile_impl(
                 )
                 .map_err(|error| CompilationError::InvocationError { statement_idx, error })?;
 
-                let start_offset = program_offset;
-
-                for instruction in &compiled_invocation.instructions {
-                    program_offset += instruction.body.op_size();
-                }
-
-                sierra_statement_info.push(SierraStatementDebugInfo {
-                    start_offset,
-                    end_offset: program_offset,
-                    instruction_idx: instructions.len(),
-                    additional_kind_info: StatementKindDebugInfo::Invoke(
-                        InvokeStatementDebugInfo {
+                program_offset = output.emit(
+                    program_offset,
+                    compiled_invocation.instructions,
+                    compiled_invocation.relocations,
+                    || {
+                        StatementKindDebugInfo::Invoke(InvokeStatementDebugInfo {
                             result_branch_changes: compiled_invocation.results.clone(),
                             ref_values: invoke_refs,
-                        },
-                    ),
-                });
-
-                for mut entry in compiled_invocation.relocations {
-                    entry.instruction_idx += instructions.len();
-                    relocations.push(entry);
-                }
-                instructions.extend(compiled_invocation.instructions);
-
+                        })
+                    },
+                );
                 let branching_libfunc = compiled_invocation.results.len() > 1;
-                // Using a vector of annotations for the loop allows us to clone the annotations
-                // only in the case of more the 1 branch, which is less common.
-                let mut all_updated_annotations = vec![StatementAnnotations {
-                    environment: compiled_invocation.environment,
-                    ..annotations
-                }];
-                while all_updated_annotations.len() < compiled_invocation.results.len() {
-                    all_updated_annotations.push(all_updated_annotations[0].clone());
-                }
+                // Clone only for extra branches and avoid allocating the common single-arm case.
+                let all_updated_annotations = std::iter::repeat_n(
+                    StatementAnnotations {
+                        environment: compiled_invocation.environment,
+                        ..annotations
+                    },
+                    compiled_invocation.results.len(),
+                );
 
                 for ((branch_info, branch_changes), updated_annotations) in
                     zip_eq(&invocation.branches, compiled_invocation.results)
@@ -678,13 +669,7 @@ fn compile_impl(
         &circuits_info.circuits,
         const_segments_max_size,
     )?;
-    relocate_instructions(&relocations, &sierra_statement_info, &consts_info, &mut instructions);
-
-    Ok(CairoProgram {
-        instructions,
-        consts_info,
-        debug_info: CairoProgramDebugInfo { sierra_statement_info },
-    })
+    Ok(output.finish(program_offset, consts_info))
 }
 
 /// Runs basic validations on the given metadata.

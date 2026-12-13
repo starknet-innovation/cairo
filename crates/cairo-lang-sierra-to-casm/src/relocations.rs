@@ -36,11 +36,26 @@ impl Relocation {
         consts_info: &ConstsInfo,
         instruction: &mut Instruction,
     ) {
-        // The offset of the beginning of the const segments.
-        let const_segments_offset = || sierra_statement_info.last().unwrap().end_offset;
+        self.apply_with_offsets(
+            instruction_offset,
+            |idx| sierra_statement_info[idx.0].start_offset,
+            sierra_statement_info.last().unwrap().end_offset,
+            consts_info,
+            instruction,
+        );
+    }
+
+    pub(crate) fn apply_with_offsets(
+        &self,
+        instruction_offset: CodeOffset,
+        statement_offset: impl Fn(StatementIdx) -> CodeOffset,
+        const_segments_offset: CodeOffset,
+        consts_info: &ConstsInfo,
+        instruction: &mut Instruction,
+    ) {
         // The offset of the beginning of the given segment.
         let segment_start_offset =
-            |segment: &ConstSegment| const_segments_offset() + segment.segment_offset;
+            |segment: &ConstSegment| const_segments_offset + segment.segment_offset;
         // The offset of given const ty within the given segment.
         let const_offset = |segment_idx: &u32, ty| {
             let segment = consts_info.segments.get(segment_idx).expect("Segment not found.");
@@ -48,12 +63,12 @@ impl Relocation {
                 + segment.const_offset.get(ty).expect("Const type not found in const segments.")
         };
         let target_pc = match self {
-            Relocation::RelativeStatementId(idx) => sierra_statement_info[idx.0].start_offset,
+            Relocation::RelativeStatementId(idx) => statement_offset(*idx),
             Relocation::SegmentStart(segment_idx) => segment_start_offset(
                 consts_info.segments.get(segment_idx).expect("Segment not found."),
             ),
             Relocation::ConstStart(segment_idx, ty) => const_offset(segment_idx, ty),
-            Relocation::EndOfProgram => const_segments_offset() + consts_info.total_segments_size,
+            Relocation::EndOfProgram => const_segments_offset + consts_info.total_segments_size,
             Relocation::CircuitStart(circ_ty) => const_offset(
                 consts_info.circuit_segments.get(circ_ty).expect("Circuit not found"),
                 circ_ty,

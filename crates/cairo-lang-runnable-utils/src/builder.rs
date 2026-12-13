@@ -128,6 +128,20 @@ impl RunnableBuilder {
         })
     }
 
+    /// Returns the exact instruction size in field words for a build without gas metadata.
+    /// This includes the same registry, AP, constant and relocation checks as [Self::new].
+    /// No entry code or constant data contributes to the result.
+    pub fn instruction_size(sierra_program: &SierraProgram) -> Result<usize, BuildError> {
+        let program_info = ProgramRegistryInfo::new(sierra_program)?;
+        let metadata = create_metadata(sierra_program, &program_info, None)?;
+        Ok(cairo_lang_sierra_to_casm::compiler::compile_instruction_size(
+            sierra_program,
+            &program_info,
+            &metadata,
+            SierraToCasmConfig { gas_usage_check: false, max_bytecode_size: usize::MAX },
+        )?)
+    }
+
     /// Returns the Sierra program.
     pub fn sierra_program(&self) -> &SierraProgram {
         &self.sierra_program
