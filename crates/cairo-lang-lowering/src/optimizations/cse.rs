@@ -10,6 +10,7 @@ use cairo_lang_utils::unordered_hash_map::{Entry, UnorderedHashMap};
 use itertools::Itertools;
 
 use super::config::Scalar;
+use crate::ids::FunctionId;
 use crate::optimizations::var_renamer::VarRenamer;
 use crate::utils::RebuilderEx;
 use crate::{BlockEnd, BlockId, Lowered, Statement, VariableArena, VariableId};
@@ -29,6 +30,8 @@ enum ExpressionKey<'db> {
     Snapshot(VariableId),
     /// A desnap operation with given input.
     Desnap(VariableId),
+    /// Ordered key derivation before implicit builtin threading.
+    Derivation(FunctionId<'db>, VariableId, Option<VariableId>),
     /// A pure function call with given function and inputs.
     PureCall(Scalar<'db>, [VariableId; 2]),
 }
@@ -70,7 +73,12 @@ impl<'db> CseContext<'db> {
     }
 
     /// Processes a statement and returns if it should be eliminated.
-    fn process_statement(&mut self, stmt: &Statement<'db>, reusable: &[Scalar<'db>]) -> bool {
+    fn process_statement(
+        &mut self,
+        stmt: &Statement<'db>,
+        reusable: &[Scalar<'db>],
+        derivations: &[FunctionId<'db>],
+    ) -> bool {
         let outputs = stmt.outputs();
         if outputs.iter().any(|output| self.variables[*output].info.copyable.is_err())
             || stmt
@@ -98,6 +106,21 @@ impl<'db> CseContext<'db> {
                 ExpressionKey::Snapshot(self.resolve_var(s.input.var_id))
             }
             Statement::Desnap(s) => ExpressionKey::Desnap(self.resolve_var(s.input.var_id)),
+            Statement::Call(s)
+                if !s.with_coupon
+                    && !s.is_specialization_base_call
+                    && outputs.len() == 1
+                    && derivations.contains(&s.function) =>
+            {
+                // Preserve input order even for two values of the same type.
+                // Never cache a storage read or suppress an observable effect.
+                let (first, second) = match s.inputs.as_slice() {
+                    [a] => (a, None),
+                    [a, b] => (a, Some(self.resolve_var(b.var_id))),
+                    _ => return false,
+                };
+                ExpressionKey::Derivation(s.function, self.resolve_var(first.var_id), second)
+            }
             Statement::Call(s) => {
                 let Some(op) = Scalar::classify(s, reusable) else { return false };
                 let args = [0, 1].map(|i| self.resolve_var(s.inputs[i].var_id));
@@ -153,10 +176,14 @@ impl<'db> CseContext<'db> {
 ///
 /// Blocks must be ordered topologically for the execution to be valid.
 pub fn cse<'db>(lowered: &mut Lowered<'db>) {
-    cse_with_calls(lowered, &[]);
+    cse_with_calls(lowered, &[], &[]);
 }
 
-pub(super) fn cse_with_calls<'db>(lowered: &mut Lowered<'db>, reusable: &[Scalar<'db>]) {
+pub(super) fn cse_with_calls<'db>(
+    lowered: &mut Lowered<'db>,
+    reusable: &[Scalar<'db>],
+    derivations: &[FunctionId<'db>],
+) {
     if lowered.blocks.is_empty() {
         return;
     }
@@ -168,7 +195,7 @@ pub(super) fn cse_with_calls<'db>(lowered: &mut Lowered<'db>, reusable: &[Scalar
         ctx.expression_map = block_expression_map
             .remove(&block_id)
             .unwrap_or_else(|| panic!("{block_id:?} expressions were not prepared"));
-        block.statements.retain(|stmt| !ctx.process_statement(stmt, reusable));
+        block.statements.retain(|stmt| !ctx.process_statement(stmt, reusable, derivations));
         match &block.end {
             // No following blocks, no need to propagate expressions.
             BlockEnd::NotSet | BlockEnd::Return(..) | BlockEnd::Panic(..) => {}

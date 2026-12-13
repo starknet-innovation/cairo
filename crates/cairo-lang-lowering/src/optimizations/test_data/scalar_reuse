@@ -176,3 +176,43 @@ End:
   Return(v10)
 
 //! > lowering_diagnostics
+
+//! > ==========================================================================
+
+//! > Reuse only the same ordered storage key.
+
+//! > test_runner_name
+test_scalar_reuse
+
+//! > cairo_code
+#[target_function]
+fn foo(x: felt252, y: felt252) -> (felt252, felt252, felt252) {
+    let a = core::pedersen::pedersen(x, y);
+    let b = core::pedersen::pedersen(y, x);
+    (a, b, core::pedersen::pedersen(x, y))
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::felt252, v1: core::felt252
+blk0 (root):
+Statements:
+  (v2: core::felt252) <- core::pedersen::pedersen(v0, v1)
+  (v3: core::felt252) <- core::pedersen::pedersen(v1, v0)
+  (v4: core::felt252) <- core::pedersen::pedersen(v0, v1)
+  (v5: (core::felt252, core::felt252, core::felt252)) <- struct_construct(v2, v3, v4)
+End:
+  Return(v5)
+
+//! > after
+Parameters: v0: core::felt252, v1: core::felt252
+blk0 (root):
+Statements:
+  (v2: core::felt252) <- core::pedersen::pedersen(v0, v1)
+  (v3: core::felt252) <- core::pedersen::pedersen(v1, v0)
+  (v5: (core::felt252, core::felt252, core::felt252)) <- struct_construct(v2, v3, v2)
+End:
+  Return(v5)
+
+//! > lowering_diagnostics
