@@ -9,7 +9,7 @@ use cairo_lang_defs::ids::{ModuleItemId, NamedLanguageElementId};
 use cairo_lang_filesystem::ids::SmolStrId;
 use cairo_lang_semantic::corelib::CorelibSemantic;
 use cairo_lang_semantic::helper::ModuleHelper;
-use cairo_lang_semantic::items::constant::ConstValue;
+use cairo_lang_semantic::items::constant::{ConstValue, ConstValueId};
 use cairo_lang_semantic::items::functions::{GenericFunctionId, ImplGenericFunctionId};
 use cairo_lang_semantic::items::imp::ImplLongId;
 use cairo_lang_semantic::items::module::ModuleSemantic;
@@ -24,8 +24,8 @@ use crate::ids::{
 };
 use crate::optimizations::validate::validate;
 use crate::{
-    BlockEnd, BlockId, Lowered, LoweringStage, MatchInfo, Statement, StatementCall, VarUsage,
-    VariableId,
+    BlockEnd, BlockId, Lowered, LoweringStage, MatchInfo, Statement, StatementCall, StatementConst,
+    VarUsage, VariableId,
 };
 
 fn plain(call: &StatementCall<'_>) -> bool {
@@ -115,14 +115,19 @@ fn operator<'db>(
     Some(f)
 }
 
-fn zero<'db>(db: &'db dyn Database, stmt: &Statement<'db>, id: VariableId) -> bool {
-    let Statement::Const(c) = stmt else { return false };
-    let ConstValue::Struct(xs, ty) = c.value.long(db) else { return false };
-    !c.boxed
+fn zero<'db>(
+    db: &'db dyn Database,
+    stmt: &Statement<'db>,
+    id: VariableId,
+) -> Option<ConstValueId<'db>> {
+    let Statement::Const(c) = stmt else { return None };
+    let ConstValue::Struct(xs, ty) = c.value.long(db) else { return None };
+    (!c.boxed
         && c.output == id
         && *ty == db.core_info().u256
         && xs.len() == 2
-        && xs.iter().all(|x| x.to_int(db).is_some_and(Zero::is_zero))
+        && xs.iter().all(|x| x.to_int(db).is_some_and(Zero::is_zero)))
+    .then_some(c.value)
 }
 
 /// No hidden callers. Require one generated unit and exactly one external
@@ -130,7 +135,7 @@ fn zero<'db>(db: &'db dyn Database, stmt: &Statement<'db>, id: VariableId) -> bo
 fn entry<'db>(
     db: &'db dyn Database,
     main: &Lowered<'db>,
-) -> Option<(BlockId, usize, ConcreteFunctionWithBodyId<'db>)> {
+) -> Option<(BlockId, usize, ConcreteFunctionWithBodyId<'db>, ConstValueId<'db>)> {
     let mut entry = None;
     for (b, block) in main.blocks.iter() {
         for (i, s) in block.statements.iter().enumerate() {
@@ -150,11 +155,11 @@ fn entry<'db>(
                 || call.outputs.len() != 4
                 || opening.var_id == spent.var_id
                 || main.variables[opening.var_id].ty != db.core_info().u256
-                || !block.statements[..i].iter().any(|s| zero(db, s, spent.var_id))
             {
                 return None;
             }
-            entry = Some((b, i, call.function.body(db).ok()??));
+            let value = block.statements[..i].iter().find_map(|s| zero(db, s, spent.var_id))?;
+            entry = Some((b, i, call.function.body(db).ok()??, value));
         }
     }
     entry
@@ -164,6 +169,7 @@ fn rewrite_loop<'db>(
     db: &'db dyn Database,
     id: ConcreteFunctionWithBodyId<'db>,
     body: &mut Lowered<'db>,
+    initial_credit: ConstValueId<'db>,
 ) -> Option<FunctionId<'db>> {
     if body.blocks.len() != 3 || body.variables.iter().any(|(_, v)| v.info.droppable.is_err()) {
         return None;
@@ -193,7 +199,8 @@ fn rewrite_loop<'db>(
     {
         return None;
     }
-    let exit = &body.blocks[none.block_id];
+    let empty = none.block_id;
+    let exit = &body.blocks[empty];
     let [Statement::StructConstruct(unit)] = exit.statements.as_slice() else { return None };
     let BlockEnd::Return(ret, _) = &exit.end else { return None };
     if !unit.inputs.is_empty()
@@ -246,6 +253,14 @@ fn rewrite_loop<'db>(
     statements.remove(statements.len() - 2);
     let Statement::Call(tail) = statements.last_mut()? else { return None };
     tail.inputs[2] = before;
+    // This private result is unused by the caller. Recreate its initial
+    // value at the exit to let trim_unused_params remove both carried
+    // limbs of the dead accumulator from every recursive call.
+    let zero = body.variables.alloc(body.variables[spent].clone());
+    let exit = &mut body.blocks[empty];
+    exit.statements.push(Statement::Const(StatementConst::new_flat(initial_credit, zero)));
+    let BlockEnd::Return(ret, _) = &mut exit.end else { return None };
+    ret[2].var_id = zero;
     Some(original)
 }
 
@@ -271,12 +286,12 @@ fn proposed<'db>(
         return None;
     }
     let main = db.lowered_body(parent, LoweringStage::Monomorphized).ok()?;
-    let (b, i, generated) = entry(db, main)?;
+    let (b, i, generated, initial_credit) = entry(db, main)?;
     if generated != id {
         return None;
     }
     let mut body = db.lowered_body(id, LoweringStage::Monomorphized).ok()?.clone();
-    let debit = rewrite_loop(db, id, &mut body)?;
+    let debit = rewrite_loop(db, id, &mut body, initial_credit)?;
     let mut caller = main.clone();
     let statements = &mut caller.blocks[b].statements;
     let Statement::Call(call) = &mut statements[i] else { return None };
@@ -312,7 +327,7 @@ pub(crate) fn fold<'db>(
     }
     match f.long(db) {
         ConcreteFunctionWithBodyLongId::Semantic(_) => {
-            if let Some((_, _, id)) = entry(db, lowered)
+            if let Some((_, _, id, _)) = entry(db, lowered)
                 && id.base_semantic_function(db) == f.base_semantic_function(db)
                 && let Some((main, _)) = proposed(db, id)
             {
