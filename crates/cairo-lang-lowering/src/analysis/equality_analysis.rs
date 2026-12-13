@@ -87,11 +87,6 @@ impl ArrayItems {
         self.prefix_placeholder.is_none() && self.suffix.is_empty()
     }
 
-    /// Returns an iterator over the real variables of the tracked elements.
-    fn referenced_vars(&self) -> impl Iterator<Item = VariableId> + '_ {
-        self.suffix.iter().filter_map(|f| f.as_var())
-    }
-
     /// Resolves the tracked elements' variables to their representatives.
     fn find_rep(self, info: &mut EqualityState<'_>) -> Self {
         Self { suffix: self.suffix.into_iter().map(|f| f.find_rep(info)).collect(), ..self }
@@ -175,16 +170,15 @@ enum Relation<'db> {
 
 impl<'db> Relation<'db> {
     /// Returns an iterator over all real variables referenced by this relation.
-    fn referenced_vars(&self) -> Box<dyn Iterator<Item = VariableId> + '_> {
-        match self {
+    fn referenced_vars(&self) -> impl Iterator<Item = VariableId> + '_ {
+        let (one, fields): (_, &[FieldVar]) = match self {
             Relation::Box(v) | Relation::Snapshot(v) | Relation::EnumConstruct(_, v) => {
-                Box::new(std::iter::once(*v))
+                (Some(*v), &[])
             }
-            Relation::StructConstruct(_, fields) => {
-                Box::new(fields.iter().filter_map(|f| f.as_var()))
-            }
-            Relation::Array(_, items) => Box::new(items.referenced_vars()),
-        }
+            Relation::StructConstruct(_, fields) => (None, fields),
+            Relation::Array(_, items) => (None, &items.suffix),
+        };
+        one.into_iter().chain(fields.iter().filter_map(|v| v.as_var()))
     }
 
     /// Returns a new Relation with all input variables resolved to their current representatives.
@@ -413,6 +407,8 @@ pub struct EqualityAnalysis<'a, 'db> {
     /// Counter for allocating globally unique ids: `FieldVar::Placeholder`s for unknown fields
     /// after merge, and forgotten array prefix ids.
     next_placeholder: usize,
+    /// Scratch indexed by SSA ID. Each merge resets the bits it marked.
+    seen: Vec<bool>,
     /// The `array_new` extern function id.
     array_new: ExternFunctionId<'db>,
     /// The `array_append` extern function id.
@@ -435,6 +431,7 @@ impl<'a, 'db> EqualityAnalysis<'a, 'db> {
             db,
             lowered,
             next_placeholder: 0,
+            seen: vec![],
             array_new: array_module.extern_function_id("array_new"),
             array_append: array_module.extern_function_id("array_append"),
             array_pop_front: array_module.extern_function_id("array_pop_front"),
@@ -633,6 +630,9 @@ fn merge_array_items(
     (ArrayItems { prefix_placeholder, suffix }, any_data)
 }
 
+/// Left representative to right and merged representatives.
+type Intersections = OrderedHashMap<VariableId, Vec<(VariableId, VariableId)>>;
+
 /// Keeps relational edges that survive the join **without** mapping variables across mismatched
 /// branch equivalence roots: struct fields become placeholders and array runs lose their
 /// identity unless both sides cite the same SSA `VariableId` / prefix id. Box/Snapshot/Enum reuse
@@ -640,24 +640,24 @@ fn merge_array_items(
 fn merge_relations<'db>(
     info1: &EqualityState<'db>,
     info2: &EqualityState<'db>,
-    intersections: &OrderedHashMap<VariableId, Vec<(VariableId, VariableId)>>,
+    intersections: &Intersections,
     result: &mut EqualityState<'db>,
     next_placeholder: &mut usize,
 ) {
     // Index info2's aggregate (struct/array) entries by output representative for lookup in the
     // merge loop. Forward entries are completely authoritative, so we use them to build the index.
     // Structs and arrays are indexed separately so they never cross-match during the intersection.
-    let mut info2_structs_by_output: OrderedHashMap<VariableId, (TypeId<'db>, Vec<FieldVar>)> =
+    let mut info2_structs_by_output: OrderedHashMap<VariableId, (TypeId<'db>, &[FieldVar])> =
         OrderedHashMap::default();
-    let mut info2_arrays_by_output: OrderedHashMap<VariableId, (TypeId<'db>, ArrayItems)> =
+    let mut info2_arrays_by_output: OrderedHashMap<VariableId, (TypeId<'db>, &ArrayItems)> =
         OrderedHashMap::default();
     for (relation, &output2) in info2.forward.iter() {
         match relation {
             Relation::StructConstruct(ty, fields) => {
-                info2_structs_by_output.insert(info2.find_immut(output2), (*ty, fields.clone()));
+                info2_structs_by_output.insert(info2.find_immut(output2), (*ty, fields));
             }
             Relation::Array(ty, items) => {
-                info2_arrays_by_output.insert(info2.find_immut(output2), (*ty, items.clone()));
+                info2_arrays_by_output.insert(info2.find_immut(output2), (*ty, items));
             }
             _ => {}
         }
@@ -721,7 +721,7 @@ fn merge_relations<'db>(
                     let mut any_data = false;
                     let result_fields: Vec<FieldVar> = fields1
                         .iter()
-                        .zip(fields2)
+                        .zip(*fields2)
                         .map(|(f1, f2)| {
                             merge_field(*f1, *f2, result, next_placeholder, &mut any_data)
                         })
@@ -778,33 +778,38 @@ impl<'db, 'a> DataflowAnalyzer<'db, 'a> for EqualityAnalysis<'a, 'db> {
         // id).
         let mut result = EqualityState::default();
 
-        // Group variables by (rep1, rep2) - for variables present in either state.
-        let mut groups: OrderedHashMap<(VariableId, VariableId), Vec<VariableId>> =
-            OrderedHashMap::default();
-
-        // Group by (rep1, rep2). Duplicates are fine - they'll just be added to the same group.
+        // Keep the first member inline: singleton intersections need no extra
+        // allocation. First appearances preserve group and member order.
+        let mut groups = OrderedHashMap::<_, (VariableId, Vec<VariableId>)>::default();
+        self.seen.resize(self.lowered.variables.len(), false);
         for var in merge_referenced_vars(&info1, &info2) {
+            if std::mem::replace(&mut self.seen[var.index()], true) {
+                continue;
+            }
             let key = (info1.find_immut(var), info2.find_immut(var));
-            groups.entry(key).or_default().push(var);
+            groups.entry(key).and_modify(|(_, rest)| rest.push(var)).or_insert((var, vec![]));
         }
 
-        // Union all variables within each group. Members are fresh in `result`
-        // (which was just constructed), so any choice of `keep` is flat-preserving;
-        // the lowest-ID is chosen so the rep is stable/deterministic.
-        for members in groups.values() {
-            let Some(&keep) = members.iter().min_by_key(|v| v.index()) else { continue };
-            for &var in members {
+        let mut intersections = OrderedHashMap::<_, Vec<_>>::default();
+        for (&(rep1, rep2), (first, rest)) in groups.iter() {
+            let keep =
+                rest.iter().fold(*first, |min, &v| if v.index() < min.index() { v } else { min });
+            for &var in std::iter::once(first).chain(rest) {
+                self.seen[var.index()] = false;
                 if var != keep {
-                    result.add_equality(keep, var);
+                    // Disjoint groups and an initially empty forest imply all
+                    // members are fresh. Install the flat parent directly.
+                    result.union_find.insert(var, keep);
                 }
             }
+            intersections.entry(rep1).or_default().push((rep2, keep));
         }
 
-        // Secondary index: rep₁ -> `(rep₂, representative in result)` for relation intersection.
-        let mut intersections: OrderedHashMap<VariableId, Vec<(VariableId, VariableId)>> =
-            OrderedHashMap::default();
-        for (&(rep1, rep2), vars) in groups.iter() {
-            intersections.entry(rep1).or_default().push((rep2, result.find(vars[0])));
+        #[cfg(test)]
+        {
+            let expected = reference_meet(&info1, &info2);
+            assert_eq!(result.union_find, expected.0);
+            assert_eq!(intersections, expected.1);
         }
 
         merge_relations(&info1, &info2, &intersections, &mut result, &mut self.next_placeholder);
@@ -955,4 +960,42 @@ impl<'db, 'a> DataflowAnalyzer<'db, 'a> for EqualityAnalysis<'a, 'db> {
         }
         new_info
     }
+}
+
+/// Full scan with repeated references as an independent oracle for the new grouping.
+#[cfg(test)]
+fn reference_meet(
+    info1: &EqualityState<'_>,
+    info2: &EqualityState<'_>,
+) -> (OrderedHashMap<VariableId, VariableId>, Intersections) {
+    let mut result = EqualityState::default();
+    // Group variables by (rep1, rep2) - for variables present in either state.
+    let mut groups: OrderedHashMap<(VariableId, VariableId), Vec<VariableId>> =
+        OrderedHashMap::default();
+
+    // Group by (rep1, rep2). Duplicates are fine - they'll just be added to the same group.
+    for var in merge_referenced_vars(info1, info2) {
+        let key = (info1.find_immut(var), info2.find_immut(var));
+        groups.entry(key).or_default().push(var);
+    }
+
+    // Union all variables within each group. Members are fresh in `result`
+    // (which was just constructed), so any choice of `keep` is flat-preserving;
+    // the lowest-ID is chosen so the rep is stable/deterministic.
+    for members in groups.values() {
+        let Some(&keep) = members.iter().min_by_key(|v| v.index()) else { continue };
+        for &var in members {
+            if var != keep {
+                result.add_equality(keep, var);
+            }
+        }
+    }
+
+    // Secondary index: rep₁ -> `(rep₂, representative in result)` for relation intersection.
+    let mut intersections: Intersections = OrderedHashMap::default();
+    for (&(rep1, rep2), vars) in groups.iter() {
+        intersections.entry(rep1).or_default().push((rep2, result.find(vars[0])));
+    }
+
+    (result.union_find, intersections)
 }
