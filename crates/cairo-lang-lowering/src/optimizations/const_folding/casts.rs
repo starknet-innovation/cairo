@@ -1,6 +1,6 @@
 //! Carry a typed witness across a conversion to felt252. The field itself
 //! is never assigned a signed or unsigned range. A witness comes either
-//! from an actual conversion in this block or from a dominating success
+//! from a dominating conversion statement or from a dominating success
 //! payload for the identical SSA input.
 use cairo_lang_semantic::GenericArgumentId;
 use cairo_lang_semantic::corelib::CorelibSemantic;
@@ -43,27 +43,6 @@ struct Site<'a, 'db> {
 }
 
 impl<'db> Site<'_, 'db> {
-    /// Only one conversion ends a block, so a reverse scan visits each
-    /// statement at most once across all candidates in the function.
-    fn local(&self, id: BlockId, input: VariableId) -> Option<Edit<'db>> {
-        for stmt in self.lowered.blocks[id].statements.iter().rev() {
-            let Statement::Call(call) = stmt else { continue };
-            if call.outputs.as_slice() != [input] {
-                continue;
-            }
-            let [arg] = call.inputs.as_slice() else { return None };
-            if call.with_coupon || call.is_specialization_base_call {
-                return None;
-            }
-            let (op, _) = call.function.get_extern(self.db)?;
-            if self.lib.upcast_fns.contains(&op) {
-                return self.success(arg.var_id);
-            }
-            return None;
-        }
-        None
-    }
-
     fn success(&self, source: VariableId) -> Option<Edit<'db>> {
         let dest = self.check.payload;
         let src = &self.lowered.variables[source];
@@ -135,6 +114,49 @@ impl<'db> Site<'_, 'db> {
     }
 }
 
+/// Index the prefix ending at the latest conversion site. A record may
+/// be serialized entirely before its first field is checked. Requiring
+/// local definitions would then hide every witness after that first test.
+#[derive(Default)]
+struct Embeddings {
+    next: usize,
+    sources: UnorderedHashMap<VariableId, (BlockId, VariableId)>,
+}
+
+impl Embeddings {
+    fn find<'db>(
+        &mut self,
+        site: &Site<'_, 'db>,
+        id: BlockId,
+        input: VariableId,
+        dominance: &mut Option<Dominators>,
+    ) -> Option<VariableId> {
+        for block in (self.next..=id.0).map(BlockId) {
+            for stmt in &site.lowered.blocks[block].statements {
+                let Statement::Call(c) = stmt else { continue };
+                let [arg] = c.inputs.as_slice() else { continue };
+                let &[out] = c.outputs.as_slice() else { continue };
+                if !c.with_coupon
+                    && !c.is_specialization_base_call
+                    && site.lowered.variables[out].ty == site.lib.felt252
+                    && c.function
+                        .get_extern(site.db)
+                        .is_some_and(|(op, _)| site.lib.upcast_fns.contains(&op))
+                {
+                    self.sources.insert(out, (block, arg.var_id));
+                }
+            }
+        }
+        self.next = id.0 + 1;
+        let &(block, source) = self.sources.get(&input)?;
+        (block == id
+            || dominance
+                .get_or_insert_with(|| Dominators::analyze(site.lowered))
+                .dominates(block, id))
+        .then_some(source)
+    }
+}
+
 /// Use the original topological graph for all proofs. Commit edits together,
 /// then expose the narrower operands to checked arithmetic and CSE.
 pub(crate) fn fold<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>) {
@@ -148,6 +170,7 @@ pub(crate) fn fold<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>) {
     }
 
     let mut checks = UnorderedHashMap::<VariableId, Vec<Check>>::default();
+    let mut embeddings = Embeddings::default();
     let mut incoming = None;
     let mut dominance = None;
     let mut changes = Vec::new();
@@ -179,20 +202,23 @@ pub(crate) fn fold<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>) {
         }
         let site = Site { db, lib, lowered, info, check, split, target };
         let history = checks.entry(input.var_id).or_default();
-        let edit = site.local(id, input.var_id).or_else(|| {
-            // Bound lookup cost even with many mutually exclusive arms.
-            history.iter().rev().take(8).find_map(|prior| {
-                let dom = dominance.get_or_insert_with(|| Dominators::analyze(lowered));
-                let proven = |arm: BlockId| pred[arm.0] == 1 && dom.dominates(arm, id);
-                if proven(prior.success) {
-                    site.success(prior.payload)
-                } else if proven(prior.failure) {
-                    site.failure(prior.payload)
-                } else {
-                    None
-                }
-            })
-        });
+        let edit = embeddings
+            .find(&site, id, input.var_id, &mut dominance)
+            .and_then(|source| site.success(source))
+            .or_else(|| {
+                // Bound lookup cost even with many mutually exclusive arms.
+                history.iter().rev().take(8).find_map(|prior| {
+                    let dom = dominance.get_or_insert_with(|| Dominators::analyze(lowered));
+                    let proven = |arm: BlockId| pred[arm.0] == 1 && dom.dominates(arm, id);
+                    if proven(prior.success) {
+                        site.success(prior.payload)
+                    } else if proven(prior.failure) {
+                        site.failure(prior.payload)
+                    } else {
+                        None
+                    }
+                })
+            });
         // An equivalent directional guard still carries a fresh witness.
         if !matches!(edit, Some((_, BlockEnd::Goto(..)))) {
             history.push(check);

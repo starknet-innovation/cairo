@@ -38,7 +38,11 @@ pub enum OptimizationPhase<'db> {
     /// Check closed multiword sums before inlining their carry branches.
     FuseWordSums,
     BranchInversion,
+    /// Expose a fixed local cursor to the following constant propagation.
+    InlineLocalReader,
     ConstFolding,
+    /// Remove checked reads whose exact length and payload are known.
+    ElideArrayReads,
     /// Recover a typed field witness for checked conversions.
     ReuseCastWitnesses,
     /// Recover type bounds after scalarization and forwarding.
@@ -120,6 +124,9 @@ impl<'db> ApplyOptimization<'db> for OptimizationPhase<'db> {
                 super::const_folding::arithmetic::fusion::words::fold(db, lowered)
             }
             OptimizationPhase::BranchInversion => branch_inversion(db, lowered),
+            OptimizationPhase::InlineLocalReader => {
+                super::const_folding::cursor::local::expose(db, function, lowered)
+            }
             OptimizationPhase::ConstFolding => const_folding(db, function, lowered),
             OptimizationPhase::ReuseLinearWitnesses => {
                 super::const_folding::relations::fold(db, function, lowered)
@@ -148,6 +155,11 @@ impl<'db> ApplyOptimization<'db> for OptimizationPhase<'db> {
                         reusable_binary(db),
                         Some(key_derivations(db)),
                     );
+                }
+            }
+            OptimizationPhase::ElideArrayReads => {
+                if super::const_folding::arrays::fold(db, lowered) {
+                    reorder_statements(db, lowered);
                 }
             }
             OptimizationPhase::ReuseCastWitnesses => super::const_folding::casts::fold(db, lowered),
@@ -275,6 +287,7 @@ pub fn baseline_optimization_strategy<'db>(db: &'db dyn Database) -> Optimizatio
                 OptimizationPhase::ReorderStatements,
                 // Must be right before const folding.
                 OptimizationPhase::ReorganizeBlocks,
+                OptimizationPhase::InlineLocalReader,
                 OptimizationPhase::ConstFolding,
                 OptimizationPhase::OptimizeMatches,
                 OptimizationPhase::SplitStructs,
@@ -287,6 +300,7 @@ pub fn baseline_optimization_strategy<'db>(db: &'db dyn Database) -> Optimizatio
                 OptimizationPhase::VariableForwarding,
                 OptimizationPhase::ReorderStatements,
                 OptimizationPhase::ReorganizeBlocks,
+                OptimizationPhase::ElideArrayReads,
                 OptimizationPhase::ReuseCastWitnesses,
                 OptimizationPhase::CheckedArithmetic,
                 // Performing CSE here after blocks are the most contiguous, to reach maximum

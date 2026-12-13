@@ -165,3 +165,54 @@ fn test_cast_witnesses(
         &[OptimizationPhase::ReuseCastWitnesses, OptimizationPhase::Validate],
     )
 }
+
+cairo_lang_test_utils::test_file_test!(
+    array_reads,
+    "src/optimizations/test_data",
+    { array_reads: "array_reads", },
+    test_array_reads
+);
+
+fn test_array_reads(
+    inputs: &OrderedHashMap<String, String>,
+    _args: &OrderedHashMap<String, String>,
+) -> TestRunnerResult {
+    use OptimizationPhase::*;
+    run_lowering_phases_test(
+        inputs,
+        LoweringStage::PreOptimizations,
+        &[
+            ApplyInlining { enable_const_folding: true },
+            ReturnOptimization,
+            ReorganizeBlocks,
+            ReorderStatements,
+            BranchInversion,
+            ReorderStatements,
+            VariableForwarding,
+            ReorderStatements,
+            ReorganizeBlocks,
+            OptimizeMatches,
+            ReorderStatements,
+            ReorganizeBlocks,
+        ],
+        &[
+            InlineLocalReader,
+            ConstFolding,
+            OptimizeMatches,
+            SplitStructs,
+            ReorganizeBlocks,
+            ReorderStatements,
+            OptimizeMatches,
+            ReorganizeBlocks,
+            Reboxing,
+            ReorderStatements,
+            VariableForwarding,
+            ReorderStatements,
+            ReorganizeBlocks,
+            ElideArrayReads,
+            ReuseCastWitnesses,
+            ReorderStatements,
+            Validate,
+        ],
+    )
+}

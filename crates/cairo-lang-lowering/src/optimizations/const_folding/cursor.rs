@@ -2,6 +2,8 @@
 //! A caller guarding an immutable read can also reuse that read. In a
 //! recursive consumer with no such guard, keep the entire decoder and
 //! separately forward each arm's observed cursor.
+pub(crate) mod local;
+
 use cairo_lang_semantic::MatchArmSelector;
 use cairo_lang_semantic::helper::ModuleHelper;
 use salsa::Database;
