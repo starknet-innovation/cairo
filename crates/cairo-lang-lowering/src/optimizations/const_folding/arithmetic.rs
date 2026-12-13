@@ -355,6 +355,11 @@ pub(crate) fn fold<'db>(
         {
             field::convert(&mut ctx, info, &mut block.statements)
         } else if lib.downcast_fns.get(&id) == Some(&false) {
+            if let Some(end) = signed.product(&mut ctx, info, &mut block.statements) {
+                block.end = end;
+                changed = true;
+                continue;
+            }
             if ctx.product_for_cast(info, &mut block.statements).is_some() {
                 changed = true;
             }

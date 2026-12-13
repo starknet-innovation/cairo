@@ -8,6 +8,7 @@ use cairo_lang_utils::unordered_hash_map::UnorderedHashMap;
 use num_traits::ToPrimitive;
 
 use super::{ConstFoldingContext, Operation, Target, bounded_function, merge, names};
+use crate::ids::LocationId;
 use crate::optimizations::proof::Signed;
 use crate::{
     BlockEnd, MatchExternInfo, Statement, StatementCall, StatementConst, VarUsage, Variable,
@@ -96,8 +97,69 @@ impl<'db> Witnesses<'db> {
         if dest.lo >= 0 || info.inputs.iter().any(|v| ctx.variables[v.var_id].ty != ty) {
             return None;
         }
-        let [mut a, mut b] = [self.term(ctx, *lhs)?, self.term(ctx, *rhs)?];
-        if a.input.is_none() && op == Operation::Add {
+        let (source, range) = self.emit(ctx, [*lhs, *rhs], dest, op, info.location, stmts)?;
+        stmts.push(merge::upcast(ctx, source, ty, output));
+        self.record(output, source, range);
+        Some(BlockEnd::Goto(success.block_id, Default::default()))
+    }
+
+    /// A wide multiply is total. Replace it in place only if the signed
+    /// narrowing cannot fail and the original result can be reconstructed
+    /// there for any other consumer, including the failure path of a later call.
+    pub(super) fn product(
+        &mut self,
+        ctx: &mut ConstFoldingContext<'db, '_>,
+        info: &MatchExternInfo<'db>,
+        stmts: &mut Vec<Statement<'db>>,
+    ) -> Option<BlockEnd<'db>> {
+        let [input] = info.inputs.as_slice() else { return None };
+        let [success, _] = info.arms.as_slice() else { return None };
+        let &[output] = success.var_ids.as_slice() else { return None };
+        let ty = ctx.variables[output].ty;
+        let dest = primitive(ctx, ty)?;
+        if dest.lo >= 0 {
+            return None;
+        }
+        let wide = ctx.variables[input.var_id].ty;
+        if !primitive(ctx, wide)?.includes(dest) || wide == ty {
+            return None;
+        }
+        let (idx, mul) = stmts.iter().enumerate().rev().find_map(|(idx, stmt)| {
+            let Statement::Call(c) = stmt else { return None };
+            (c.outputs.as_slice() == [input.var_id]).then_some((idx, c))
+        })?;
+        let (id, args) = mul.function.get_extern(ctx.db)?;
+        if !ctx.wide_mul_fns.contains(&id)
+            || !args.is_empty()
+            || mul.with_coupon
+            || mul.is_specialization_base_call
+            || !mul.inputs.iter().all(|x| ctx.variables[x.var_id].ty == ty)
+        {
+            return None;
+        }
+        let [lhs, rhs] = mul.inputs.as_slice() else { return None };
+        let mut replacement = Vec::new();
+        let (source, range) =
+            self.emit(ctx, [*lhs, *rhs], dest, Operation::Mul, mul.location, &mut replacement)?;
+        replacement.push(merge::upcast(ctx, source, wide, input.var_id));
+        stmts.splice(idx..=idx, replacement);
+        stmts.push(merge::upcast(ctx, source, ty, output));
+        self.record(input.var_id, source, range);
+        self.record(output, source, range);
+        Some(BlockEnd::Goto(success.block_id, Default::default()))
+    }
+
+    fn emit(
+        &self,
+        ctx: &mut ConstFoldingContext<'db, '_>,
+        [lhs, rhs]: [VarUsage<'db>; 2],
+        dest: Signed,
+        op: Operation,
+        location: LocationId<'db>,
+        stmts: &mut Vec<Statement<'db>>,
+    ) -> Option<(VarUsage<'db>, Signed)> {
+        let [mut a, mut b] = [self.term(ctx, lhs)?, self.term(ctx, rhs)?];
+        if a.input.is_none() && op != Operation::Sub {
             std::mem::swap(&mut a, &mut b);
         }
         if a.input.is_none() && b.input.is_none() {
@@ -109,7 +171,6 @@ impl<'db> Witnesses<'db> {
         let (helper, name) = names(op);
         let args = [a.ty, b.ty].map(GenericArgumentId::Type).to_vec();
         let function = bounded_function(db, helper, name, args, &[("Result", result)])?;
-        let location = info.location;
         let inputs = [a, b].map(|arg| {
             arg.input.unwrap_or_else(|| {
                 let var_id =
@@ -128,9 +189,6 @@ impl<'db> Witnesses<'db> {
             with_coupon: false,
             is_specialization_base_call: false,
         }));
-        let source = VarUsage { var_id, location };
-        stmts.push(merge::upcast(ctx, source, ty, output));
-        self.0.insert(output, (source, range));
-        Some(BlockEnd::Goto(success.block_id, Default::default()))
+        Some((VarUsage { var_id, location }, range))
     }
 }

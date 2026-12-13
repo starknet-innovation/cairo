@@ -32,6 +32,15 @@ impl Signed {
             Operation::Sub if target.bounded_sub => {
                 Self { lo: self.lo.checked_sub(rhs.hi)?, hi: self.hi.checked_sub(rhs.lo)? }
             }
+            Operation::Mul if target.bounded_mul => {
+                let corners = [
+                    self.lo.checked_mul(rhs.lo)?,
+                    self.lo.checked_mul(rhs.hi)?,
+                    self.hi.checked_mul(rhs.lo)?,
+                    self.hi.checked_mul(rhs.hi)?,
+                ];
+                Self { lo: *corners.iter().min()?, hi: *corners.iter().max()? }
+            }
             _ => return None,
         };
         // Reconstruct both endpoints without using the forward operators.
@@ -44,7 +53,30 @@ impl Signed {
                 out.lo.checked_add(rhs.hi) == Some(self.lo)
                     && out.hi.checked_add(rhs.lo) == Some(self.hi)
             }
-            Operation::Mul => false,
+            Operation::Mul => {
+                // Check each claimed corner through division and remainder.
+                // MIN / -1 cannot certify a representable factor.
+                let mut seen_lo = false;
+                let mut seen_hi = false;
+                for x in [self.lo, self.hi] {
+                    for y in [rhs.lo, rhs.hi] {
+                        let p = x.checked_mul(y)?;
+                        if p < out.lo
+                            || p > out.hi
+                            || (if x == 0 {
+                                p != 0
+                            } else {
+                                p.checked_div(x)? != y || p.checked_rem(x)? != 0
+                            })
+                        {
+                            return None;
+                        }
+                        seen_lo |= p == out.lo;
+                        seen_hi |= p == out.hi;
+                    }
+                }
+                seen_lo && seen_hi
+            }
         };
         (exact && dest.includes(out)).then_some(out)
     }
@@ -53,6 +85,29 @@ impl Signed {
 #[cfg(test)]
 mod test {
     use super::*;
+
+    #[test]
+    fn exact_corners_across_zero() {
+        let a = Signed { lo: -128, hi: 127 };
+        let b = Signed { lo: -3, hi: 7 };
+        let out = Signed { lo: -896, hi: 889 };
+        assert_eq!(a.plan(Operation::Mul, b, out, Target::SIERRA), Some(out));
+        assert_eq!(a.plan(Operation::Mul, b, Signed { lo: -895, ..out }, Target::SIERRA), None);
+        assert_eq!(b.plan(Operation::Mul, a, Signed { hi: 888, ..out }, Target::SIERRA), None);
+        for target in [
+            Target { bounded_mul: false, ..Target::SIERRA },
+            Target { upcast: false, ..Target::SIERRA },
+        ] {
+            assert_eq!(a.plan(Operation::Mul, b, out, target), None);
+        }
+        let wide = Signed { lo: i128::MIN, hi: i128::MAX };
+        assert_eq!(
+            wide.plan(Operation::Mul, Signed { lo: -1, hi: -1 }, wide, Target::SIERRA),
+            None
+        );
+        let zero = Signed { lo: 0, hi: 0 };
+        assert_eq!(zero.plan(Operation::Mul, wide, wide, Target::SIERRA), Some(zero));
+    }
 
     #[test]
     fn reject_endpoint_overflow_in_both_directions() {
