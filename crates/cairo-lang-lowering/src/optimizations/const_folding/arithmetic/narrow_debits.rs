@@ -125,6 +125,19 @@ fn conversion<'db>(
     .then_some(*arg)
 }
 
+/// The first amount determines the kind of region. A widening
+/// after an opaque-word prefix must not hide that prefix.
+pub(super) fn starts<'db>(
+    db: &'db dyn Database,
+    lowered: &Lowered<'db>,
+    defs: &DefSites,
+    amount: VariableId,
+) -> bool {
+    let Some(DefLocation::Statement((b, i))) = defs[amount.index()] else { return false };
+    let Statement::Call(call) = &lowered.blocks[b].statements[i] else { return false };
+    conversion(db, lowered, call).is_some()
+}
+
 struct Add<'db> {
     operation: FunctionId<'db>,
     ty: TypeId<'db>,

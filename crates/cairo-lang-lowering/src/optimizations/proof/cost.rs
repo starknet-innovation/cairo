@@ -146,10 +146,11 @@ impl OptimizationTarget {
         self.field_sum && self.field_debit && self.max_materializations <= 2 && count >= 3
     }
 
-    /// A charge composed of full low limbs may need one three-check
-    /// split before the single retained subtraction.
+    /// A charge composed of full low limbs may need a three-check
+    /// split and two checks for the retained subtraction. Require a
+    /// strict improvement even on this high-carry success path.
     pub(crate) fn prefers_half_debit(self, count: usize) -> bool {
-        self.field_sum && self.max_materializations <= 2 && count >= 3
+        self.field_sum && self.upcast && self.max_materializations <= 2 && count > 5
     }
 
     /// Limit the witnesses exposed to consumers before they can depend on
@@ -205,6 +206,23 @@ mod tests {
         assert!(!expensive.prefers_field_sum(usize::MAX));
         assert!(!expensive.prefers_word_sum(usize::MAX));
         assert!(!expensive.prefers_word_debit(usize::MAX));
+    }
+
+    #[test]
+    fn split_debit_requires_a_strict_range_check_saving() {
+        for bits in 0..4 {
+            for cost in 0..4 {
+                let target = OptimizationTarget {
+                    field_sum: bits & 1 != 0,
+                    upcast: bits & 2 != 0,
+                    max_materializations: cost,
+                    ..OptimizationTarget::SIERRA
+                };
+                for n in 0..=256 {
+                    assert_eq!(target.prefers_half_debit(n), bits == 3 && cost <= 2 && n >= 6);
+                }
+            }
+        }
     }
 
     #[test]

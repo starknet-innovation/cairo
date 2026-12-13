@@ -235,6 +235,7 @@ fn region<'db>(
     wrapper: &Wrapper<'db>,
     preds: &[usize],
     uses: &UseSites,
+    include_widenings: bool,
 ) -> Vec<Node<'db>> {
     let mut block = start;
     let mut producers = UnorderedHashMap::<VariableId, usize>::default();
@@ -304,7 +305,7 @@ fn region<'db>(
         }
         let count = uses.use_count(*result);
         let adjacent = continuation.statements.len() == 2
-            || (wrapper.kind == Kind::Debit && narrow::adjacent(&continuation.statements, uses));
+            || (include_widenings && narrow::adjacent(&continuation.statements, uses));
         if !adjacent || count == 0 || nodes.len() - closed >= 64 || nodes.len() == 256 {
             break;
         }
@@ -577,7 +578,11 @@ impl<'db> Emitter<'db, '_> {
 }
 
 pub(crate) fn fold<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>) {
-    if db.optimizations().skip_const_folding() || lowered.blocks.len() < 5 {
+    let target = Target::get(db);
+    if db.optimizations().skip_const_folding()
+        || lowered.blocks.len() < 5
+        || !(target.field_sum || (target.upcast && target.bounded_add))
+    {
         return;
     }
     let starts = lowered
@@ -588,7 +593,7 @@ pub(crate) fn fold<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>) {
             if lowered.variables[call.inputs[0].var_id].ty != db.core_info().u256 {
                 return None;
             }
-            Some((b, call.function, canonical(db, call.function)?))
+            Some((b, call.function, canonical(db, call.function)?, call.inputs[1].var_id))
         })
         .collect::<Vec<_>>();
     if starts.len() < 2 {
@@ -601,7 +606,7 @@ pub(crate) fn fold<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>) {
     let mut covered = vec![false; lowered.blocks.len()];
     let mut proposed = lowered.clone();
     let mut changed = false;
-    for (start, f, kind) in starts {
+    for (start, f, kind, amount) in starts {
         if covered[start.0] {
             continue;
         }
@@ -610,25 +615,22 @@ pub(crate) fn fold<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>) {
             Kind::Debit => &debit,
         };
         let Some(wrapper) = cache.get_or_init(|| wrapper(db, f, kind)) else { continue };
-        let nodes = region(lowered, start, wrapper, &preds, &uses);
-        let target = Target::get(db);
+        let include_widenings = kind == Kind::Debit && narrow::starts(db, lowered, &defs, amount);
+        let nodes = region(lowered, start, wrapper, &preds, &uses, include_widenings);
         let profitable = match kind {
             Kind::Sum => target.prefers_word_sum(nodes.len()),
             Kind::Debit => target.prefers_word_debit(nodes.len()),
         };
-        let narrow =
-            (kind == Kind::Debit).then(|| narrow::plan(db, lowered, &defs, &nodes)).flatten();
+        let narrow = include_widenings.then(|| narrow::plan(db, lowered, &defs, &nodes)).flatten();
         if narrow.is_none() && !profitable {
             continue;
         }
         for node in &nodes {
             covered[node.block.0] = true;
         }
-        // Only the narrow plan is allowed to discard a conversion.
-        // The ordinary word emitter requires strictly adjacent calls.
+        // Only a verified narrow plan may discard interleaved statements.
         if narrow.is_none()
-            && (nodes[1..].iter().any(|node| lowered.blocks[node.block].statements.len() != 2)
-                || !compatible_inputs(lowered, &defs, &nodes, kind))
+            && (include_widenings || !compatible_inputs(lowered, &defs, &nodes, kind))
         {
             continue;
         }
