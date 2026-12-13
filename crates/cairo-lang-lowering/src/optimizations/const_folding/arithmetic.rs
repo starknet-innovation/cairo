@@ -326,7 +326,7 @@ pub(crate) fn fold<'db>(
     let mut changed = false;
     for i in 0..lowered.blocks.len() {
         guards.leave(&mut ctx);
-        merges.analyze(&mut ctx, &lowered.blocks, BlockId(i), &mut demand);
+        merges.analyze(&mut ctx, &lowered.blocks, BlockId(i), &mut demand, Some(&mut signed));
         guards.enter(&mut ctx, BlockId(i));
         let block = &mut lowered.blocks[BlockId(i)];
         observe(&mut ctx, &block.statements, &mut fields, Some(&mut signed), &mut demand);

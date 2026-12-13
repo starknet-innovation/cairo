@@ -23,7 +23,10 @@ struct Term<'db> {
     bounds: Signed,
 }
 
-fn primitive<'db>(ctx: &ConstFoldingContext<'db, '_>, ty: TypeId<'db>) -> Option<Signed> {
+pub(super) fn primitive<'db>(
+    ctx: &ConstFoldingContext<'db, '_>,
+    ty: TypeId<'db>,
+) -> Option<Signed> {
     let range = ctx.type_value_ranges.get(&ty)?;
     Some(Signed { lo: range.min.to_i128()?, hi: range.max.to_i128()? })
 }
@@ -63,6 +66,19 @@ impl<'db> Witnesses<'db> {
         }
         let (src, bounds) = self.0.get(&input.var_id).copied()?;
         Some(Term { input: Some(src), ty: ctx.variables[src.var_id].ty, bounds })
+    }
+
+    pub(super) fn edge(
+        &self,
+        ctx: &ConstFoldingContext<'db, '_>,
+        input: VarUsage<'db>,
+    ) -> Option<(Option<VarUsage<'db>>, Signed)> {
+        let term = self.term(ctx, input)?;
+        Some((term.input, term.bounds))
+    }
+
+    pub(super) fn record(&mut self, wide: VariableId, src: VarUsage<'db>, bounds: Signed) {
+        self.0.insert(wide, (src, bounds));
     }
 
     pub(super) fn reduce(

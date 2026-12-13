@@ -1,23 +1,29 @@
-//! Transport unsigned witnesses across goto edges. A pending join is a virtual
+//! Transport signed and unsigned witnesses across goto edges. A pending join is a virtual
 //! SSA definition until a successful rewrite actually uses its narrower type.
 //! No executable statements are emitted for undemanded joins.
 use cairo_lang_semantic::corelib::{CorelibSemantic, bounded_int_ty};
 use cairo_lang_semantic::items::constant::ConstValue;
 use cairo_lang_semantic::{GenericArgumentId, TypeId};
 use cairo_lang_utils::Intern;
+use num_bigint::BigInt;
 
-use super::{ConstFoldingContext, Interval, Operand};
+use super::{ConstFoldingContext, Interval, signed};
 use crate::blocks::Blocks;
 use crate::ids::SemanticFunctionIdEx;
 use crate::{
     BlockEnd, BlockId, Statement, StatementCall, StatementConst, VarUsage, Variable, VariableId,
 };
 
+enum Incoming<'db> {
+    Value(VarUsage<'db>),
+    Literal(BigInt),
+}
+
 struct Plan<'db> {
     block: BlockId,
     wide: VariableId,
     narrow: VarUsage<'db>,
-    edges: Vec<(BlockId, Operand<'db>)>,
+    edges: Vec<(BlockId, Incoming<'db>)>,
 }
 
 /// Discover incoming edges before changing any terminators. The only graph
@@ -25,6 +31,8 @@ struct Plan<'db> {
 /// invalidates the entire join, regardless of the other incoming gotos.
 pub(super) struct Merges<'db> {
     preds: Vec<Option<Vec<BlockId>>>,
+    // Reuse the scratch space for incoming intervals across joins.
+    ranges: Vec<Interval>,
     plans: Vec<Plan<'db>>,
 }
 
@@ -48,7 +56,7 @@ impl<'db> Merges<'db> {
                 _ => {}
             }
         }
-        Self { preds, plans: Vec::new() }
+        Self { preds, plans: Vec::new(), ranges: Vec::new() }
     }
 
     pub(super) fn analyze(
@@ -57,18 +65,20 @@ impl<'db> Merges<'db> {
         blocks: &Blocks<'db>,
         block: BlockId,
         demand: &mut super::Demand,
+        mut signed: Option<&mut signed::Witnesses<'db>>,
     ) {
         let Some(preds) = &self.preds[block.0] else { return };
         let Some(&first) = preds.first() else { return };
         let BlockEnd::Goto(_, remap) = &blocks[first].end else { return };
         for &wide in remap.keys() {
-            if let Some(plan) = Self::plan(ctx, blocks, block, wide, preds) {
+            if let Some(plan) =
+                Self::plan(ctx, blocks, block, wide, preds, signed.as_deref_mut(), &mut self.ranges)
+            {
                 for (_, edge) in &plan.edges {
-                    if let Some(src) = edge.source {
+                    if let Incoming::Value(src) = edge {
                         demand.link(plan.narrow.var_id, src.var_id);
                     }
                 }
-                ctx.widened_from.insert(wide, plan.narrow);
                 self.plans.push(plan);
             }
         }
@@ -80,37 +90,84 @@ impl<'db> Merges<'db> {
         block: BlockId,
         wide: VariableId,
         preds: &[BlockId],
+        signed: Option<&mut signed::Witnesses<'db>>,
+        ranges: &mut Vec<Interval>,
     ) -> Option<Plan<'db>> {
         let dest = &ctx.variables[wide];
-        // A field join has no useful bound on its own. Every incoming
-        // edge must supply an independent, non-wrapping unsigned witness.
-        let limit =
-            if dest.ty == ctx.felt252 { None } else { Some(ctx.unsigned_interval(dest.ty)?) };
-        if dest.info.copyable.is_err() || limit.is_some_and(|l| l.lo != 0) {
+        if dest.info.copyable.is_err() {
             return None;
         }
-        let mut edges = Vec::with_capacity(preds.len());
-        for &pred in preds {
+        let location = dest.location;
+        let mut edges = Vec::new();
+        let incoming = |pred: BlockId| {
             let BlockEnd::Goto(target, mapping) = &blocks[pred].end else { return None };
             let src = *mapping.get(&wide)?;
-            if *target != block || ctx.variables[src.var_id].ty != dest.ty {
-                return None;
-            }
-            let operand = ctx.operand(src)?;
-            if Some(operand.bounds) == limit {
-                return None;
-            }
-            edges.push((pred, operand));
-        }
-        let ranges = edges.iter().map(|(_, src)| src.bounds);
-        let bounds = match limit {
-            Some(wide) => Interval::merge(ranges, wide)?,
-            None => Interval::hull(ranges)?,
+            (*target == block && ctx.variables[src.var_id].ty == dest.ty).then_some(src)
         };
-        let ty = bounded_int_ty(ctx.db, bounds.lo.into(), bounds.hi.into());
-        let location = dest.location;
-        let var_id = ctx.variables.alloc(Variable::with_default_context(ctx.db, ty, location));
-        Some(Plan { block, wide, narrow: VarUsage { var_id, location }, edges })
+        let signed_dest = signed::primitive(ctx, dest.ty).filter(|ty| ty.lo < 0);
+        let narrow = if let Some(limit) = signed_dest {
+            let witnesses = signed?;
+            let mut hull = None;
+            for &pred in preds {
+                let (value, bounds) = witnesses.edge(ctx, incoming(pred)?)?;
+                if !limit.includes(bounds) {
+                    return None;
+                }
+                hull = Some(hull.map_or(bounds, |prior| bounds.hull(prior)));
+                if edges.is_empty() {
+                    edges.reserve(preds.len());
+                }
+                edges.push((
+                    pred,
+                    value.map_or_else(|| Incoming::Literal(bounds.lo.into()), Incoming::Value),
+                ));
+            }
+            let bounds = hull?;
+            if bounds == limit || !limit.includes(bounds) {
+                return None;
+            }
+            let ty = bounded_int_ty(ctx.db, bounds.lo.into(), bounds.hi.into());
+            let var_id = ctx.variables.alloc(Variable::with_default_context(ctx.db, ty, location));
+            let witness = VarUsage { var_id, location };
+            witnesses.record(wide, witness, bounds);
+            witness
+        } else {
+            // A field join has no useful bound on its own. Every incoming
+            // edge must supply an independent, non-wrapping unsigned witness.
+            let limit =
+                if dest.ty == ctx.felt252 { None } else { Some(ctx.unsigned_interval(dest.ty)?) };
+            if limit.is_some_and(|l| l.lo != 0) {
+                return None;
+            }
+            ranges.clear();
+            for &pred in preds {
+                let operand = ctx.operand(incoming(pred)?)?;
+                if Some(operand.bounds) == limit {
+                    return None;
+                }
+                ranges.push(operand.bounds);
+                if edges.is_empty() {
+                    edges.reserve(preds.len());
+                }
+                edges.push((
+                    pred,
+                    operand.source.map_or_else(
+                        || Incoming::Literal(operand.bounds.lo.into()),
+                        Incoming::Value,
+                    ),
+                ));
+            }
+            let bounds = match limit {
+                Some(wide) => Interval::merge(ranges.iter().copied(), wide)?,
+                None => Interval::hull(ranges.iter().copied())?,
+            };
+            let ty = bounded_int_ty(ctx.db, bounds.lo.into(), bounds.hi.into());
+            let var_id = ctx.variables.alloc(Variable::with_default_context(ctx.db, ty, location));
+            let witness = VarUsage { var_id, location };
+            ctx.widened_from.insert(wide, witness);
+            witness
+        };
+        Some(Plan { block, wide, narrow, edges })
     }
 
     pub(super) fn finish(
@@ -129,9 +186,9 @@ impl<'db> Merges<'db> {
             let location = narrow.location;
             for (pred, operand) in edges {
                 let from = &mut blocks[pred];
-                let value = match operand.source {
-                    Some(src) => {
-                        if operand.ty == ty {
+                let value = match operand {
+                    Incoming::Value(src) => {
+                        if ctx.variables[src.var_id].ty == ty {
                             src
                         } else {
                             let var_id = ctx.variables.alloc(ctx.variables[narrow.var_id].clone());
@@ -139,9 +196,9 @@ impl<'db> Merges<'db> {
                             VarUsage { var_id, location }
                         }
                     }
-                    None => {
+                    Incoming::Literal(number) => {
                         let var_id = ctx.variables.alloc(ctx.variables[narrow.var_id].clone());
-                        let value = ConstValue::Int(operand.bounds.lo.into(), ty).intern(ctx.db);
+                        let value = ConstValue::Int(number, ty).intern(ctx.db);
                         from.statements
                             .push(Statement::Const(StatementConst::new_flat(value, var_id)));
                         VarUsage { var_id, location }

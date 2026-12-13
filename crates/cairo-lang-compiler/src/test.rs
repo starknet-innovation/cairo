@@ -986,3 +986,34 @@ fn signed_deltas_require_typed_operands_and_available_operations() {
     let tail = src.replace("c:i16", "c:i64").replace("c.into()", "c");
     assert_eq!(checks(&db, &tail), [false, true]);
 }
+
+#[test]
+fn signed_join_requires_every_predecessor() {
+    use cairo_lang_lowering::optimizations::OptimizationTarget;
+
+    use crate::compile_prepared_db_program;
+
+    let mut db = RootDatabase::builder().detect_corelib().build().unwrap();
+    let checks = |db: &RootDatabase, rhs: &str| {
+        let src = format!(
+            "pub fn delta(a:i16,b:i64,p:bool)->(i64,i64) {{
+            let x:i64=a.into();
+            let y=if p {{ x }} else {{ {rhs} }};
+            (b,y-x)
+        }}"
+        );
+        let id = setup_test_crate(db, &src);
+        let p = compile_prepared_db_program(db, vec![id], Default::default()).unwrap();
+        p.libfunc_declarations
+            .iter()
+            .any(|d| d.long_id.generic_id.0.as_str() == "i64_overflowing_sub_impl")
+    };
+    assert!(!checks(&db, "-127"));
+    assert!(checks(&db, "b"));
+    for op in ["bounded_int_sub", "upcast"] {
+        OptimizationTarget::from_allowed(|name| name != op).install(&mut db);
+        assert!(checks(&db, "-127"));
+    }
+    OptimizationTarget::SIERRA.install(&mut db);
+    assert!(!checks(&db, "-127"));
+}

@@ -9,6 +9,10 @@ pub(crate) struct Signed {
 }
 
 impl Signed {
+    pub(crate) fn hull(self, other: Self) -> Self {
+        Self { lo: self.lo.min(other.lo), hi: self.hi.max(other.hi) }
+    }
+
     pub(crate) fn includes(self, other: Self) -> bool {
         self.lo <= other.lo && other.lo <= other.hi && other.hi <= self.hi
     }
