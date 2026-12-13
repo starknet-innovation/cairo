@@ -177,7 +177,7 @@ fn revoke_ap() -> felt252 {
     revoke_ap()
 }
 #[target_function]
-fn foo(x: felt252) -> felt252 {
+fn foo(x: felt252, other: felt252) -> felt252 {
     let w1 = x + x;
 
     match felt252_is_zero(x) {
@@ -191,7 +191,8 @@ fn foo(x: felt252) -> felt252 {
     // w1 is not revoked.
     let w2 = w1 + x;
 
-    match felt252_is_zero(x) {
+    // Use an independent input to retain a real second branch after guard reuse.
+    match felt252_is_zero(other) {
         IsZeroResult::Zero => 1,
         IsZeroResult::NonZero(_y) => {
             // Same as above, without revoke_ap() and without an early return.
@@ -204,23 +205,23 @@ fn foo(x: felt252) -> felt252 {
 }
 
 //! > lowering_format
-Parameters: v0: core::felt252
+Parameters: v0: core::felt252, v1: core::felt252
 blk0 (root):
 Statements:
-  (v1: core::felt252) <- core::felt252_add(v0, v0)
+  (v2: core::felt252) <- core::felt252_add(v0, v0)
 End:
   Match(match core::felt252_is_zero(v0) {
     IsZeroResult::Zero => blk1,
-    IsZeroResult::NonZero(v2) => blk5,
+    IsZeroResult::NonZero(v3) => blk5,
   })
 
 blk1:
 Statements:
-  (v3: core::felt252) <- core::felt252_add(v1, v0)
+  (v4: core::felt252) <- core::felt252_add(v2, v0)
 End:
-  Match(match core::felt252_is_zero(v0) {
+  Match(match core::felt252_is_zero(v1) {
     IsZeroResult::Zero => blk2,
-    IsZeroResult::NonZero(v4) => blk3,
+    IsZeroResult::NonZero(v5) => blk3,
   })
 
 blk2:
@@ -235,15 +236,15 @@ End:
 
 blk4:
 Statements:
-  (v5: core::felt252) <- core::felt252_add(v3, v0)
+  (v6: core::felt252) <- core::felt252_add(v4, v0)
 End:
-  Return(v5)
+  Return(v6)
 
 blk5:
 Statements:
-  (v6: core::felt252) <- test::revoke_ap()
-  (v7: core::felt252) <- 0
+  (v7: core::felt252) <- test::revoke_ap()
+  (v8: core::felt252) <- 0
 End:
-  Return(v7)
+  Return(v8)
 
 //! > local_variables
