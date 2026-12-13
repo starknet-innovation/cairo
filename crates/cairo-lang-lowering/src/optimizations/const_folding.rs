@@ -1,6 +1,7 @@
 pub(super) mod arithmetic;
 pub use arithmetic::affine::affine_candidate;
 pub(crate) use arithmetic::returns::narrowed_body;
+mod array_facts;
 pub(super) mod arrays;
 pub(super) mod casts;
 pub(super) mod cursor;
@@ -119,7 +120,7 @@ enum VarInfo<'db> {
     Box(Rc<VarInfo<'db>>),
     /// The variable is an array of known size of other variables.
     /// `None` values represent variables that are not tracked.
-    Array(Vec<Option<Rc<VarInfo<'db>>>>),
+    Array(array_facts::Window),
 }
 impl<'db> VarInfo<'db> {
     /// Peels the snapshots from the variable info and returns the number of snapshots performed.
@@ -262,6 +263,8 @@ pub struct ConstFoldingContext<'db, 'mt> {
     pub variables: &'mt mut VariableArena<'db>,
     /// The accumulated information about the const values of variables.
     var_info: UnorderedHashMap<VariableId, Rc<VarInfo<'db>>>,
+    /// Backing storage for every array window in `var_info`.
+    array_facts: array_facts::ArrayFacts<Option<Rc<VarInfo<'db>>>>,
     /// The narrowest known unsigned representation before a sequence of lossless casts.
     /// Retain the SSA operand: a Sierra upcast needs a source type proving the bound.
     widened_from: UnorderedHashMap<VariableId, VarUsage<'db>>,
@@ -294,6 +297,7 @@ impl<'db, 'mt> ConstFoldingContext<'db, 'mt> {
         Self {
             db,
             var_info: UnorderedHashMap::default(),
+            array_facts: Default::default(),
             widened_from: UnorderedHashMap::default(),
             signed_parameters: UnorderedHashMap::default(),
             variables,
@@ -625,7 +629,8 @@ impl<'db, 'mt> ConstFoldingContext<'db, 'mt> {
             else {
                 return None;
             };
-            let data = try_extract_matches!(data.as_ref(), VarInfo::Array)?;
+            let window = try_extract_matches!(data.as_ref(), VarInfo::Array)?;
+            let data = self.array_facts.elements(*window);
             let pending_word = try_extract_matches!(pending_word.as_ref(), VarInfo::Const)?;
             let pending_len = try_extract_matches!(pending_len.as_ref(), VarInfo::Const)?;
             let mut panic_data =
@@ -874,27 +879,25 @@ impl<'db, 'mt> ConstFoldingContext<'db, 'mt> {
             self.var_info.insert(output, VarInfo::Const(value).into());
             Some(Statement::Const(StatementConst::new_flat(value, output)))
         } else if id == self.array_new {
-            self.var_info.insert(stmt.outputs[0], VarInfo::Array(vec![]).into());
+            self.var_info.insert(stmt.outputs[0], VarInfo::Array(self.array_facts.empty()).into());
             None
         } else if id == self.array_append {
-            let mut var_infos = if let VarInfo::Array(var_infos) =
-                self.var_info.get(&stmt.inputs[0].var_id)?.as_ref()
-            {
-                var_infos.clone()
-            } else {
-                return None;
-            };
+            let info = self.var_info.get(&stmt.inputs[0].var_id)?;
+            let window = try_extract_matches!(info.as_ref(), VarInfo::Array)?;
             let appended = stmt.inputs[1];
-            var_infos.push(match self.var_info.get(&appended.var_id) {
-                Some(var_info) => Some(var_info.clone()),
-                None => var_info_if_copy(self.variables, appended),
-            });
-            self.var_info.insert(stmt.outputs[0], VarInfo::Array(var_infos).into());
+            let element = self
+                .var_info
+                .get(&appended.var_id)
+                .cloned()
+                .or_else(|| var_info_if_copy(self.variables, appended));
+            let result = self.array_facts.append(*window, element);
+            self.var_info.insert(stmt.outputs[0], VarInfo::Array(result).into());
             None
         } else if id == self.array_len {
             let info = self.var_info.get(&stmt.inputs[0].var_id)?;
             let desnapped = try_extract_matches!(info.as_ref(), VarInfo::Snapshot)?;
-            let length = try_extract_matches!(desnapped.as_ref(), VarInfo::Array)?.len();
+            let window = try_extract_matches!(desnapped.as_ref(), VarInfo::Array)?;
+            let length = self.array_facts.elements(*window).len();
             Some(self.propagate_const_and_get_statement(length.into(), stmt.outputs[0]))
         } else {
             None
@@ -1570,7 +1573,7 @@ impl<'db, 'mt> ConstFoldingContext<'db, 'mt> {
                 && let VarInfo::Snapshot(arr_info) = arr_info.as_ref()
                 && let VarInfo::Array(infos) = arr_info.as_ref()
             {
-                match infos.get(index) {
+                match self.array_facts.elements(*infos).get(index) {
                     Some(Some(output_var_info)) => {
                         let arm = &info.arms[0];
                         let output_var_info = output_var_info.clone();
@@ -1637,17 +1640,16 @@ impl<'db, 'mt> ConstFoldingContext<'db, 'mt> {
             else {
                 return None;
             };
-            if let Some(first) = var_infos.first() {
+            if let Some((first, remaining)) = self.array_facts.pop(*var_infos, true) {
                 if let Some(first) = first.as_ref().cloned() {
                     let arm = &info.arms[0];
-                    self.var_info
-                        .insert(arm.var_ids[0], VarInfo::Array(var_infos[1..].to_vec()).into());
+                    self.var_info.insert(arm.var_ids[0], VarInfo::Array(remaining).into());
                     self.var_info.insert(arm.var_ids[1], VarInfo::Box(first).into());
                 }
                 None
             } else {
                 let arm = &info.arms[1];
-                self.var_info.insert(arm.var_ids[0], VarInfo::Array(vec![]).into());
+                self.var_info.insert(arm.var_ids[0], VarInfo::Array(*var_infos).into());
                 Some(BlockEnd::Goto(
                     arm.block_id,
                     VarRemapping {
@@ -1659,15 +1661,14 @@ impl<'db, 'mt> ConstFoldingContext<'db, 'mt> {
             let var_info = self.var_info.get(&info.inputs[0].var_id)?.clone();
             let desnapped = try_extract_matches!(var_info.as_ref(), VarInfo::Snapshot)?;
             let element_var_infos = try_extract_matches!(desnapped.as_ref(), VarInfo::Array)?;
-            let split = if id == self.array_snapshot_pop_front {
-                element_var_infos.split_first()
-            } else {
-                element_var_infos.split_last()
-            };
+            let split =
+                self.array_facts.pop(*element_var_infos, id == self.array_snapshot_pop_front);
             let Some((popped, remaining)) = split else {
                 let arm = &info.arms[1];
-                self.var_info
-                    .insert(arm.var_ids[0], Rc::new(VarInfo::Array(vec![])).wrap_with_snapshots(1));
+                self.var_info.insert(
+                    arm.var_ids[0],
+                    Rc::new(VarInfo::Array(*element_var_infos)).wrap_with_snapshots(1),
+                );
                 return Some(BlockEnd::Goto(
                     arm.block_id,
                     VarRemapping {
@@ -1676,10 +1677,8 @@ impl<'db, 'mt> ConstFoldingContext<'db, 'mt> {
                 ));
             };
             let arm = &info.arms[0];
-            self.var_info.insert(
-                arm.var_ids[0],
-                Rc::new(VarInfo::Array(remaining.to_vec())).wrap_with_snapshots(1),
-            );
+            self.var_info
+                .insert(arm.var_ids[0], Rc::new(VarInfo::Array(remaining)).wrap_with_snapshots(1));
             if let Some(popped) = popped {
                 self.var_info.insert(
                     arm.var_ids[1],
@@ -1776,7 +1775,8 @@ impl<'db, 'mt> ConstFoldingContext<'db, 'mt> {
                 unknown_vars.extend(local_unknown_vars);
                 Some(SpecializationArg::Snapshot(Box::new(inner)))
             }
-            VarInfo::Array(infos) => {
+            VarInfo::Array(window) => {
+                let infos = self.array_facts.elements(*window);
                 let TypeLongId::Concrete(concrete_ty) = ty.long(self.db) else {
                     unreachable!("Expected a concrete type");
                 };
