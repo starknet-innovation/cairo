@@ -517,6 +517,7 @@ fn lowered_body<'db>(
         },
         LoweringStage::PreOptimizations => {
             let mut lowered = db.lowered_body(function, LoweringStage::Monomorphized)?.clone();
+            crate::optimizations::transfers::fold(db, function, &mut lowered);
             crate::optimizations::unroll::group(db, function, &mut lowered)?;
             add_withdraw_gas(db, function, &mut lowered)?;
             lower_panics(db, function, &mut lowered)?;

@@ -43,7 +43,7 @@ pub(super) fn adjacent(stmts: &[Statement<'_>], uses: &UseSites) -> bool {
 
 /// Verify the loaded core implementation as well as its identity. The
 /// only accepted body widens a limb if needed and packs it with zero.
-fn conversion<'db>(
+pub(super) fn conversion<'db>(
     db: &'db dyn Database,
     lowered: &Lowered<'db>,
     call: &StatementCall<'db>,

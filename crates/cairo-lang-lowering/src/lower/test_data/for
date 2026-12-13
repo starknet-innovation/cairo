@@ -511,3 +511,658 @@ Statements:
   (v29: core::panics::PanicResult::<(core::array::SpanIter::<core::felt252>, core::array::Array::<core::felt252>, ())>) <- PanicResult::Err(v28)
 End:
   Return(v6, v7, v29)
+
+//! > ==========================================================================
+
+//! > Conserved debit-first transfers.
+
+//! > test_runner_name
+test_generated_function
+
+//! > cairo_code
+#[target_function]
+fn transfer(items: Span<u32>, initial: u256) -> (u256, u256) {
+    let mut balance = initial;
+    let mut spent = 0_u256;
+    for amount in items {
+        let v: u256 = (*amount).into();
+        balance -= v;
+        spent += v;
+    }
+    (balance, spent)
+}
+
+//! > semantic_diagnostics
+
+//! > lowering_diagnostics
+
+//! > lowering_flat
+
+//! > lowering
+Main:
+Parameters: v0: core::array::Span::<core::integer::u32>, v1: core::integer::u256
+blk0 (root):
+Statements:
+  (v2: core::integer::u256) <- { 0: core::integer::u128, 0: core::integer::u128 }
+  (v3: core::array::SpanIter::<core::integer::u32>) <- core::array::SpanIntoIterator::<core::integer::u32>::into_iter(v0)
+  (v5: core::array::SpanIter::<core::integer::u32>, v6: core::integer::u256, v7: core::integer::u256, v4: ()) <- test::transfer::{loop#0}(v3, v1, v2)
+  (v8: (core::integer::u256, core::integer::u256)) <- struct_construct(v6, v7)
+End:
+  Return(v8)
+
+
+Final lowering:
+Parameters: v0: core::RangeCheck, v1: core::gas::GasBuiltin, v2: core::array::Span::<core::integer::u32>, v3: core::integer::u256
+blk0 (root):
+Statements:
+  (v4: core::integer::u256) <- { 0: core::integer::u128, 0: core::integer::u128 }
+  (v5: core::array::SpanIter::<core::integer::u32>) <- struct_construct(v2)
+  (v6: core::RangeCheck, v7: core::gas::GasBuiltin, v8: core::panics::PanicResult::<(core::array::SpanIter::<core::integer::u32>, core::integer::u256, core::integer::u256, ())>) <- test::transfer::{loop#0}(v0, v1, v5, v3, v4)
+End:
+  Match(match_enum(v8) {
+    PanicResult::Ok(v9) => blk1,
+    PanicResult::Err(v10) => blk9,
+  })
+
+blk1:
+Statements:
+  (v11: core::integer::u128, v12: core::integer::u128) <- struct_destructure(v3)
+  (v13: core::array::SpanIter::<core::integer::u32>, v14: core::integer::u256, v15: core::integer::u256, v16: ()) <- struct_destructure(v9)
+  (v17: core::integer::u128, v18: core::integer::u128) <- struct_destructure(v14)
+End:
+  Match(match core::integer::u128_overflowing_sub(v6, v12, v18) {
+    Result::Ok(v19, v20) => blk2,
+    Result::Err(v21, v22) => blk7,
+  })
+
+blk2:
+Statements:
+End:
+  Match(match core::integer::u128_overflowing_sub(v19, v11, v17) {
+    Result::Ok(v23, v24) => blk3,
+    Result::Err(v25, v26) => blk4,
+  })
+
+blk3:
+Statements:
+  (v27: core::gas::GasBuiltin) <- core::gas::redeposit_gas(v7)
+  (v28: core::integer::u256) <- struct_construct(v24, v20)
+  (v29: (core::integer::u256, core::integer::u256)) <- struct_construct(v14, v28)
+  (v30: ((core::integer::u256, core::integer::u256),)) <- struct_construct(v29)
+  (v31: core::panics::PanicResult::<((core::integer::u256, core::integer::u256),)>) <- PanicResult::Ok(v30)
+End:
+  Return(v23, v27, v31)
+
+blk4:
+Statements:
+End:
+  Match(match core::internal::bounded_int::bounded_int_trim_min::<core::integer::u128, core::internal::bounded_int::trim_impl::Min::<core::integer::u128, 1, 340282366920938463463374607431768211455>>(v20) {
+    OptionRev::None => blk5,
+    OptionRev::Some(v32) => blk6,
+  })
+
+blk5:
+Statements:
+  (v33: core::gas::GasBuiltin) <- core::gas::redeposit_gas(v7)
+End:
+  Goto(blk8, {v25 -> v34, v33 -> v35})
+
+blk6:
+Statements:
+  (v36: core::gas::GasBuiltin) <- core::gas::redeposit_gas(v7)
+  (v37: core::internal::bounded_int::BoundedInt::<1, 1>) <- 1
+  (v38: core::internal::bounded_int::BoundedInt::<0, 340282366920938463463374607431768211454>) <- core::internal::bounded_int::bounded_int_sub::<core::internal::bounded_int::BoundedInt::<1, 340282366920938463463374607431768211455>, core::internal::bounded_int::BoundedInt::<1, 1>, core::internal::bounded_int::SubOneToU128Helper>(v32, v37)
+  (v39: core::integer::u128) <- core::internal::bounded_int::upcast::<core::internal::bounded_int::BoundedInt::<0, 340282366920938463463374607431768211454>, core::integer::u128>(v38)
+  (v40: core::integer::u256) <- struct_construct(v26, v39)
+  (v41: (core::integer::u256, core::integer::u256)) <- struct_construct(v14, v40)
+  (v42: ((core::integer::u256, core::integer::u256),)) <- struct_construct(v41)
+  (v43: core::panics::PanicResult::<((core::integer::u256, core::integer::u256),)>) <- PanicResult::Ok(v42)
+End:
+  Return(v25, v36, v43)
+
+blk7:
+Statements:
+  (v44: core::gas::GasBuiltin) <- core::gas::redeposit_gas(v7)
+End:
+  Goto(blk8, {v21 -> v34, v44 -> v35})
+
+blk8:
+Statements:
+  (v45: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<39879774624085075084607933104993585622903>()
+  (v46: core::panics::PanicResult::<((core::integer::u256, core::integer::u256),)>) <- PanicResult::Err(v45)
+End:
+  Return(v34, v35, v46)
+
+blk9:
+Statements:
+  (v47: core::panics::PanicResult::<((core::integer::u256, core::integer::u256),)>) <- PanicResult::Err(v10)
+End:
+  Return(v6, v7, v47)
+
+
+Generated loop lowering for source location:
+      for amount in items {
+ _____^
+| ...
+|     }
+|_____^
+
+Parameters: v0: core::array::SpanIter::<core::integer::u32>, v1: core::integer::u256, v2: core::integer::u256
+blk0 (root):
+Statements:
+  (v4: core::array::SpanIter::<core::integer::u32>, v3: core::option::Option::<@core::integer::u32>) <- core::array::SpanIterator::<core::integer::u32>::next(v0)
+End:
+  Match(match_enum(v3) {
+    Option::Some(v5) => blk1,
+    Option::None(v16) => blk2,
+  })
+
+blk1:
+Statements:
+  (v6: core::integer::u32) <- desnap(v5)
+  (v7: core::integer::u256) <- core::integer::U32IntoU256::into(v6)
+  (v9: core::integer::u256, v8: ()) <- core::ops::arith::DeprecatedSubAssign::<core::integer::u256, core::integer::op_eq_by_op::SubEqImpl::<core::integer::u256, core::integer::U256Sub>>::sub_assign(v1, v7)
+  (v11: core::integer::u256, v10: ()) <- core::ops::arith::DeprecatedAddAssign::<core::integer::u256, core::integer::op_eq_by_op::AddEqImpl::<core::integer::u256, core::integer::U256Add>>::add_assign(v2, v7)
+  (v13: core::array::SpanIter::<core::integer::u32>, v14: core::integer::u256, v15: core::integer::u256, v12: ()) <- test::transfer::{loop#0}(v4, v9, v11)
+End:
+  Return(v13, v14, v15, v12)
+
+blk2:
+Statements:
+  (v17: ()) <- struct_construct()
+End:
+  Return(v4, v1, v2, v17)
+
+
+Final lowering:
+Parameters: v0: core::RangeCheck, v1: core::gas::GasBuiltin, v2: core::array::SpanIter::<core::integer::u32>, v3: core::integer::u256, v4: core::integer::u256
+blk0 (root):
+Statements:
+End:
+  Match(match core::gas::withdraw_gas(v0, v1) {
+    Option::Some(v5, v6) => blk1,
+    Option::None(v7, v8) => blk8,
+  })
+
+blk1:
+Statements:
+  (v9: core::array::Span::<core::integer::u32>) <- struct_destructure(v2)
+  (v10: @core::array::Array::<core::integer::u32>) <- struct_destructure(v9)
+End:
+  Match(match core::array::array_snapshot_pop_front::<core::integer::u32>(v10) {
+    Option::Some(v11, v12) => blk2,
+    Option::None(v13) => blk7,
+  })
+
+blk2:
+Statements:
+  (v14: @core::integer::u32) <- unbox(v12)
+  (v15: core::integer::u32) <- desnap(v14)
+  (v16: core::integer::u128) <- core::internal::bounded_int::upcast::<core::integer::u32, core::integer::u128>(v15)
+  (v17: core::integer::u128, v18: core::integer::u128) <- struct_destructure(v3)
+  (v19: core::array::Span::<core::integer::u32>) <- struct_construct(v11)
+  (v20: core::array::SpanIter::<core::integer::u32>) <- struct_construct(v19)
+End:
+  Match(match core::integer::u128_overflowing_sub(v5, v17, v16) {
+    Result::Ok(v21, v22) => blk3,
+    Result::Err(v23, v24) => blk4,
+  })
+
+blk3:
+Statements:
+  (v25: core::gas::GasBuiltin) <- core::gas::redeposit_gas(v6)
+  (v26: core::integer::u256) <- struct_construct(v22, v18)
+  (v27: core::RangeCheck, v28: core::gas::GasBuiltin, v29: core::panics::PanicResult::<(core::array::SpanIter::<core::integer::u32>, core::integer::u256, core::integer::u256, ())>) <- test::transfer::{loop#0}(v21, v25, v20, v26, v4)
+End:
+  Return(v27, v28, v29)
+
+blk4:
+Statements:
+End:
+  Match(match core::internal::bounded_int::bounded_int_trim_min::<core::integer::u128, core::internal::bounded_int::trim_impl::Min::<core::integer::u128, 1, 340282366920938463463374607431768211455>>(v18) {
+    OptionRev::None => blk5,
+    OptionRev::Some(v30) => blk6,
+  })
+
+blk5:
+Statements:
+  (v31: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<39879774624085075084607933104993585622903>()
+  (v32: core::panics::PanicResult::<(core::array::SpanIter::<core::integer::u32>, core::integer::u256, core::integer::u256, ())>) <- PanicResult::Err(v31)
+End:
+  Return(v23, v6, v32)
+
+blk6:
+Statements:
+  (v33: core::gas::GasBuiltin) <- core::gas::redeposit_gas(v6)
+  (v34: core::internal::bounded_int::BoundedInt::<1, 1>) <- 1
+  (v35: core::internal::bounded_int::BoundedInt::<0, 340282366920938463463374607431768211454>) <- core::internal::bounded_int::bounded_int_sub::<core::internal::bounded_int::BoundedInt::<1, 340282366920938463463374607431768211455>, core::internal::bounded_int::BoundedInt::<1, 1>, core::internal::bounded_int::SubOneToU128Helper>(v30, v34)
+  (v36: core::integer::u128) <- core::internal::bounded_int::upcast::<core::internal::bounded_int::BoundedInt::<0, 340282366920938463463374607431768211454>, core::integer::u128>(v35)
+  (v37: core::integer::u256) <- struct_construct(v24, v36)
+  (v38: core::RangeCheck, v39: core::gas::GasBuiltin, v40: core::panics::PanicResult::<(core::array::SpanIter::<core::integer::u32>, core::integer::u256, core::integer::u256, ())>) <- test::transfer::{loop#0}(v23, v33, v20, v37, v4)
+End:
+  Return(v38, v39, v40)
+
+blk7:
+Statements:
+  (v41: core::gas::GasBuiltin) <- core::gas::redeposit_gas(v6)
+  (v42: core::array::Span::<core::integer::u32>) <- struct_construct(v13)
+  (v43: core::array::SpanIter::<core::integer::u32>) <- struct_construct(v42)
+  (v44: ()) <- struct_construct()
+  (v45: (core::array::SpanIter::<core::integer::u32>, core::integer::u256, core::integer::u256, ())) <- struct_construct(v43, v3, v4, v44)
+  (v46: core::panics::PanicResult::<(core::array::SpanIter::<core::integer::u32>, core::integer::u256, core::integer::u256, ())>) <- PanicResult::Ok(v45)
+End:
+  Return(v5, v41, v46)
+
+blk8:
+Statements:
+  (v47: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<375233589013918064796019>()
+  (v48: core::panics::PanicResult::<(core::array::SpanIter::<core::integer::u32>, core::integer::u256, core::integer::u256, ())>) <- PanicResult::Err(v47)
+End:
+  Return(v7, v8, v48)
+
+
+Final lowering of specialized call "test::transfer::{loop#0}":
+Parameters: v0: core::RangeCheck, v1: core::gas::GasBuiltin, v2: core::array::SpanIter::<core::integer::u32>, v3: core::integer::u256, v4: core::integer::u256
+blk0 (root):
+Statements:
+End:
+  Match(match core::gas::withdraw_gas(v0, v1) {
+    Option::Some(v5, v6) => blk1,
+    Option::None(v7, v8) => blk8,
+  })
+
+blk1:
+Statements:
+  (v9: core::array::Span::<core::integer::u32>) <- struct_destructure(v2)
+  (v10: @core::array::Array::<core::integer::u32>) <- struct_destructure(v9)
+End:
+  Match(match core::array::array_snapshot_pop_front::<core::integer::u32>(v10) {
+    Option::Some(v11, v12) => blk2,
+    Option::None(v13) => blk7,
+  })
+
+blk2:
+Statements:
+  (v14: @core::integer::u32) <- unbox(v12)
+  (v15: core::integer::u32) <- desnap(v14)
+  (v16: core::integer::u128) <- core::internal::bounded_int::upcast::<core::integer::u32, core::integer::u128>(v15)
+  (v17: core::integer::u128, v18: core::integer::u128) <- struct_destructure(v3)
+  (v19: core::array::Span::<core::integer::u32>) <- struct_construct(v11)
+  (v20: core::array::SpanIter::<core::integer::u32>) <- struct_construct(v19)
+End:
+  Match(match core::integer::u128_overflowing_sub(v5, v17, v16) {
+    Result::Ok(v21, v22) => blk3,
+    Result::Err(v23, v24) => blk4,
+  })
+
+blk3:
+Statements:
+  (v25: core::gas::GasBuiltin) <- core::gas::redeposit_gas(v6)
+  (v26: core::integer::u256) <- struct_construct(v22, v18)
+  (v27: core::RangeCheck, v28: core::gas::GasBuiltin, v29: core::panics::PanicResult::<(core::array::SpanIter::<core::integer::u32>, core::integer::u256, core::integer::u256, ())>) <- test::transfer::{loop#0}(v21, v25, v20, v26, v4)
+End:
+  Return(v27, v28, v29)
+
+blk4:
+Statements:
+End:
+  Match(match core::internal::bounded_int::bounded_int_trim_min::<core::integer::u128, core::internal::bounded_int::trim_impl::Min::<core::integer::u128, 1, 340282366920938463463374607431768211455>>(v18) {
+    OptionRev::None => blk5,
+    OptionRev::Some(v30) => blk6,
+  })
+
+blk5:
+Statements:
+  (v31: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<39879774624085075084607933104993585622903>()
+  (v32: core::panics::PanicResult::<(core::array::SpanIter::<core::integer::u32>, core::integer::u256, core::integer::u256, ())>) <- PanicResult::Err(v31)
+End:
+  Return(v23, v6, v32)
+
+blk6:
+Statements:
+  (v33: core::gas::GasBuiltin) <- core::gas::redeposit_gas(v6)
+  (v34: core::internal::bounded_int::BoundedInt::<1, 1>) <- 1
+  (v35: core::internal::bounded_int::BoundedInt::<0, 340282366920938463463374607431768211454>) <- core::internal::bounded_int::bounded_int_sub::<core::internal::bounded_int::BoundedInt::<1, 340282366920938463463374607431768211455>, core::internal::bounded_int::BoundedInt::<1, 1>, core::internal::bounded_int::SubOneToU128Helper>(v30, v34)
+  (v36: core::integer::u128) <- core::internal::bounded_int::upcast::<core::internal::bounded_int::BoundedInt::<0, 340282366920938463463374607431768211454>, core::integer::u128>(v35)
+  (v37: core::integer::u256) <- struct_construct(v24, v36)
+  (v38: core::RangeCheck, v39: core::gas::GasBuiltin, v40: core::panics::PanicResult::<(core::array::SpanIter::<core::integer::u32>, core::integer::u256, core::integer::u256, ())>) <- test::transfer::{loop#0}(v23, v33, v20, v37, v4)
+End:
+  Return(v38, v39, v40)
+
+blk7:
+Statements:
+  (v41: core::gas::GasBuiltin) <- core::gas::redeposit_gas(v6)
+  (v42: core::array::Span::<core::integer::u32>) <- struct_construct(v13)
+  (v43: core::array::SpanIter::<core::integer::u32>) <- struct_construct(v42)
+  (v44: ()) <- struct_construct()
+  (v45: (core::array::SpanIter::<core::integer::u32>, core::integer::u256, core::integer::u256, ())) <- struct_construct(v43, v3, v4, v44)
+  (v46: core::panics::PanicResult::<(core::array::SpanIter::<core::integer::u32>, core::integer::u256, core::integer::u256, ())>) <- PanicResult::Ok(v45)
+End:
+  Return(v5, v41, v46)
+
+blk8:
+Statements:
+  (v47: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<375233589013918064796019>()
+  (v48: core::panics::PanicResult::<(core::array::SpanIter::<core::integer::u32>, core::integer::u256, core::integer::u256, ())>) <- PanicResult::Err(v47)
+End:
+  Return(v7, v8, v48)
+
+//! > ==========================================================================
+
+//! > Credit before debit must retain failure order.
+
+//! > test_runner_name
+test_generated_function
+
+//! > cairo_code
+#[target_function]
+fn transfer(items: Span<u32>, initial: u256) -> (u256, u256) {
+    let mut balance = initial;
+    let mut spent = 0_u256;
+    for amount in items {
+        let v: u256 = (*amount).into();
+        spent += v;
+        balance -= v;
+    }
+    (balance, spent)
+}
+
+//! > semantic_diagnostics
+
+//! > lowering_diagnostics
+
+//! > lowering_flat
+
+//! > lowering
+Main:
+Parameters: v0: core::array::Span::<core::integer::u32>, v1: core::integer::u256
+blk0 (root):
+Statements:
+  (v2: core::integer::u256) <- { 0: core::integer::u128, 0: core::integer::u128 }
+  (v3: core::array::SpanIter::<core::integer::u32>) <- core::array::SpanIntoIterator::<core::integer::u32>::into_iter(v0)
+  (v5: core::array::SpanIter::<core::integer::u32>, v6: core::integer::u256, v7: core::integer::u256, v4: ()) <- test::transfer::{loop#0}(v3, v2, v1)
+  (v8: (core::integer::u256, core::integer::u256)) <- struct_construct(v7, v6)
+End:
+  Return(v8)
+
+
+Final lowering:
+Parameters: v0: core::RangeCheck, v1: core::gas::GasBuiltin, v2: core::array::Span::<core::integer::u32>, v3: core::integer::u256
+blk0 (root):
+Statements:
+  (v4: core::array::SpanIter::<core::integer::u32>) <- struct_construct(v2)
+  (v5: core::RangeCheck, v6: core::gas::GasBuiltin, v7: core::panics::PanicResult::<(core::array::SpanIter::<core::integer::u32>, core::integer::u256, core::integer::u256, ())>) <- test::transfer::{loop#0}{NotSpecialized, { 0, 0 }, NotSpecialized, }(v0, v1, v4, v3)
+End:
+  Match(match_enum(v7) {
+    PanicResult::Ok(v8) => blk1,
+    PanicResult::Err(v9) => blk2,
+  })
+
+blk1:
+Statements:
+  (v10: core::gas::GasBuiltin) <- core::gas::redeposit_gas(v6)
+  (v11: core::array::SpanIter::<core::integer::u32>, v12: core::integer::u256, v13: core::integer::u256, v14: ()) <- struct_destructure(v8)
+  (v15: (core::integer::u256, core::integer::u256)) <- struct_construct(v13, v12)
+  (v16: ((core::integer::u256, core::integer::u256),)) <- struct_construct(v15)
+  (v17: core::panics::PanicResult::<((core::integer::u256, core::integer::u256),)>) <- PanicResult::Ok(v16)
+End:
+  Return(v5, v10, v17)
+
+blk2:
+Statements:
+  (v18: core::panics::PanicResult::<((core::integer::u256, core::integer::u256),)>) <- PanicResult::Err(v9)
+End:
+  Return(v5, v6, v18)
+
+
+Generated loop lowering for source location:
+      for amount in items {
+ _____^
+| ...
+|     }
+|_____^
+
+Parameters: v0: core::array::SpanIter::<core::integer::u32>, v1: core::integer::u256, v2: core::integer::u256
+blk0 (root):
+Statements:
+  (v4: core::array::SpanIter::<core::integer::u32>, v3: core::option::Option::<@core::integer::u32>) <- core::array::SpanIterator::<core::integer::u32>::next(v0)
+End:
+  Match(match_enum(v3) {
+    Option::Some(v5) => blk1,
+    Option::None(v16) => blk2,
+  })
+
+blk1:
+Statements:
+  (v6: core::integer::u32) <- desnap(v5)
+  (v7: core::integer::u256) <- core::integer::U32IntoU256::into(v6)
+  (v9: core::integer::u256, v8: ()) <- core::ops::arith::DeprecatedAddAssign::<core::integer::u256, core::integer::op_eq_by_op::AddEqImpl::<core::integer::u256, core::integer::U256Add>>::add_assign(v1, v7)
+  (v11: core::integer::u256, v10: ()) <- core::ops::arith::DeprecatedSubAssign::<core::integer::u256, core::integer::op_eq_by_op::SubEqImpl::<core::integer::u256, core::integer::U256Sub>>::sub_assign(v2, v7)
+  (v13: core::array::SpanIter::<core::integer::u32>, v14: core::integer::u256, v15: core::integer::u256, v12: ()) <- test::transfer::{loop#0}(v4, v9, v11)
+End:
+  Return(v13, v14, v15, v12)
+
+blk2:
+Statements:
+  (v17: ()) <- struct_construct()
+End:
+  Return(v4, v1, v2, v17)
+
+
+Final lowering:
+Parameters: v0: core::RangeCheck, v1: core::gas::GasBuiltin, v2: core::array::SpanIter::<core::integer::u32>, v3: core::integer::u256, v4: core::integer::u256
+blk0 (root):
+Statements:
+End:
+  Match(match core::gas::withdraw_gas(v0, v1) {
+    Option::Some(v5, v6) => blk1,
+    Option::None(v7, v8) => blk13,
+  })
+
+blk1:
+Statements:
+  (v9: core::array::Span::<core::integer::u32>) <- struct_destructure(v2)
+  (v10: @core::array::Array::<core::integer::u32>) <- struct_destructure(v9)
+End:
+  Match(match core::array::array_snapshot_pop_front::<core::integer::u32>(v10) {
+    Option::Some(v11, v12) => blk2,
+    Option::None(v13) => blk12,
+  })
+
+blk2:
+Statements:
+  (v14: @core::integer::u32) <- unbox(v12)
+  (v15: core::integer::u32) <- desnap(v14)
+  (v16: core::integer::u128) <- core::internal::bounded_int::upcast::<core::integer::u32, core::integer::u128>(v15)
+  (v17: core::integer::u128, v18: core::integer::u128) <- struct_destructure(v3)
+  (v19: core::array::Span::<core::integer::u32>) <- struct_construct(v11)
+  (v20: core::array::SpanIter::<core::integer::u32>) <- struct_construct(v19)
+End:
+  Match(match core::integer::u128_overflowing_add(v5, v17, v16) {
+    Result::Ok(v21, v22) => blk3,
+    Result::Err(v23, v24) => blk4,
+  })
+
+blk3:
+Statements:
+  (v25: core::gas::GasBuiltin) <- core::gas::redeposit_gas(v6)
+End:
+  Goto(blk7, {v21 -> v26, v25 -> v27, v22 -> v28, v18 -> v29})
+
+blk4:
+Statements:
+End:
+  Match(match core::internal::bounded_int::bounded_int_trim_max::<core::integer::u128, core::internal::bounded_int::trim_impl::Max::<core::integer::u128, 0, 340282366920938463463374607431768211454>>(v18) {
+    OptionRev::None => blk5,
+    OptionRev::Some(v30) => blk6,
+  })
+
+blk5:
+Statements:
+  (v31: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<39879774624079483812136948410799859986295>()
+  (v32: core::panics::PanicResult::<(core::array::SpanIter::<core::integer::u32>, core::integer::u256, core::integer::u256, ())>) <- PanicResult::Err(v31)
+End:
+  Return(v23, v6, v32)
+
+blk6:
+Statements:
+  (v33: core::gas::GasBuiltin) <- core::gas::redeposit_gas(v6)
+  (v34: core::internal::bounded_int::BoundedInt::<1, 1>) <- 1
+  (v35: core::internal::bounded_int::BoundedInt::<1, 340282366920938463463374607431768211455>) <- core::internal::bounded_int::bounded_int_add::<core::internal::bounded_int::BoundedInt::<0, 340282366920938463463374607431768211454>, core::internal::bounded_int::BoundedInt::<1, 1>, core::internal::bounded_int::AddOneToU128Helper>(v30, v34)
+  (v36: core::integer::u128) <- core::internal::bounded_int::upcast::<core::internal::bounded_int::BoundedInt::<1, 340282366920938463463374607431768211455>, core::integer::u128>(v35)
+End:
+  Goto(blk7, {v23 -> v26, v33 -> v27, v24 -> v28, v36 -> v29})
+
+blk7:
+Statements:
+  (v37: core::integer::u128, v38: core::integer::u128) <- struct_destructure(v4)
+  (v39: core::integer::u256) <- struct_construct(v28, v29)
+End:
+  Match(match core::integer::u128_overflowing_sub(v26, v37, v16) {
+    Result::Ok(v40, v41) => blk8,
+    Result::Err(v42, v43) => blk9,
+  })
+
+blk8:
+Statements:
+  (v44: core::gas::GasBuiltin) <- core::gas::redeposit_gas(v27)
+  (v45: core::integer::u256) <- struct_construct(v41, v38)
+  (v46: core::RangeCheck, v47: core::gas::GasBuiltin, v48: core::panics::PanicResult::<(core::array::SpanIter::<core::integer::u32>, core::integer::u256, core::integer::u256, ())>) <- test::transfer::{loop#0}(v40, v44, v20, v39, v45)
+End:
+  Return(v46, v47, v48)
+
+blk9:
+Statements:
+End:
+  Match(match core::internal::bounded_int::bounded_int_trim_min::<core::integer::u128, core::internal::bounded_int::trim_impl::Min::<core::integer::u128, 1, 340282366920938463463374607431768211455>>(v38) {
+    OptionRev::None => blk10,
+    OptionRev::Some(v49) => blk11,
+  })
+
+blk10:
+Statements:
+  (v50: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<39879774624085075084607933104993585622903>()
+  (v51: core::panics::PanicResult::<(core::array::SpanIter::<core::integer::u32>, core::integer::u256, core::integer::u256, ())>) <- PanicResult::Err(v50)
+End:
+  Return(v42, v27, v51)
+
+blk11:
+Statements:
+  (v52: core::gas::GasBuiltin) <- core::gas::redeposit_gas(v27)
+  (v53: core::internal::bounded_int::BoundedInt::<1, 1>) <- 1
+  (v54: core::internal::bounded_int::BoundedInt::<0, 340282366920938463463374607431768211454>) <- core::internal::bounded_int::bounded_int_sub::<core::internal::bounded_int::BoundedInt::<1, 340282366920938463463374607431768211455>, core::internal::bounded_int::BoundedInt::<1, 1>, core::internal::bounded_int::SubOneToU128Helper>(v49, v53)
+  (v55: core::integer::u128) <- core::internal::bounded_int::upcast::<core::internal::bounded_int::BoundedInt::<0, 340282366920938463463374607431768211454>, core::integer::u128>(v54)
+  (v56: core::integer::u256) <- struct_construct(v43, v55)
+  (v57: core::RangeCheck, v58: core::gas::GasBuiltin, v59: core::panics::PanicResult::<(core::array::SpanIter::<core::integer::u32>, core::integer::u256, core::integer::u256, ())>) <- test::transfer::{loop#0}(v42, v52, v20, v39, v56)
+End:
+  Return(v57, v58, v59)
+
+blk12:
+Statements:
+  (v60: core::gas::GasBuiltin) <- core::gas::redeposit_gas(v6)
+  (v61: core::array::Span::<core::integer::u32>) <- struct_construct(v13)
+  (v62: core::array::SpanIter::<core::integer::u32>) <- struct_construct(v61)
+  (v63: ()) <- struct_construct()
+  (v64: (core::array::SpanIter::<core::integer::u32>, core::integer::u256, core::integer::u256, ())) <- struct_construct(v62, v3, v4, v63)
+  (v65: core::panics::PanicResult::<(core::array::SpanIter::<core::integer::u32>, core::integer::u256, core::integer::u256, ())>) <- PanicResult::Ok(v64)
+End:
+  Return(v5, v60, v65)
+
+blk13:
+Statements:
+  (v66: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<375233589013918064796019>()
+  (v67: core::panics::PanicResult::<(core::array::SpanIter::<core::integer::u32>, core::integer::u256, core::integer::u256, ())>) <- PanicResult::Err(v66)
+End:
+  Return(v7, v8, v67)
+
+
+Final lowering of specialized call "test::transfer::{loop#0}{NotSpecialized, { 0, 0 }, NotSpecialized, }":
+Parameters: v0: core::RangeCheck, v1: core::gas::GasBuiltin, v2: core::array::SpanIter::<core::integer::u32>, v3: core::integer::u256
+blk0 (root):
+Statements:
+End:
+  Match(match core::gas::withdraw_gas(v0, v1) {
+    Option::Some(v4, v5) => blk1,
+    Option::None(v6, v7) => blk9,
+  })
+
+blk1:
+Statements:
+  (v8: core::array::Span::<core::integer::u32>) <- struct_destructure(v2)
+  (v9: @core::array::Array::<core::integer::u32>) <- struct_destructure(v8)
+End:
+  Match(match core::array::array_snapshot_pop_front::<core::integer::u32>(v9) {
+    Option::Some(v10, v11) => blk2,
+    Option::None(v12) => blk8,
+  })
+
+blk2:
+Statements:
+  (v13: @core::integer::u32) <- unbox(v11)
+  (v14: core::integer::u32) <- desnap(v13)
+  (v15: core::integer::u128) <- core::internal::bounded_int::upcast::<core::integer::u32, core::integer::u128>(v14)
+  (v16: core::integer::u128, v17: core::integer::u128) <- struct_destructure(v3)
+  (v18: core::array::Span::<core::integer::u32>) <- struct_construct(v10)
+  (v19: core::array::SpanIter::<core::integer::u32>) <- struct_construct(v18)
+End:
+  Match(match core::integer::u128_overflowing_sub(v4, v16, v15) {
+    Result::Ok(v20, v21) => blk3,
+    Result::Err(v22, v23) => blk4,
+  })
+
+blk3:
+Statements:
+  (v24: core::gas::GasBuiltin) <- core::gas::redeposit_gas(v5)
+End:
+  Goto(blk7, {v20 -> v25, v24 -> v26, v21 -> v27, v17 -> v28})
+
+blk4:
+Statements:
+End:
+  Match(match core::internal::bounded_int::bounded_int_trim_min::<core::integer::u128, core::internal::bounded_int::trim_impl::Min::<core::integer::u128, 1, 340282366920938463463374607431768211455>>(v17) {
+    OptionRev::None => blk5,
+    OptionRev::Some(v29) => blk6,
+  })
+
+blk5:
+Statements:
+  (v30: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<39879774624085075084607933104993585622903>()
+  (v31: core::panics::PanicResult::<(core::array::SpanIter::<core::integer::u32>, core::integer::u256, core::integer::u256, ())>) <- PanicResult::Err(v30)
+End:
+  Return(v22, v5, v31)
+
+blk6:
+Statements:
+  (v32: core::gas::GasBuiltin) <- core::gas::redeposit_gas(v5)
+  (v33: core::internal::bounded_int::BoundedInt::<1, 1>) <- 1
+  (v34: core::internal::bounded_int::BoundedInt::<0, 340282366920938463463374607431768211454>) <- core::internal::bounded_int::bounded_int_sub::<core::internal::bounded_int::BoundedInt::<1, 340282366920938463463374607431768211455>, core::internal::bounded_int::BoundedInt::<1, 1>, core::internal::bounded_int::SubOneToU128Helper>(v29, v33)
+  (v35: core::integer::u128) <- core::internal::bounded_int::upcast::<core::internal::bounded_int::BoundedInt::<0, 340282366920938463463374607431768211454>, core::integer::u128>(v34)
+End:
+  Goto(blk7, {v22 -> v25, v32 -> v26, v23 -> v27, v35 -> v28})
+
+blk7:
+Statements:
+  (v36: core::integer::u256) <- struct_construct(v27, v28)
+  (v37: core::RangeCheck, v38: core::gas::GasBuiltin, v39: core::panics::PanicResult::<(core::array::SpanIter::<core::integer::u32>, core::integer::u256, core::integer::u256, ())>) <- test::transfer::{loop#0}{NotSpecialized, { NotSpecialized, 0 }, NotSpecialized, }(v25, v26, v19, v15, v36)
+End:
+  Return(v37, v38, v39)
+
+blk8:
+Statements:
+  (v40: core::gas::GasBuiltin) <- core::gas::redeposit_gas(v5)
+  (v41: core::integer::u128) <- 0
+  (v42: core::array::Span::<core::integer::u32>) <- struct_construct(v12)
+  (v43: core::array::SpanIter::<core::integer::u32>) <- struct_construct(v42)
+  (v44: core::integer::u256) <- struct_construct(v41, v41)
+  (v45: ()) <- struct_construct()
+  (v46: (core::array::SpanIter::<core::integer::u32>, core::integer::u256, core::integer::u256, ())) <- struct_construct(v43, v44, v3, v45)
+  (v47: core::panics::PanicResult::<(core::array::SpanIter::<core::integer::u32>, core::integer::u256, core::integer::u256, ())>) <- PanicResult::Ok(v46)
+End:
+  Return(v4, v40, v47)
+
+blk9:
+Statements:
+  (v48: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<375233589013918064796019>()
+  (v49: core::panics::PanicResult::<(core::array::SpanIter::<core::integer::u32>, core::integer::u256, core::integer::u256, ())>) <- PanicResult::Err(v48)
+End:
+  Return(v6, v7, v49)

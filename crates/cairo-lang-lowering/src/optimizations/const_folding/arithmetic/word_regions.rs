@@ -37,6 +37,8 @@ use crate::{
 
 #[path = "narrow_debits.rs"]
 mod narrow;
+#[path = "transfers.rs"]
+pub(crate) mod transfers;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
