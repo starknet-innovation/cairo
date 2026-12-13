@@ -398,8 +398,14 @@ pub fn init_lowering_group(
     optimizations: Optimizations,
     code_size_estimator: Option<CodeSizeEstimator>,
 ) {
-    lowering_group_input(db).set_optimizations(db).to(Some(optimizations));
-    lowering_group_input(db).set_code_size_estimator(db).to(code_size_estimator);
+    lowering_group_input(db)
+        .set_optimizations(db)
+        .with_durability(salsa::Durability::MEDIUM)
+        .to(Some(optimizations));
+    lowering_group_input(db)
+        .set_code_size_estimator(db)
+        .with_durability(salsa::Durability::MEDIUM)
+        .to(code_size_estimator);
 }
 
 #[derive(Debug, Eq, PartialEq, Clone, Hash)]

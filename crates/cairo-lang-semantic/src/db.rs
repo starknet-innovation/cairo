@@ -162,7 +162,10 @@ impl<T: Database + ?Sized> SemanticGroup for T {}
 
 /// Initializes the [`SemanticGroup`] database to a proper state.
 pub fn init_semantic_group(db: &mut dyn Database) {
-    semantic_group_input(db).set_analyzer_plugin_overrides(db).to(Some(OrderedHashMap::default()));
+    semantic_group_input(db)
+        .set_analyzer_plugin_overrides(db)
+        .with_durability(salsa::Durability::MEDIUM)
+        .to(Some(OrderedHashMap::default()));
 }
 
 #[salsa::tracked(returns(clone))]
@@ -588,12 +591,15 @@ pub trait PluginSuiteInput: Database {
 
         defs_group_input(self.as_dyn_database())
             .set_default_macro_plugins(self)
+            .with_durability(salsa::Durability::MEDIUM)
             .to(Some(macro_plugins));
         defs_group_input(self.as_dyn_database())
             .set_default_inline_macro_plugins(self)
+            .with_durability(salsa::Durability::MEDIUM)
             .to(Some(inline_macro_plugins));
         semantic_group_input(self.as_dyn_database())
             .set_default_analyzer_plugins(self)
+            .with_durability(salsa::Durability::MEDIUM)
             .to(Some(analyzer_plugins));
     }
 

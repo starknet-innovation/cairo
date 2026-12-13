@@ -119,3 +119,40 @@ fn closing_override_observes_current_disk_contents() {
     assert_eq!(read(&db), "changed outside editor");
     fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn stable_snapshot_demotion_and_replacement() {
+    use salsa::{Durability, Setter};
+
+    use super::{files_group_input, set_file_override};
+    use crate::ids::FileInput;
+
+    let mut db = FilesDatabaseForTesting::default();
+    let group = files_group_input(&db);
+    let dir = Directory::Real("missing".into());
+    let dependency = FileInput::OnDisk("missing/lib.cairo".into());
+    let active = FileInput::OnDisk("missing/main.cairo".into());
+    let stable = |value: &str| {
+        Some(
+            [(dependency.clone(), value.into()), (active.clone(), "v1".into())]
+                .into_iter()
+                .collect(),
+        )
+    };
+    group.set_file_overrides(&mut db).with_durability(Durability::MEDIUM).to(stable("lib1"));
+    let read =
+        |db: &FilesDatabaseForTesting, path| db.file_content(dir.file(db, path)).map(str::to_owned);
+    assert_eq!(read(&db, "lib.cairo").as_deref(), Some("lib1"));
+    for version in ["v2", "v3"] {
+        set_file_override(&mut db, active.clone(), Some(version.into()));
+        assert_eq!(read(&db, "main.cairo").as_deref(), Some(version));
+        assert_eq!(read(&db, "lib.cairo").as_deref(), Some("lib1"));
+    }
+    set_file_override(&mut db, dependency.clone(), Some("lib2".into()));
+    assert_eq!(read(&db, "lib.cairo").as_deref(), Some("lib2"));
+    group.set_file_overrides(&mut db).with_durability(Durability::MEDIUM).to(stable("lib3"));
+    assert_eq!(read(&db, "lib.cairo").as_deref(), Some("lib3"));
+    assert_eq!(read(&db, "main.cairo").as_deref(), Some("v1"));
+    set_file_override(&mut db, dependency, None);
+    assert_eq!(read(&db, "lib.cairo"), None);
+}

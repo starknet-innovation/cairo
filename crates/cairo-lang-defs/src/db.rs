@@ -381,8 +381,14 @@ impl<T: Database + ?Sized> DefsGroup for T {}
 
 /// Initializes the [`DefsGroup`] database to a proper state.
 pub fn init_defs_group(db: &mut dyn Database) {
-    defs_group_input(db).set_macro_plugin_overrides(db).to(Some(OrderedHashMap::default()));
-    defs_group_input(db).set_inline_macro_plugin_overrides(db).to(Some(OrderedHashMap::default()));
+    defs_group_input(db)
+        .set_macro_plugin_overrides(db)
+        .with_durability(salsa::Durability::MEDIUM)
+        .to(Some(OrderedHashMap::default()));
+    defs_group_input(db)
+        .set_inline_macro_plugin_overrides(db)
+        .with_durability(salsa::Durability::MEDIUM)
+        .to(Some(OrderedHashMap::default()));
 }
 
 #[salsa::tracked(returns(ref))]
@@ -1114,7 +1120,10 @@ fn cached_crate_modules<'db>(
 pub fn init_external_files<T: DefsGroup>(db: &mut T) {
     let ext_as_virtual_impl: ExtAsVirtual =
         Arc::new(|db: &dyn Database, external_id: salsa::Id| ext_as_virtual_impl(db, external_id));
-    files_group_input(db).set_ext_as_virtual_obj(db).to(Some(ext_as_virtual_impl));
+    files_group_input(db)
+        .set_ext_as_virtual_obj(db)
+        .with_durability(salsa::Durability::MEDIUM)
+        .to(Some(ext_as_virtual_impl));
 }
 
 /// The external-file content table from a crate's cache blob, keyed only on the blob — so reading

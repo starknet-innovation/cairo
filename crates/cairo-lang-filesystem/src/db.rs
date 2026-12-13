@@ -235,8 +235,15 @@ pub struct FileOverride {
 
 type OverrideSlots = OrderedHashMap<FileInput, FileOverride>;
 
-fn slots(db: &dyn Database, overrides: OverrideMap) -> OverrideSlots {
-    overrides.into_iter().map(|(file, text)| (file, FileOverride::new(db, text))).collect()
+fn slots(
+    db: &dyn Database,
+    overrides: OverrideMap,
+    durability: salsa::Durability,
+) -> OverrideSlots {
+    overrides
+        .into_iter()
+        .map(|(file, text)| (file, FileOverride::builder(text).durability(durability).new(db)))
+        .collect()
 }
 
 #[salsa::input(constructor = from_slots)]
@@ -275,7 +282,7 @@ impl FilesGroupInput {
         Self::from_slots(
             db,
             crate_configs,
-            overrides.map(|map| slots(db, map)),
+            overrides.map(|map| slots(db, map, salsa::Durability::LOW)),
             flags,
             cfg_set,
             ext,
@@ -293,6 +300,9 @@ impl FilesGroupInput {
         )
     }
 
+    /// Bulk durability applies both to membership and each supplied buffer.
+    /// A client managing dependency snapshots can use MEDIUM and must explicitly
+    /// update changed files. Individual edits demote only that file to LOW.
     pub fn set_file_overrides(
         self,
         db: &mut dyn Database,
@@ -317,7 +327,8 @@ impl Setter for BulkOverrides<'_> {
 
     fn to(self, value: Self::FieldTy) -> Self::FieldTy {
         let previous = self.input.file_overrides(self.db).clone();
-        let next = value.map(|map| slots(self.db, map));
+        let next =
+            value.map(|map| slots(self.db, map, self.durability.unwrap_or(salsa::Durability::LOW)));
 
         let mut setter = self.input.set_override_slots(self.db);
         if let Some(durability) = self.durability {
@@ -405,17 +416,24 @@ impl<T: Database + ?Sized> FilesGroup for T {}
 pub fn init_files_group<'db>(db: &mut (dyn Database + 'db)) {
     // Initialize inputs.
     let inp = files_group_input(db);
-    inp.set_file_overrides(db).to(Some(Default::default()));
-    inp.set_crate_configs(db).to(Some(Default::default()));
-    inp.set_flags(db).to(Some(Default::default()));
-    inp.set_cfg_set(db).to(Some(Default::default()));
+    inp.set_file_overrides(db)
+        .with_durability(salsa::Durability::MEDIUM)
+        .to(Some(Default::default()));
+    inp.set_crate_configs(db)
+        .with_durability(salsa::Durability::MEDIUM)
+        .to(Some(Default::default()));
+    inp.set_flags(db).with_durability(salsa::Durability::MEDIUM).to(Some(Default::default()));
+    inp.set_cfg_set(db).with_durability(salsa::Durability::MEDIUM).to(Some(Default::default()));
 }
 
 pub fn set_crate_configs_input(
     db: &mut dyn Database,
     crate_configs: Option<OrderedHashMap<CrateInput, CrateConfigurationInput>>,
 ) {
-    files_group_input(db).set_crate_configs(db).to(crate_configs);
+    files_group_input(db)
+        .set_crate_configs(db)
+        .with_durability(salsa::Durability::MEDIUM)
+        .to(crate_configs);
 }
 
 #[salsa::tracked(returns(ref))]
@@ -539,7 +557,9 @@ pub fn set_file_override(db: &mut dyn Database, file: FileInput, content: Option
     let current = input.override_slots(db).as_ref().expect("file_overrides is not set");
     match (current.get(&file).copied(), content) {
         (Some(slot), Some(text)) => {
-            slot.set_text(db).to(text);
+            // An editor may replace a previously stable source. Salsa invalidates
+            // readers at the old durability before demoting the active buffer.
+            slot.set_text(db).with_durability(salsa::Durability::LOW).to(text);
         }
         (None, None) => {}
         (_, replacement) => {
