@@ -103,6 +103,17 @@ pub fn priv_movable_function_ids<'db>(
         .collect()
 }
 
+const WIDE_PRODUCTS: [&str; 8] = [
+    "i8_wide_mul",
+    "i16_wide_mul",
+    "i32_wide_mul",
+    "i64_wide_mul",
+    "u8_wide_mul",
+    "u16_wide_mul",
+    "u32_wide_mul",
+    "u64_wide_mul",
+];
+
 /// The default list of function names that can be moved during the reorder_statements optimization.
 fn default_moveable_functions() -> Vec<String> {
     let mut moveable_functions: Vec<String> = chain!(
@@ -114,8 +125,8 @@ fn default_moveable_functions() -> Vec<String> {
     .map(|s| s.to_string())
     .collect();
 
-    for ty in ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"] {
-        moveable_functions.push(format!("integer::{ty}_wide_mul"));
+    for name in WIDE_PRODUCTS {
+        moveable_functions.push(format!("integer::{name}"));
     }
     moveable_functions
 }
@@ -156,4 +167,30 @@ pub(super) fn reusable_scalars<'db>(db: &'db dyn Database) -> Vec<Scalar<'db>> {
             commutative: name != "felt252_sub",
         })
         .collect()
+}
+
+/// Reuse permits different operand and result types. Loop argument substitution
+/// still uses only the homogeneous subset in `reusable_scalars`. For division the
+/// input is already NonZero: the operation that established this is never reused.
+#[salsa::tracked(returns(ref))]
+pub(super) fn reusable_binary<'db>(db: &'db dyn Database) -> Vec<Scalar<'db>> {
+    let mut policy = reusable_scalars(db).clone();
+    let core = ModuleHelper::core(db);
+    let movable = db.priv_movable_function_ids();
+    if movable.contains(&core.extern_function_id("felt252_div")) {
+        policy.push(Scalar {
+            function: core.function_id("felt252_div", vec![]).lowered(db),
+            commutative: false,
+        });
+    }
+    let integer = core.submodule("integer");
+    for name in WIDE_PRODUCTS {
+        if movable.contains(&integer.extern_function_id(name)) {
+            policy.push(Scalar {
+                function: integer.function_id(name, vec![]).lowered(db),
+                commutative: true,
+            });
+        }
+    }
+    policy
 }

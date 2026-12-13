@@ -125,3 +125,54 @@ End:
   Return(v13)
 
 //! > lowering_diagnostics
+
+//! > ==========================================================================
+
+//! > Wide multiplication is commutative. Reuse division only with the same typed denominator.
+
+//! > test_runner_name
+test_scalar_reuse
+
+//! > cairo_code
+use core::num::traits::WideMul;
+
+#[target_function]
+fn foo(
+    x: u32, y: u32, z: felt252, a: NonZero<felt252>, b: NonZero<felt252>,
+) -> (u64, u64, felt252, felt252, felt252) {
+    (
+        x.wide_mul(y),
+        y.wide_mul(x),
+        core::felt252_div(z, a),
+        core::felt252_div(z, a),
+        core::felt252_div(z, b),
+    )
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::integer::u32, v1: core::integer::u32, v2: core::felt252, v3: core::zeroable::NonZero::<core::felt252>, v4: core::zeroable::NonZero::<core::felt252>
+blk0 (root):
+Statements:
+  (v5: core::integer::u64) <- core::integer::u32_wide_mul(v0, v1)
+  (v6: core::integer::u64) <- core::integer::u32_wide_mul(v1, v0)
+  (v7: core::felt252) <- core::felt252_div(v2, v3)
+  (v8: core::felt252) <- core::felt252_div(v2, v3)
+  (v9: core::felt252) <- core::felt252_div(v2, v4)
+  (v10: (core::integer::u64, core::integer::u64, core::felt252, core::felt252, core::felt252)) <- struct_construct(v5, v6, v7, v8, v9)
+End:
+  Return(v10)
+
+//! > after
+Parameters: v0: core::integer::u32, v1: core::integer::u32, v2: core::felt252, v3: core::zeroable::NonZero::<core::felt252>, v4: core::zeroable::NonZero::<core::felt252>
+blk0 (root):
+Statements:
+  (v5: core::integer::u64) <- core::integer::u32_wide_mul(v0, v1)
+  (v7: core::felt252) <- core::felt252_div(v2, v3)
+  (v9: core::felt252) <- core::felt252_div(v2, v4)
+  (v10: (core::integer::u64, core::integer::u64, core::felt252, core::felt252, core::felt252)) <- struct_construct(v5, v5, v7, v7, v9)
+End:
+  Return(v10)
+
+//! > lowering_diagnostics
