@@ -1454,3 +1454,35 @@ fn signed_regions_preserve_failures_and_require_a_prefix_certificate() {
     OptimizationTarget::SIERRA.install(&mut db);
     assert_eq!(count(&db, &repeated), 1);
 }
+
+#[test]
+fn specialize_then_inline_a_total_arithmetic_tuple() {
+    use cairo_lang_lowering::optimizations::config::Optimizations;
+    use cairo_lang_lowering::utils::InliningStrategy;
+    use cairo_lang_sierra::program::Statement;
+
+    use crate::compile_prepared_db_program;
+    let src = "pub fn booked(a:i64,b:i64,c:i64,d:i64)->(i128,i128,i128) {
+        terms(a.into(),b.into(),c.into(),d.into())
+    }
+    fn terms(x:i128,y:i128,u:i128,v:i128)->(i128,i128,i128) {
+        (x*y-u*v,x*u-y*v,x*y-u*v+u*v)
+    }";
+    let has_call = |db: &RootDatabase, code: &str| {
+        let id = setup_test_crate(db, code);
+        let p = compile_prepared_db_program(db, vec![id], Default::default()).unwrap();
+        p.statements[p.funcs[0].entry_point.0..p.funcs[1].entry_point.0].iter().any(|s| {
+            let Statement::Invocation(call) = s else { return false };
+            p.libfunc_declarations.iter().any(|d| {
+                d.id == call.libfunc_id && d.long_id.generic_id.0.as_str() == "function_call"
+            })
+        })
+    };
+    let db = RootDatabase::builder().detect_corelib().build().unwrap();
+    assert!(!has_call(&db, src));
+    let never = src.replace("fn terms", "#[inline(never)]\nfn terms");
+    assert!(has_call(&db, &never));
+    let options = Optimizations::enabled_with_default_movable_functions(InliningStrategy::Avoid);
+    let off = RootDatabase::builder().detect_corelib().with_optimizations(options).build().unwrap();
+    assert!(has_call(&off, src));
+}

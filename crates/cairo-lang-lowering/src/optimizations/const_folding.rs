@@ -184,7 +184,7 @@ pub fn const_folding<'db>(
         for (pos, stmt) in block.statements.iter_mut().enumerate() {
             ctx.visit_statement(stmt);
             let Statement::Call(call) = stmt else { continue };
-            if let Some(mut body) = ctx.inline_mixed_product(call) {
+            if let Some(mut body) = ctx.inline_specialized_body(call) {
                 for op in &mut body {
                     ctx.visit_statement(op);
                 }

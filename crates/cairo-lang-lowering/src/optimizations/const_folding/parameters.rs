@@ -217,12 +217,17 @@ impl<'db> ConstFoldingContext<'db, '_> {
     /// A specialization first discovered after general inlining can now
     /// be a single constructor block. Rebuild that block once in place
     /// to expose the result's component facts to downstream operations.
-    pub(super) fn inline_mixed_product(
+    pub(super) fn inline_specialized_body(
         &mut self,
         call: &StatementCall<'db>,
     ) -> Option<Vec<Statement<'db>>> {
         let &[output] = call.outputs.as_slice() else { return None };
-        if self.products.is_empty() || call.with_coupon || call.is_specialization_base_call {
+        if (self.products.is_empty()
+            && self.widened_from.is_empty()
+            && self.signed_parameters.is_empty())
+            || call.with_coupon
+            || call.is_specialization_base_call
+        {
             return None;
         }
         let db = self.db;
@@ -230,11 +235,19 @@ impl<'db> ConstFoldingContext<'db, '_> {
         let ConcreteFunctionWithBodyLongId::Specialized(id) = function.long(db) else {
             return None;
         };
-        if !id.long(db).args.iter().any(|arg| {
-            matches!(arg, SpecializationArg::Struct(fields)
+        let variant = id.long(db);
+        let product = !self.products.is_empty()
+            && variant.args.iter().any(|arg| {
+                matches!(arg, SpecializationArg::Struct(fields)
             if fields.iter().any(carries_witness) &&
             fields.iter().any(|a| matches!(a, SpecializationArg::Const{..})))
-        }) || !db.priv_should_inline(function).ok()?
+            });
+        let arithmetic = !variant.narrow_result
+            && !variant.args.is_empty()
+            && variant.args.iter().all(|a| matches!(a, SpecializationArg::Widen(_)));
+        if function == self.caller_function
+            || (!product && !arithmetic)
+            || !db.priv_should_inline(function).ok()?
         {
             return None;
         }
@@ -251,23 +264,61 @@ impl<'db> ConstFoldingContext<'db, '_> {
         let block = &lowered.blocks[BlockId::root()];
         let BlockEnd::Return(values, _) = &block.end else { return None };
         let [value] = values.as_slice() else { return None };
-        let Statement::StructConstruct(last) = block.statements.last()? else { return None };
-        // Cap duplication even when a custom cost estimator favors this body.
-        const MAX_STATEMENTS: usize = 16;
-        if value.var_id != last.output
+        // A direct result of the final single-output statement is
+        // fresh in SSA. Redirect just its definition after mapping the
+        // body, leaving any return aliases to the ordinary call path.
+        let last = block.statements.last()?;
+        if last.outputs() != [value.var_id]
             || lowered.variables[value.var_id].ty != self.variables[output].ty
-            || block.statements.len() > MAX_STATEMENTS
         {
             return None;
         }
-        // In SSA the last constructor's result cannot be used by any
-        // earlier instruction. All other definitions are fresh as usual.
+        if product {
+            if block.statements.len() > 16 || !matches!(last, Statement::StructConstruct(_)) {
+                return None;
+            }
+        } else if !self.small_arithmetic(&block.statements) {
+            return None;
+        }
         let mut mapper = Mapper::new(db, self.variables, lowered, call.clone(), 0);
         let mut code: Vec<_> =
             block.statements.iter().map(|s| mapper.rebuild_statement(s)).collect();
-        let Statement::StructConstruct(result) = code.last_mut()? else { unreachable!() };
-        result.output = output;
+        code.last_mut()?.outputs_mut()[0] = output;
         Some(code)
+    }
+
+    /// Only duplicate straight-line bounded arithmetic, lossless
+    /// casts and the constructors of the return value. A source-level
+    /// panic envelope may have become an unconditional success here.
+    fn small_arithmetic(&self, stmts: &[Statement<'db>]) -> bool {
+        if stmts.len() > 32 {
+            return false;
+        }
+        let mut arithmetic = 0;
+        let lib = self.libfunc_info;
+        for stmt in stmts {
+            match stmt {
+                Statement::StructConstruct(_) | Statement::EnumConstruct(_) => (),
+                Statement::Const(c) if !c.boxed => (),
+                Statement::Call(c)
+                    if !c.with_coupon && !c.is_specialization_base_call && c.outputs.len() == 1 =>
+                {
+                    let Some((id, _)) = c.function.get_extern(self.db) else { return false };
+                    if c.inputs.len() == 1 && lib.upcast_fns.contains(&id) {
+                        continue;
+                    }
+                    if c.inputs.len() != 2
+                        || ![lib.bounded_int_add, lib.bounded_int_sub, lib.bounded_int_mul]
+                            .contains(&id)
+                    {
+                        return false;
+                    }
+                    arithmetic += 1;
+                }
+                _ => return false,
+            }
+        }
+        (1..=10).contains(&arithmetic)
     }
 
     /// Use the same depth-first order as the specialized signature and
