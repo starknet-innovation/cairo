@@ -3,12 +3,13 @@
 pub mod affine;
 mod field;
 pub(crate) mod fusion;
+pub(crate) mod lanes;
 mod merge;
 mod refine;
 pub(crate) mod returns;
 
 use cairo_lang_filesystem::ids::SmolStrId;
-use cairo_lang_semantic::corelib::{CorelibSemantic, bounded_int_ty, try_extract_bounded_int_type};
+use cairo_lang_semantic::corelib::{bounded_int_ty, try_extract_bounded_int_type};
 use cairo_lang_semantic::helper::ModuleHelper;
 use cairo_lang_semantic::items::constant::ConstValue;
 use cairo_lang_semantic::items::imp::{GeneratedImplItems, GeneratedImplLongId, ImplLongId};
@@ -225,11 +226,24 @@ impl<'db> ConstFoldingContext<'db, '_> {
         location: crate::ids::LocationId<'db>,
         statements: &mut Vec<Statement<'db>>,
     ) -> Option<VarUsage<'db>> {
+        let operands = [self.operand(lhs)?, self.operand(rhs)?];
+        let src = self.emit_bounded(op, operands, limit, location, statements)?;
+        self.widened_from.insert(output, src);
+        statements.push(merge::upcast(self, src, self.variables[output].ty, output));
+        Some(src)
+    }
+
+    /// Keep the result in its exact representation for subsequent typed operations.
+    fn emit_bounded(
+        &mut self,
+        op: Operation,
+        [mut a, mut b]: [Operand<'db>; 2],
+        limit: u128,
+        location: crate::ids::LocationId<'db>,
+        statements: &mut Vec<Statement<'db>>,
+    ) -> Option<VarUsage<'db>> {
         let db = self.db;
-        let ty = self.variables[output].ty;
         let (helper, name) = names(op);
-        let mut a = self.operand(lhs)?;
-        let mut b = self.operand(rhs)?;
         // Sierra accepts an immediate only in the second position. SSA operands
         // have already been evaluated, so swapping them cannot reorder effects.
         if op != Operation::Sub && a.source.is_none() {
@@ -265,18 +279,7 @@ impl<'db> ConstFoldingContext<'db, '_> {
             with_coupon: false,
             is_specialization_base_call: false,
         }));
-        let src = VarUsage { var_id, location };
-        self.widened_from.insert(output, src);
-        let cast_args = [narrow, ty].map(GenericArgumentId::Type).to_vec();
-        statements.push(Statement::Call(StatementCall {
-            function: db.core_info().upcast_fn.concretize(db, cast_args).lowered(db),
-            inputs: vec![src],
-            outputs: vec![output],
-            location,
-            with_coupon: false,
-            is_specialization_base_call: false,
-        }));
-        Some(src)
+        Some(VarUsage { var_id, location })
     }
 }
 

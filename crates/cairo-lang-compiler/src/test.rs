@@ -296,3 +296,55 @@ fn check_all_return_edges_before_replacing_a_call() {
     assert_eq!(params(&db, &overflow), 4);
     assert_eq!(params(&db, direct), 3);
 }
+
+#[test]
+fn pack_independent_byte_reversals_only_with_available_operations() {
+    use cairo_lang_lowering::optimizations::OptimizationTarget;
+    use cairo_lang_sierra::program::Statement;
+
+    use crate::compile_prepared_db_program;
+    let mut db = RootDatabase::builder().detect_corelib().build().unwrap();
+    let count = |db: &RootDatabase, src: &str| {
+        let id = setup_test_crate(db, src);
+        let program = compile_prepared_db_program(db, vec![id], Default::default()).unwrap();
+        let op = program
+            .libfunc_declarations
+            .iter()
+            .find(|d| d.long_id.generic_id.0.as_str() == "u128_byte_reverse")
+            .unwrap();
+        program
+            .statements
+            .iter()
+            .filter(|s| matches!(s, Statement::Invocation(c) if c.libfunc_id == op.id))
+            .count()
+    };
+    let src = indoc! {r#"
+        use core::integer::u128_byte_reverse;
+        pub fn swap(a:u64,b:u64)->(u128,u128) {
+            let x = u128_byte_reverse(a.into());
+            let q = x / 0x10000000000000000;
+            let y = u128_byte_reverse(b.into());
+            (q,y / 0x10000000000000000)
+        }
+    "#};
+    assert_eq!(count(&db, src), 1);
+    for id in ["upcast", "bounded_int_add", "bounded_int_mul", "bounded_int_div_rem"] {
+        OptimizationTarget::from_allowed(|s| s != id).install(&mut db);
+        assert_eq!(count(&db, src), 2);
+    }
+    OptimizationTarget::SIERRA.install(&mut db);
+    assert_eq!(count(&db, src), 1);
+    let interleaved = src
+        .replace("let y = u128_byte_reverse(b.into());", "")
+        .replace("let q =", "let y = u128_byte_reverse(b.into()); let q =");
+    assert_eq!(count(&db, &interleaved), 1);
+    let wide = src.replace("b:u64", "b:u128").replace("b.into()", "b");
+    let exposed = src.replace("(q,y /", "(q+x,y /");
+    let dependent = src
+        .replace("b.into()", "Into::<u64,u128>::into(q.try_into().unwrap())")
+        .replace("b:u64", "_b:u64");
+    for other in [wide, exposed, dependent, src.replace("00000000;", "00000001;")] {
+        assert_eq!(count(&db, &other), 2, "{other}");
+    }
+    assert_eq!(count(&db, src), 1);
+}

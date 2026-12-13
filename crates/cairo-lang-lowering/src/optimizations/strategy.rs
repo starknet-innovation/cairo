@@ -41,6 +41,8 @@ pub enum OptimizationPhase<'db> {
     CheckedArithmetic,
     /// Share one range check across a monotone chain with a common failure edge.
     FuseConstraints,
+    /// Pack independent subword computations into a single wide operation.
+    PackLanes,
     Cse,
     /// Reuse deterministic branch outcomes on the reachable graph after CSE.
     ReuseGuards,
@@ -110,6 +112,9 @@ impl<'db> ApplyOptimization<'db> for OptimizationPhase<'db> {
             }
             OptimizationPhase::FuseConstraints => {
                 super::const_folding::arithmetic::fusion::fold(db, lowered);
+            }
+            OptimizationPhase::PackLanes => {
+                super::const_folding::arithmetic::lanes::fold(db, function, lowered);
             }
             OptimizationPhase::Cse => {
                 cse_with_calls(lowered, reusable_binary(db), Some(key_derivations(db)))
@@ -264,6 +269,7 @@ pub fn final_optimization_strategy<'db>(db: &'db dyn Database) -> OptimizationSt
                 // trimmed positions refer to its layout, before `LowerImplicits` prepends the
                 // implicit parameters.
                 OptimizationPhase::TrimUnusedParams,
+                OptimizationPhase::PackLanes,
                 // Cleans up the statements producing the trimmed call arguments.
                 OptimizationPhase::ReorderStatements,
                 OptimizationPhase::GasRedeposit,
