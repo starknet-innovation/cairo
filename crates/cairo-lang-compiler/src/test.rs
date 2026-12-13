@@ -894,3 +894,62 @@ fn chunked_reductions_require_target_and_full_budget() {
     OptimizationTarget::SIERRA.install(&mut db);
     assert_eq!(compile(&db), sixteen);
 }
+
+#[test]
+fn fuse_only_the_same_guarded_cursor_and_keep_field_checks() {
+    use cairo_lang_lowering::LoweringStage;
+    use cairo_lang_lowering::db::LoweringGroup;
+    use cairo_lang_lowering::optimizations::validate::validate;
+    use cairo_lang_sierra_generator::db::SierraGenGroup;
+
+    use crate::compile_prepared_db_program;
+
+    let db = RootDatabase::builder().detect_corelib().build().unwrap();
+    let compile = |src: &str| {
+        let id = setup_test_crate(&db, src);
+        let program = compile_prepared_db_program(&db, vec![id], Default::default()).unwrap();
+        for f in &program.funcs {
+            let Some(body) = db.lookup_sierra_function(&f.id).body(&db).unwrap() else { continue };
+            for stage in [LoweringStage::PostBaseline, LoweringStage::Final] {
+                validate(db.lowered_body(body, stage).unwrap()).unwrap();
+            }
+        }
+        crate::replace_sierra_ids_in_program(&db, &program).to_string()
+    };
+    let src = indoc! {"
+        #[derive(Copy, Drop, Serde)]
+        struct Quote { code: u16, amount: u64, enabled: bool }
+
+        pub fn quote(mut data: Span<felt252>) -> u64 {
+            if data.is_empty() {
+                return 0;
+            }
+            let q: Quote = Serde::deserialize(ref data).expect('invalid');
+            if q.enabled { q.amount } else { 0 }
+        }
+    "};
+    let fused = compile(src);
+    let pops =
+        |s: &str| s.lines().filter(|line| line.starts_with("array_snapshot_pop_front<")).count();
+    assert_eq!(pops(&fused), 3);
+    assert!(fused.contains("u16_try_from_felt252") && fused.contains("u64_try_from_felt252"));
+    let separate = src
+        .replace("fn quote(", "fn quote(guard: Span<felt252>, ")
+        .replace("if data.is_empty()", "if guard.is_empty()");
+    assert_eq!(pops(&compile(&separate)), 4);
+    let pinned = src.replace("Serde::deserialize(ref data)", "read(ref data)")
+        + "#[inline(never)] fn read(ref data: Span<felt252>)->Option<Quote> \
+           {Serde::deserialize(ref data)}";
+    assert_eq!(pops(&compile(&pinned)), 4);
+    let shared = src
+        .replace(
+            "let q: Quote = Serde::deserialize(ref data).expect('invalid');",
+            "let q: Option<Quote> = Serde::deserialize(ref data);",
+        )
+        .replace(
+            "if q.enabled { q.amount } else { 0 }",
+            "match q { Some(v) => v.amount + data.len().into(), None => data.len().into(), }",
+        );
+    assert_eq!(pops(&compile(&shared)), 4);
+    assert_eq!(compile(src), fused);
+}

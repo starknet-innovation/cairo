@@ -48,6 +48,8 @@ pub enum OptimizationPhase<'db> {
     Cse,
     /// Reuse deterministic branch outcomes on the reachable graph after CSE.
     ReuseGuards,
+    /// Share the first read of a guarded cursor with a small decoder.
+    FuseCursorReads,
     /// Reuse the bounds check already performed by an indexed array access.
     FuseIndexGuards,
     /// Reuse typed linear witnesses from successful checked arithmetic.
@@ -121,6 +123,19 @@ impl<'db> ApplyOptimization<'db> for OptimizationPhase<'db> {
                 super::const_folding::relations::fold(db, lowered)
             }
             OptimizationPhase::FuseIndexGuards => super::const_folding::indexing::fold(db, lowered),
+            OptimizationPhase::FuseCursorReads => {
+                if super::const_folding::cursor::fold(db, function, lowered) {
+                    // Consume newly exposed payloads and branch on their fields directly.
+                    split_structs(lowered);
+                    reorganize_blocks(lowered);
+                    variable_forwarding(db, lowered);
+                    reorganize_blocks(lowered);
+                    branch_inversion(db, lowered);
+                    reorder_statements(db, lowered);
+                    optimize_matches(db, lowered);
+                    reorganize_blocks(lowered);
+                }
+            }
             OptimizationPhase::ReuseGuards => {
                 if super::const_folding::guards::fold(db, lowered) {
                     // Guard elimination can identify operands that were distinct
@@ -272,6 +287,7 @@ pub fn baseline_optimization_strategy<'db>(db: &'db dyn Database) -> Optimizatio
                 // Performing CSE here after blocks are the most contiguous, to reach maximum
                 // effect.
                 OptimizationPhase::Cse,
+                OptimizationPhase::FuseCursorReads,
                 OptimizationPhase::ReuseGuards,
                 OptimizationPhase::FuseIndexGuards,
                 OptimizationPhase::DedupBlocks,

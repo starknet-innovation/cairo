@@ -165,7 +165,7 @@ pub(super) fn pair<'db>(
     f: ConcreteFunctionWithBodyId<'db>,
     lowered: &mut Lowered<'db>,
 ) {
-    if !super::loop_invariant::is_loop(db, f) || lowered.blocks.len() > 20 {
+    if !super::loop_invariant::is_loop(db, f) || lowered.blocks.len() > 32 {
         return;
     }
     let calls = storage_calls(db);
@@ -173,7 +173,11 @@ pub(super) fn pair<'db>(
         matches!(&b.end,
         BlockEnd::Match{info:MatchInfo::Extern(m)} if calls.contains(&m.function))
     });
-    rewrite_tail(db, f, lowered, storage);
+    // Splitting duplicates just the terminal call. Preserve the stricter
+    // whole-body duplication limit for storage loops.
+    if !storage || lowered.blocks.len() <= 20 {
+        rewrite_tail(db, f, lowered, storage);
+    }
 }
 
 /// Substitute the actual tail operands for the formals, alpha-renaming
@@ -239,20 +243,26 @@ fn rewrite_tail<'db>(
 /// small tail once, retaining every gas operation and checked branch.
 fn split_tail<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>, site: BlockId) {
     let tail = &lowered.blocks[site];
-    let [Statement::StructConstruct(state), Statement::Call(call)] = tail.statements.as_slice()
-    else {
-        return;
+    let (state, call) = match tail.statements.as_slice() {
+        [Statement::StructConstruct(state), Statement::Call(call)]
+            if state.inputs.len() == 2
+                && call.inputs.iter().any(|arg| arg.var_id == state.output) =>
+        {
+            (Some(state), call)
+        }
+        [Statement::Call(call)] => (None, call),
+        _ => return,
     };
-    if state.inputs.len() != 2 || !call.inputs.iter().any(|arg| arg.var_id == state.output) {
-        return;
-    }
+    // Require at least three mapped values, typically the two builtins
+    // and an accumulator. Retain the higher threshold for packed pairs.
+    let minimum = if state.is_some() { 4 } else { 3 };
     let mut incoming = Vec::with_capacity(2);
     for (id, block) in lowered.blocks.iter() {
         match &block.end {
             BlockEnd::Goto(dst, args) if *dst == site => {
                 if incoming.len() == 2
-                    || args.len() < 4
-                    || !state.inputs.iter().all(|v| args.contains_key(&v.var_id))
+                    || args.len() < minimum
+                    || state.is_some_and(|s| !s.inputs.iter().all(|v| args.contains_key(&v.var_id)))
                     || args.iter().any(|(&dst, src)| {
                         lowered.variables[dst].ty != lowered.variables[src.var_id].ty
                     })
@@ -269,8 +279,7 @@ fn split_tail<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>, site: Bloc
     if !args.keys().eq(other.keys()) {
         return;
     }
-    // Cap the estimated width of the duplicated argument list. Both
-    // incoming edges already materialize at least four mapped values.
+    // Cap the estimated width of the duplicated argument list.
     let mut budget = 8usize;
     for arg in &call.inputs {
         let words = db.type_size(lowered.variables[arg.var_id].ty);
@@ -282,7 +291,7 @@ fn split_tail<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>, site: Bloc
         args.iter().map(|(&dst, src)| (dst, src.var_id)).collect();
     // Preserve other live-ins. Freshen the constructor and call results.
     for arg in &call.inputs {
-        if arg.var_id != state.output {
+        if state.is_none_or(|s| arg.var_id != s.output) {
             names.entry(arg.var_id).or_insert(arg.var_id);
         }
     }
