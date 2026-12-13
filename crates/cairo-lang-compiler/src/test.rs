@@ -1350,3 +1350,45 @@ fn one_exception_requires_trim_support_and_exact_bounds() {
     OptimizationTarget::SIERRA.install(&mut db);
     assert_eq!(shape(&db, dot), [true, false]);
 }
+
+#[test]
+fn common_balance_preserves_updates_and_only_elides_the_residual() {
+    use cairo_lang_lowering::optimizations::OptimizationTarget;
+    use cairo_lang_sierra::program::Statement;
+
+    use crate::compile_prepared_db_program;
+    let mut db = RootDatabase::builder().detect_corelib().build().unwrap();
+    let counts = |db: &RootDatabase, src: &str| {
+        let id = setup_test_crate(db, src);
+        let p = compile_prepared_db_program(db, vec![id], Default::default()).unwrap();
+        ["i128_overflowing_add_impl", "i128_overflowing_sub_impl", "bounded_int_sub"].map(|op| {
+            p.libfunc_declarations
+                .iter()
+                .filter(|d| d.long_id.generic_id.0.as_str() == op)
+                .map(|d| {
+                    p.statements
+                        .iter()
+                        .filter(|s| matches!(s,Statement::Invocation(c) if c.libfunc_id==d.id))
+                        .count()
+                })
+                .sum::<usize>()
+        })
+    };
+    let src = "pub fn snapshots(b:i128,x:i64,y:i64)->(i128,i128,i128){
+        let a:i128=x.into(); let c:i128=y.into();
+        let u=b+a; let v=b+c; (u,v,u-v)
+    }";
+    assert_eq!(counts(&db, src), [2, 0, 1]);
+    let wide = src.replace("i64", "i128").replace(".into()", "");
+    assert_eq!(counts(&db, &wide), [2, 1, 0]);
+    let other = src.replace("b:i128", "b:i128,d:i128").replace("v=b+c", "v=d+c");
+    assert_eq!(counts(&db, &other), [2, 1, 0]);
+    let branch = src.replace("b:i128", "b:i128,p:bool").replace("v=b+c", "v=if p {b+c} else {c}");
+    assert_eq!(counts(&db, &branch), [2, 1, 0]);
+    for disabled in ["upcast", "bounded_int_sub"] {
+        OptimizationTarget::from_allowed(|name| name != disabled).install(&mut db);
+        assert_eq!(counts(&db, src), [2, 1, 0]);
+    }
+    OptimizationTarget::SIERRA.install(&mut db);
+    assert_eq!(counts(&db, src), [2, 0, 1]);
+}

@@ -120,7 +120,7 @@ impl<'db> ApplyOptimization<'db> for OptimizationPhase<'db> {
             OptimizationPhase::BranchInversion => branch_inversion(db, lowered),
             OptimizationPhase::ConstFolding => const_folding(db, function, lowered),
             OptimizationPhase::ReuseLinearWitnesses => {
-                super::const_folding::relations::fold(db, lowered)
+                super::const_folding::relations::fold(db, function, lowered)
             }
             OptimizationPhase::FuseIndexGuards => super::const_folding::indexing::fold(db, lowered),
             OptimizationPhase::FuseCursorReads => {

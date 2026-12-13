@@ -7,7 +7,13 @@
 use cairo_lang_utils::unordered_hash_map::UnorderedHashMap;
 use salsa::Database;
 
-use super::{ConstFoldingLibfuncInfo, priv_const_folding_info};
+use super::arithmetic::signed;
+use super::{ConstFoldingContext, ConstFoldingLibfuncInfo, priv_const_folding_info};
+use crate::ids::ConcreteFunctionWithBodyId;
+use crate::optimizations::reorder_statements::reorder_statements;
+
+#[path = "residual.rs"]
+mod residual;
 use crate::analysis::dominator::Dominators;
 use crate::analysis::forward::compute_predecessor_counts;
 use crate::optimizations::proof::{Operation, Signed, Target};
@@ -143,7 +149,11 @@ fn has_signed_checks<'db>(
 /// identities through phis: the merged variable is a fresh atom. An
 /// individual leaf dominates all transitive uses of its derived values.
 /// A different expression with the same form requires a dominance check.
-pub(crate) fn fold<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>) {
+pub(crate) fn fold<'db>(
+    db: &'db dyn Database,
+    function: ConcreteFunctionWithBodyId<'db>,
+    lowered: &mut Lowered<'db>,
+) {
     if lowered.blocks.len() < 4 {
         return;
     }
@@ -154,6 +164,8 @@ pub(crate) fn fold<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>) {
     let mut preds = None;
     let mut dominance = None;
     let mut edits = vec![];
+    let mut search = residual::Search::default();
+    let mut pairs = vec![];
     for (id, block) in lowered.blocks.iter() {
         if through_bounds {
             for stmt in &block.statements {
@@ -167,6 +179,7 @@ pub(crate) fn fold<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>) {
                     {
                         available.entry(form.clone()).or_default().push((id, out));
                     }
+                    search.observe(db, lowered, id, call, out, &form);
                     forms.insert(out, form);
                 }
             }
@@ -192,10 +205,10 @@ pub(crate) fn fold<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>) {
         {
             continue;
         }
-        let Some(form) = resolve(&forms, a.var_id).combine(&resolve(&forms, b.var_id), subtract)
-        else {
-            continue;
-        };
+        let left = resolve(&forms, a.var_id);
+        let right = resolve(&forms, b.var_id);
+        let count = left.0.len() + right.0.len();
+        let Some(form) = left.combine(&right, subtract) else { continue };
         let matches = available.entry(form.clone()).or_default();
         let witness = match form.0.as_slice() {
             [(Atom::Value(leaf), 1)] if lowered.variables[*leaf].ty == ty => Some(*leaf),
@@ -217,15 +230,37 @@ pub(crate) fn fold<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>) {
             let mut args = VarRemapping::default();
             args.insert(*out, VarUsage { var_id: src, location: info.location });
             edits.push((id, BlockEnd::Goto(ok.block_id, args)));
+        } else if through_bounds
+            && info.arms.len() == 3
+            && form.0.len() < count
+            && let Some(pair) = search.find(db, lowered, id, *out, &form, &mut dominance)
+        {
+            pairs.push((id, pair));
         }
         matches.push((ok.block_id, *out));
         forms.insert(*out, form);
+    }
+    let synthesize = !pairs.is_empty();
+    if synthesize {
+        let mut ctx = ConstFoldingContext::new(db, function, &mut lowered.variables);
+        for (id, pair) in pairs {
+            let block = &mut lowered.blocks[id];
+            let BlockEnd::Match { info: MatchInfo::Extern(info) } = &block.end else { continue };
+            if let Some(end) =
+                signed::emit_pair(&mut ctx, pair.inputs, pair.op, info, &mut block.statements)
+            {
+                edits.push((id, end));
+            }
+        }
     }
     if !edits.is_empty() {
         for (id, end) in edits {
             lowered.blocks[id].end = end;
         }
         reorganize_blocks(lowered);
+        if synthesize {
+            reorder_statements(db, lowered);
+        }
     }
 }
 

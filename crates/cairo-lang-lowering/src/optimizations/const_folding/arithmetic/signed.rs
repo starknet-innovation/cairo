@@ -216,3 +216,28 @@ impl<'db> Witnesses<'db> {
         })
     }
 }
+
+/// Use the typed emitter for a proposed equivalent pair, independently
+/// reconstructing input ranges from the actual SSA variables.
+pub(in crate::optimizations::const_folding) fn emit_pair<'db>(
+    ctx: &mut ConstFoldingContext<'db, '_>,
+    inputs: [VariableId; 2],
+    op: Operation,
+    info: &MatchExternInfo<'db>,
+    stmts: &mut Vec<Statement<'db>>,
+) -> Option<BlockEnd<'db>> {
+    let location = info.location;
+    let [ok, _, _] = info.arms.as_slice() else { return None };
+    let &[out] = ok.var_ids.as_slice() else { return None };
+    let ty = ctx.variables[out].ty;
+    let dest = primitive(ctx, ty)?;
+    let mut witnesses = Witnesses::default();
+    let args = inputs.map(|var_id| VarUsage { var_id, location });
+    for src in args {
+        let bounds = ctx.libfunc_info.signed_interval(ctx.db, ctx.variables[src.var_id].ty)?;
+        witnesses.record(src.var_id, src, bounds);
+    }
+    let (value, _) = witnesses.emit(ctx, args, dest, op, location, stmts)?;
+    stmts.push(merge::upcast(ctx, value, ty, out));
+    Some(BlockEnd::Goto(ok.block_id, Default::default()))
+}
