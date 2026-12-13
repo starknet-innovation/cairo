@@ -17,6 +17,21 @@ impl Signed {
         self.lo <= other.lo && other.lo <= other.hi && other.hi <= self.hi
     }
 
+    /// A zero-based total after at most `count` additions or subtractions.
+    /// Include shorter prefixes and never rely on cancellation between terms.
+    pub(crate) fn prefixes(self, op: Operation, count: u128) -> Option<Self> {
+        let count = i128::try_from(count).ok()?;
+        if self.lo > self.hi || count == 0 {
+            return None;
+        }
+        let (lo, hi) = match op {
+            Operation::Add => (self.lo, self.hi),
+            Operation::Sub => (self.hi.checked_neg()?, self.lo.checked_neg()?),
+            Operation::Mul => return None,
+        };
+        Some(Self { lo: lo.min(0).checked_mul(count)?, hi: hi.max(0).checked_mul(count)? })
+    }
+
     pub(crate) fn plan(self, op: Operation, rhs: Self, dest: Self, target: Target) -> Option<Self> {
         if !target.upcast
             || target.max_materializations > 2
@@ -85,6 +100,34 @@ impl Signed {
 #[cfg(test)]
 mod test {
     use super::*;
+
+    #[test]
+    fn every_prefix_including_final_charge_and_both_signs() {
+        let full = Signed { lo: i128::MIN, hi: i128::MAX };
+        let width = Signed { lo: i64::MIN.into(), hi: i64::MAX.into() };
+        let input = Signed { lo: i32::MIN.into(), hi: i32::MAX.into() };
+        let count = 1_u128 << 32;
+        let additions = input.prefixes(Operation::Add, count).unwrap();
+        let subtractions = input.prefixes(Operation::Sub, count).unwrap();
+        assert!(width.includes(additions));
+        assert_eq!(additions.lo, width.lo);
+        assert_eq!(subtractions.hi, width.hi + 1);
+        assert!(!width.includes(subtractions));
+        assert!(width.includes(input.prefixes(Operation::Sub, count - 1).unwrap()));
+        assert_eq!(full.prefixes(Operation::Add, 1), Some(full));
+        assert_eq!(full.prefixes(Operation::Sub, 1), None);
+        assert_eq!(full.prefixes(Operation::Add, 2), None);
+        assert_eq!(input.prefixes(Operation::Mul, 1), None);
+        assert_eq!(input.prefixes(Operation::Add, 0), None);
+        assert_eq!(
+            Signed { lo: -7, hi: -3 }.prefixes(Operation::Add, 3),
+            Some(Signed { lo: -21, hi: 0 })
+        );
+        assert_eq!(
+            Signed { lo: -7, hi: -3 }.prefixes(Operation::Sub, 3),
+            Some(Signed { lo: 0, hi: 21 })
+        );
+    }
 
     #[test]
     fn exact_corners_across_zero() {

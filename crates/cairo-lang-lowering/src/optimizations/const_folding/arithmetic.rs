@@ -20,11 +20,12 @@ use cairo_lang_semantic::items::imp::{GeneratedImplItems, GeneratedImplLongId, I
 use cairo_lang_semantic::items::trt::{ConcreteTraitLongId, TraitSemantic};
 use cairo_lang_semantic::{GenericArgumentId, TypeId};
 use cairo_lang_utils::Intern;
+use num_bigint::BigInt;
 use num_traits::{ToPrimitive, Zero};
 
 use super::ConstFoldingContext;
 use crate::ids::{FunctionId, SemanticFunctionIdEx};
-use crate::optimizations::proof::{Interval, Operation, Target, select};
+use crate::optimizations::proof::{Interval, Operation, Signed, Target, select};
 use crate::{
     BlockEnd, MatchExternInfo, Statement, StatementCall, StatementConst, VarUsage, Variable,
     VariableId,
@@ -114,20 +115,33 @@ struct Operand<'db> {
 }
 
 impl<'db> super::ConstFoldingLibfuncInfo<'db> {
+    /// Read only canonical primitive or bounded integer type witnesses.
+    fn integer_endpoints<'a>(
+        &'a self,
+        db: &'db dyn salsa::Database,
+        ty: TypeId<'db>,
+    ) -> Option<(&'a BigInt, &'a BigInt)>
+    where
+        'db: 'a,
+    {
+        if let Some(range) = self.type_value_ranges.get(&ty) {
+            return Some((&range.min, &range.max));
+        }
+        let (lo, hi) = try_extract_bounded_int_type(db, ty)?;
+        let (lo, hi) = (lo.to_int(db)?, hi.to_int(db)?);
+        // The extractor matches a short type name. Require the canonical
+        // core type before treating its generic arguments as a proof.
+        (ty == bounded_int_ty(db, lo.clone(), hi.clone())).then_some((lo, hi))
+    }
+
     fn unsigned_interval(&self, db: &'db dyn salsa::Database, ty: TypeId<'db>) -> Option<Interval> {
-        let bounds = if let Some(range) = self.type_value_ranges.get(&ty) {
-            Interval { lo: range.min.to_u128()?, hi: range.max.to_u128()? }
-        } else {
-            let (lo, hi) = try_extract_bounded_int_type(db, ty)?;
-            let (lo, hi) = (lo.to_int(db)?, hi.to_int(db)?);
-            // The extractor matches a short type name. Require the canonical
-            // core type before treating its generic arguments as a proof.
-            if ty != bounded_int_ty(db, lo.clone(), hi.clone()) {
-                return None;
-            }
-            Interval { lo: lo.to_u128()?, hi: hi.to_u128()? }
-        };
-        Some(bounds)
+        let (lo, hi) = self.integer_endpoints(db, ty)?;
+        Some(Interval { lo: lo.to_u128()?, hi: hi.to_u128()? })
+    }
+
+    fn signed_interval(&self, db: &'db dyn salsa::Database, ty: TypeId<'db>) -> Option<Signed> {
+        let (lo, hi) = self.integer_endpoints(db, ty)?;
+        Some(Signed { lo: lo.to_i128()?, hi: hi.to_i128()? })
     }
 }
 

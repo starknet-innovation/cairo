@@ -24,6 +24,9 @@ pub struct OptimizationTarget {
     pub fold_pedersen: bool,
     /// All existing libfuncs used for an exact u128 sum in the field.
     pub field_sum: bool,
+    /// Both directions of the signed conversion for a private accumulator.
+    pub signed64_cast: bool,
+    pub signed128_cast: bool,
     /// Additional operations for the shifted low limb and signed high difference.
     pub field_debit: bool,
     /// Upper bound on extra steps for a deferred operation and its operands.
@@ -47,6 +50,8 @@ impl OptimizationTarget {
         upcast: true,
         fold_pedersen: true,
         field_sum: true,
+        signed64_cast: true,
+        signed128_cast: true,
         field_debit: true,
         max_materializations: 2,
     };
@@ -69,6 +74,8 @@ impl OptimizationTarget {
             downcast: allows("downcast"),
             upcast: allows("upcast"),
             fold_pedersen: allows("pedersen"),
+            signed64_cast: allows("i64_to_felt252") && allows("i64_try_from_felt252"),
+            signed128_cast: allows("i128_to_felt252") && allows("i128_try_from_felt252"),
             field_sum: allows("u128_to_felt252")
                 && allows("felt252_add")
                 && allows("u128s_from_felt252"),
@@ -190,6 +197,21 @@ fn target_input(db: &dyn Database) -> TargetInput {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn signed_totals_require_both_directions_of_the_same_width() {
+        for bits in 0..16 {
+            let target = OptimizationTarget::from_allowed(|name| match name {
+                "i64_to_felt252" => bits & 1 != 0,
+                "i64_try_from_felt252" => bits & 2 != 0,
+                "i128_to_felt252" => bits & 4 != 0,
+                "i128_try_from_felt252" => bits & 8 != 0,
+                _ => false,
+            });
+            assert_eq!(target.signed64_cast, bits & 3 == 3);
+            assert_eq!(target.signed128_cast, bits & 12 == 12);
+        }
+    }
 
     #[test]
     fn cursor_conversion_requires_both_operations() {

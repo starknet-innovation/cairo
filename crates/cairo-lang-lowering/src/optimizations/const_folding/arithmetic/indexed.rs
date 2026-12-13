@@ -11,7 +11,7 @@ use cairo_lang_semantic::{GenericArgumentId, MatchArmSelector, TypeId};
 use num_traits::{One, Zero};
 use salsa::Database;
 
-use super::{Target, checked, priv_const_folding_info, wide};
+use super::{Operation, Target, priv_const_folding_info, wide};
 use crate::analysis::DefLocation;
 use crate::analysis::def_site::{DefSiteAnalysis, DefSites};
 use crate::analysis::use_sites::UseSites;
@@ -193,6 +193,10 @@ fn closed_failure(body: &Lowered<'_>, b: BlockId) -> bool {
 
 fn lift<'db>(db: &'db dyn Database, ty: TypeId<'db>) -> FunctionId<'db> {
     let core = db.core_info();
+    if ty == core.i64 || ty == core.i128 {
+        let name = if ty == core.i64 { "i64_to_felt252" } else { "i128_to_felt252" };
+        return ModuleHelper::core(db).submodule("integer").function_id(name, vec![]).lowered(db);
+    }
     let args = [ty, core.felt252].map(GenericArgumentId::Type).to_vec();
     core.upcast_fn.concretize(db, args).lowered(db)
 }
@@ -226,9 +230,24 @@ fn propose<'db>(
     b: BlockId,
     back: &StatementCall<'db>,
 ) -> Option<(usize, Lowered<'db>)> {
-    let cast = checked(body, b)?;
+    let BlockEnd::Match { info: MatchInfo::Extern(cast) } = &body.blocks[b].end else {
+        return None;
+    };
     let lib = priv_const_folding_info(db);
-    if !lib.uadd_fns.contains(&cast.function.get_extern(db)?.0) {
+    let id = cast.function.get_extern(db)?.0;
+    let target = Target::get(db);
+    let (signed, op) = if lib.uadd_fns.contains(&id) {
+        (false, Operation::Add)
+    } else if lib.iadd_fns.contains(&id) {
+        (true, Operation::Add)
+    } else if lib.isub_fns.contains(&id) && target.field_debit {
+        (true, Operation::Sub)
+    } else {
+        return None;
+    };
+    if cast.arms.len() != if signed { 3 } else { 2 }
+        || cast.arms.iter().any(|a| a.var_ids.len() != 1)
+    {
         return None;
     }
     // The recurrent result must be passed directly at the same argument
@@ -239,31 +258,49 @@ fn propose<'db>(
     let param = body.parameters[slot];
     let (total, term) = match cast.inputs.as_slice() {
         [total, term] if total.var_id == param => (*total, *term),
-        [term, total] if total.var_id == param => (*total, *term),
+        [term, total] if op == Operation::Add && total.var_id == param => (*total, *term),
         _ => return None,
     };
     let ty = body.variables[total.var_id].ty;
     let core = db.core_info();
-    if ![core.u64, core.u128].contains(&ty) || (ty == core.u64 && !Target::get(db).downcast) {
-        return None;
-    }
-    if !closed_failure(body, cast.arms[1].block_id) {
+    let supported = if signed {
+        (ty == core.i64 && target.signed64_cast) || (ty == core.i128 && target.signed128_cast)
+    } else {
+        ty == core.u128 || (ty == core.u64 && target.downcast)
+    };
+    if !supported || body.variables[term.var_id].ty != ty {
         return None;
     }
     let uses = UseSites::analyze(body);
     if uses.use_count(total.var_id) != 2
         || uses.use_count(next) != 1
-        || uses.use_count(cast.arms[1].var_ids[0]) != 0
+        || cast.arms[1..]
+            .iter()
+            .any(|arm| uses.use_count(arm.var_ids[0]) != 0 || !closed_failure(body, arm.block_id))
     {
         return None;
     }
     let defs = DefSiteAnalysis::analyze(body);
     let source = widened(db, body, &defs, term.var_id)?;
-    let amount = lib.unsigned_interval(db, body.variables[source].ty)?.hi;
-    let limit = lib.unsigned_interval(db, ty)?.hi;
-    if !body.parameters.iter().zip(&back.inputs).any(|(&index, arg)| {
-        iterations(db, body, &defs, index, arg.var_id).is_some_and(|count| amount <= limit / count)
-    }) {
+    let counts = || {
+        body.parameters
+            .iter()
+            .zip(&back.inputs)
+            .filter_map(|(&index, arg)| iterations(db, body, &defs, index, arg.var_id))
+    };
+    let source_ty = body.variables[source].ty;
+    let bounded = if signed {
+        // Signed widening and product witnesses may straddle zero. Both
+        // underflow and overflow must be impossible at every prefix.
+        let amount = lib.signed_interval(db, source_ty)?;
+        let limit = lib.signed_interval(db, ty)?;
+        counts().any(|n| amount.prefixes(op, n).is_some_and(|prefix| limit.includes(prefix)))
+    } else {
+        let amount = lib.unsigned_interval(db, source_ty)?.hi;
+        let limit = lib.unsigned_interval(db, ty)?.hi;
+        counts().any(|n| amount <= limit / n)
+    };
+    if !bounded {
         return None;
     }
     starts_at_zero(db, f, slot)?;
@@ -284,11 +321,12 @@ fn propose<'db>(
     out.signature.params[slot] = field;
     out.variables[total.var_id] = Variable::with_default_context(db, field, total.location);
     out.variables[next] = Variable::with_default_context(db, field, cast.location);
-    let add = ModuleHelper::core(db).function_id("felt252_add", vec![]).lowered(db);
+    let name = if op == Operation::Sub { "felt252_sub" } else { "felt252_add" };
+    let update = ModuleHelper::core(db).function_id(name, vec![]).lowered(db);
     let site = (b, cast.location);
     let delta = wide::call(db, &mut out, site, lift(db, ty), vec![term], field);
     out.blocks[b].statements.push(Statement::Call(StatementCall {
-        function: add,
+        function: update,
         inputs: vec![total, delta],
         outputs: vec![next],
         location: cast.location,
@@ -319,8 +357,17 @@ fn propose<'db>(
         }
         cast.arms[1].var_ids.push(out.variables.alloc(body.variables[total.var_id].clone()));
     } else {
-        let args = [field, ty].map(GenericArgumentId::Type).to_vec();
-        cast.function = core.downcast_fn.concretize(db, args).lowered(db);
+        cast.function = if signed {
+            // Neither failure is reachable. Keep the original closed
+            // underflow block for the checked projection's None branch.
+            cast.arms.truncate(2);
+            let name =
+                if ty == core.i64 { "i64_try_from_felt252" } else { "i128_try_from_felt252" };
+            ModuleHelper::core(db).submodule("integer").function_id(name, vec![]).lowered(db)
+        } else {
+            let args = [field, ty].map(GenericArgumentId::Type).to_vec();
+            core.downcast_fn.concretize(db, args).lowered(db)
+        };
         cast.arms[0].arm_selector =
             MatchArmSelector::VariantId(corelib::option_some_variant(db, ty));
         cast.arms[1].arm_selector =
@@ -349,7 +396,11 @@ pub(crate) fn proposed<'db>(
     }
     let body = db.lowered_body(f, LoweringStage::PostBaseline).ok()?;
     let core = db.core_info();
-    if !body.parameters.iter().any(|&x| [core.u64, core.u128].contains(&body.variables[x].ty)) {
+    if !body
+        .parameters
+        .iter()
+        .any(|&x| [core.u64, core.u128, core.i64, core.i128].contains(&body.variables[x].ty))
+    {
         return None;
     }
     let back = tail(db, f, body)?;
