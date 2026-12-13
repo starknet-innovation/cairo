@@ -512,3 +512,86 @@ fn test_calculate_contract_address() {
         deployed_contract_address
     );
 }
+
+#[test]
+fn default_and_mutable_prepared_runs_stay_independent() {
+    use cairo_lang_compiler::db::RootDatabase;
+    use cairo_lang_semantic::test_utils::setup_test_module;
+    use cairo_lang_sierra_generator::db::SierraGenGroup;
+    use cairo_lang_sierra_generator::replace_ids::replace_sierra_ids_in_program;
+    use num_bigint::BigInt;
+
+    use crate::{RunResultValue, SierraCasmRunner};
+
+    let db = RootDatabase::builder().detect_corelib().build().unwrap();
+    let module = setup_test_module(
+        &db,
+        indoc! {"
+        fn value() -> felt252 { 1729 }
+        fn quotient(a: u128, b: u128) -> u128 { a / b }
+    "},
+    )
+    .unwrap();
+    let program = &db.get_sierra_program(vec![module.crate_id]).unwrap().program;
+    let runner = SierraCasmRunner::new(
+        replace_sierra_ids_in_program(&db, program),
+        Some(Default::default()),
+        Default::default(),
+        Some(Default::default()),
+    )
+    .unwrap();
+    let value = runner.find_function("::value").unwrap();
+    let quotient = runner.find_function("::quotient").unwrap();
+    let gas = Some(10_000_000);
+    let args = |b: u128| vec![Arg::Value(21.into()), Arg::Value(b.into())];
+    std::thread::scope(|scope| {
+        let mut tasks = vec![];
+        for (i, (function, args)) in
+            [(value, vec![]), (quotient, args(3)), (quotient, args(0)), (quotient, args(5))]
+                .into_iter()
+                .enumerate()
+        {
+            let runner = &runner;
+            tasks.push(scope.spawn(move || {
+                let mut state = StarknetState::default();
+                let token = Felt252::from(i + 1);
+                state.block_hash.insert(7, token);
+                let actual = runner
+                    .run_function_with_starknet_context(function, args.clone(), gas, state.clone())
+                    .unwrap();
+                let (mut processor, ctx) =
+                    runner.prepare_starknet_context(function, args, gas, state).unwrap();
+                let expected = runner
+                    .run_function_with_prepared_starknet_context(function, &mut processor, ctx)
+                    .unwrap();
+                assert_eq!(actual.memory, expected.memory);
+                assert_eq!(actual.value, expected.value);
+                assert_eq!(actual.gas_counter, expected.gas_counter);
+                assert_eq!(actual.profiling_info, expected.profiling_info);
+                assert_eq!(
+                    actual.used_resources.basic_resources,
+                    expected.used_resources.basic_resources
+                );
+                assert_eq!(actual.used_resources.syscalls, expected.used_resources.syscalls);
+                assert_eq!(actual.starknet_state.block_hash, expected.starknet_state.block_hash);
+                assert_eq!(actual.starknet_state.block_hash[&7], token);
+                assert_eq!(matches!(actual.value, RunResultValue::Panic(_)), i == 2);
+            }));
+        }
+        for task in tasks {
+            task.join().unwrap();
+        }
+    });
+
+    // Public prepared inputs are writable. A changed immediate is executed only once.
+    let (mut processor, mut ctx) =
+        runner.prepare_starknet_context(value, vec![], gas, Default::default()).unwrap();
+    let immediate = ctx.bytecode.iter_mut().find(|v| **v == BigInt::from(1729)).unwrap();
+    *immediate = BigInt::from(2719);
+    let changed =
+        runner.run_function_with_prepared_starknet_context(value, &mut processor, ctx).unwrap();
+    assert_eq!(changed.value, RunResultValue::Success(vec![2719.into()]));
+    let fresh =
+        runner.run_function_with_starknet_context(value, vec![], gas, Default::default()).unwrap();
+    assert_eq!(fresh.value, RunResultValue::Success(vec![1729.into()]));
+}

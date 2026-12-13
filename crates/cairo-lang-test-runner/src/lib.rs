@@ -440,16 +440,22 @@ fn run_single_test(
     }
     let func = runner.find_function_by_name(name)?;
 
-    let (hint_processor, ctx) =
-        runner.prepare_starknet_context(func, vec![], test.available_gas, Default::default())?;
-
-    let mut hint_processor = match custom_hint_processor_factory {
-        Some(f) => f(hint_processor),
-        None => Box::new(hint_processor),
+    let result = if let Some(factory) = custom_hint_processor_factory {
+        let (processor, ctx) = runner.prepare_starknet_context(
+            func,
+            vec![],
+            test.available_gas,
+            Default::default(),
+        )?;
+        runner.run_function_with_prepared_starknet_context(func, &mut *factory(processor), ctx)?
+    } else {
+        runner.run_function_with_starknet_context(
+            func,
+            vec![],
+            test.available_gas,
+            Default::default(),
+        )?
     };
-
-    let result =
-        runner.run_function_with_prepared_starknet_context(func, &mut *hint_processor, ctx)?;
 
     Ok(Some(TestResult {
         status: match &result.value {

@@ -1001,6 +1001,18 @@ pub fn run_function<'a, 'b: 'a>(
 ) -> Result<RunFunctionResult, Box<CairoRunError>> {
     let data: Vec<MaybeRelocatable> =
         bytecode.map(Felt252::from).map(MaybeRelocatable::from).collect();
+    run_function_with_data(data, builtins, additional_initialization, hint_processor, hints_dict)
+}
+
+/// Runs a fresh VM given the program words already converted to VM input.
+/// The runner, hint processor and all state are local to this invocation.
+pub fn run_function_with_data(
+    data: Vec<MaybeRelocatable>,
+    builtins: Vec<BuiltinName>,
+    additional_initialization: impl FnOnce(&mut VirtualMachine) -> Result<(), Box<CairoRunError>>,
+    hint_processor: &mut dyn HintProcessor,
+    hints_dict: HintsDict,
+) -> Result<RunFunctionResult, Box<CairoRunError>> {
     let mut runner = build_cairo_runner(data, builtins, hints_dict)?;
 
     run_function_with_runner(additional_initialization, hint_processor, &mut runner)?;

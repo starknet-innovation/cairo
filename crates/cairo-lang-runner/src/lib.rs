@@ -1,5 +1,7 @@
 //! Basic runner for running a Sierra program on the VM.
 
+use std::sync::OnceLock;
+
 use cairo_lang_casm::hints::Hint;
 use cairo_lang_runnable_utils::builder::{BuildError, EntryCodeConfig, RunnableBuilder};
 use cairo_lang_sierra::extensions::NamedType;
@@ -32,6 +34,7 @@ use crate::profiling::ProfilerConfig;
 pub mod casm_run;
 pub mod clap;
 pub mod profiling;
+mod resident;
 pub use cairo_lang_casm_run::{insert_value_to_cellref, short_string};
 
 const MAX_STACK_TRACE_DEPTH_DEFAULT: usize = 100;
@@ -177,6 +180,8 @@ pub struct PreparedStarknetContext {
 pub struct SierraCasmRunner {
     /// Builder for runnable functions.
     builder: RunnableBuilder,
+    /// Belongs only to this immutable builder. No class, entry point, state or VM is cached.
+    body: OnceLock<resident::Body>,
     /// Mapping from class_hash to contract info.
     starknet_contracts_info: OrderedHashMap<Felt252, ContractInfo>,
     /// Whether to run the profiler when running using this runner.
@@ -191,6 +196,7 @@ impl SierraCasmRunner {
     ) -> Result<Self, RunnerError> {
         Ok(Self {
             builder: RunnableBuilder::new(sierra_program, metadata_config)?,
+            body: OnceLock::new(),
             starknet_contracts_info,
             run_profiler,
         })
@@ -204,9 +210,22 @@ impl SierraCasmRunner {
         available_gas: Option<usize>,
         starknet_state: StarknetState,
     ) -> Result<RunResultStarknet, RunnerError> {
-        let (mut hint_processor, ctx) =
-            self.prepare_starknet_context(func, args, available_gas, starknet_state)?;
-        self.run_function_with_prepared_starknet_context(func, &mut hint_processor, ctx)
+        let wrapper = self.builder.create_wrapper_info(func, EntryCodeConfig::testing())?;
+        let body = self.body.get_or_init(|| resident::Body::new(self.builder.casm_program()));
+        let (data, hints, by_name) = body.wrap(&wrapper.header, &wrapper.footer).into_parts();
+        let mut processor =
+            self.make_hint_processor(func, args, available_gas, starknet_state, by_name)?;
+        let data_len = data.len();
+        let result = self.execute(func, || {
+            casm_run::run_function_with_data(
+                data,
+                wrapper.builtins,
+                |vm| initialize_vm(vm, data_len),
+                &mut processor,
+                hints,
+            )
+        })?;
+        Ok(Self::finish_starknet_run(result, &mut processor))
     }
 
     /// Runs the VM starting from a function in the context of a given Starknet state and a
@@ -217,18 +236,27 @@ impl SierraCasmRunner {
         hint_processor: &mut dyn StarknetHintProcessor,
         PreparedStarknetContext { hints_dict, bytecode, builtins }: PreparedStarknetContext,
     ) -> Result<RunResultStarknet, RunnerError> {
-        let RunResult { gas_counter, memory, value, used_resources, profiling_info } =
+        // The caller may have replaced any prepared field. Always use the supplied context.
+        let result =
             self.run_function(func, hint_processor, hints_dict, bytecode.iter(), builtins)?;
+        Ok(Self::finish_starknet_run(result, hint_processor))
+    }
+
+    fn finish_starknet_run(
+        result: RunResult,
+        hint_processor: &mut dyn StarknetHintProcessor,
+    ) -> RunResultStarknet {
+        let RunResult { gas_counter, memory, value, used_resources, profiling_info } = result;
         let mut all_used_resources = hint_processor.take_syscalls_used_resources();
         all_used_resources.basic_resources += &used_resources;
-        Ok(RunResultStarknet {
+        RunResultStarknet {
             gas_counter,
             memory,
             value,
             starknet_state: hint_processor.take_starknet_state(),
             used_resources: all_used_resources,
             profiling_info,
-        })
+        }
     }
 
     /// Extract inner type if `ty` is a panic wrapper.
@@ -271,17 +299,26 @@ impl SierraCasmRunner {
     where
         Bytecode: ExactSizeIterator<Item = &'a BigInt> + Clone,
     {
-        let return_types =
-            self.builder.generic_id_and_size_from_concrete(&func.signature.ret_types);
         let data_len = bytecode.len();
-        let RunFunctionResult { ap, mut used_resources, memory, relocated_trace } =
+        self.execute(func, || {
             casm_run::run_function(
                 bytecode,
                 builtins,
                 |vm| initialize_vm(vm, data_len),
                 hint_processor,
                 hints_dict,
-            )?;
+            )
+        })
+    }
+
+    fn execute(
+        &self,
+        func: &Function,
+        run: impl FnOnce() -> Result<RunFunctionResult, Box<CairoRunError>>,
+    ) -> Result<RunResult, RunnerError> {
+        let return_types =
+            self.builder.generic_id_and_size_from_concrete(&func.signature.ret_types);
+        let RunFunctionResult { ap, mut used_resources, memory, relocated_trace } = run()?;
 
         // The execution from the header created by self.builder.create_entry_code().
         // We expect the last trace entry to be the `ret` instruction at the end of the header.
@@ -304,7 +341,7 @@ impl SierraCasmRunner {
             }
         };
 
-        let Self { builder, starknet_contracts_info: _, run_profiler } = self;
+        let Self { builder, run_profiler, .. } = self;
 
         // The real program starts right after the header.
         let load_offset = header_end + 1;
@@ -331,8 +368,24 @@ impl SierraCasmRunner {
         let (assembled_program, builtins) =
             self.builder.assemble_function_program(func, EntryCodeConfig::testing())?;
         let (hints_dict, string_to_hint) = build_hints_dict(&assembled_program.hints);
+        let hint_processor =
+            self.make_hint_processor(func, args, available_gas, starknet_state, string_to_hint)?;
+        Ok((
+            hint_processor,
+            PreparedStarknetContext { hints_dict, bytecode: assembled_program.bytecode, builtins },
+        ))
+    }
+
+    fn make_hint_processor(
+        &self,
+        func: &Function,
+        args: Vec<Arg>,
+        available_gas: Option<usize>,
+        starknet_state: StarknetState,
+        string_to_hint: UnorderedHashMap<String, Hint>,
+    ) -> Result<CairoHintProcessor<'_>, RunnerError> {
         let user_args = self.prepare_args(func, available_gas, args)?;
-        let hint_processor = CairoHintProcessor {
+        Ok(CairoHintProcessor {
             runner: Some(self),
             user_args,
             starknet_state,
@@ -342,11 +395,7 @@ impl SierraCasmRunner {
             no_temporary_segments: true,
             markers: Default::default(),
             panic_traceback: Default::default(),
-        };
-        Ok((
-            hint_processor,
-            PreparedStarknetContext { hints_dict, bytecode: assembled_program.bytecode, builtins },
-        ))
+        })
     }
 
     /// Groups the args by parameters, and additionally adds `gas` as the first if required.
