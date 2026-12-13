@@ -1513,6 +1513,16 @@ fn reuse_only_total_integer_operations_with_matching_inputs() {
             })
             .count()
     };
+    // A deferred product can write each tuple member in one step. Sharing
+    // it would first store it in a temporary, then copy it into both cells.
+    assert_eq!(count("(x*y,x*y)", "bounded_int_mul"), 2);
+    assert_eq!(count("(x*y,y*x)", "bounded_int_mul"), 2);
+    // The first use is dead, so it cannot pay for a temporary.
+    assert_eq!(count("let _=x*y-u*v; (x*y,x*y)", "bounded_int_mul"), 2);
+    // Subtracting the products requires their values. The multiplication
+    // results can now be shared without charging another temporary.
+    assert_eq!(count("(x*y-u*v,x*y-u*v)", "bounded_int_mul"), 2);
+    assert_eq!(count("(x*y,x*y-u*v)", "bounded_int_mul"), 2);
     assert_eq!(count("(x*y-u*v,x*y)", "bounded_int_mul"), 2);
     assert_eq!(count("(x*y-u*v,x*u)", "bounded_int_mul"), 3);
     assert_eq!(count("let _=x*y-u*v; (x,y)", "bounded_int_mul"), 0);

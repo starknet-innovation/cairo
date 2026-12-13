@@ -68,7 +68,7 @@ pub enum OptimizationPhase<'db> {
     OptimizeRemappings,
     Reboxing,
     ReorderStatements,
-    /// Drop exact arithmetic only after range and identity analysis.
+    /// Prune dead arithmetic, then reuse materialized bounded expressions.
     PruneArithmetic,
     ReorganizeBlocks,
     ReturnOptimization,
@@ -189,7 +189,8 @@ impl<'db> ApplyOptimization<'db> for OptimizationPhase<'db> {
             OptimizationPhase::Reboxing => apply_reboxing(db, lowered)?,
             OptimizationPhase::ReorderStatements => reorder_statements(db, lowered),
             OptimizationPhase::PruneArithmetic => {
-                super::reorder_statements::with_arithmetic(db, lowered, true)
+                super::reorder_statements::with_arithmetic(db, lowered, true);
+                super::cse::reuse_arithmetic(db, lowered);
             }
             OptimizationPhase::ReorganizeBlocks => reorganize_blocks(lowered),
             OptimizationPhase::ReturnOptimization => return_optimization(db, lowered),

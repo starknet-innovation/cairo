@@ -66,9 +66,6 @@ struct CseContext<'db> {
     /// an integer-indexed vector's base can increase branch balancing costs.
     addresses: UnorderedHashSet<VariableId>,
     paths: UnorderedHashSet<VariableId>,
-    /// Block-local bounded expressions. Do not enlarge the maps
-    /// cloned on each branch or keep a product live across a join.
-    exact: UnorderedHashMap<(FunctionId<'db>, [VariableId; 2]), VariableId>,
     /// Arena.
     variables: &'db VariableArena<'db>,
 }
@@ -82,7 +79,6 @@ impl<'db> CseContext<'db> {
             scalars: Default::default(),
             addresses: Default::default(),
             paths: Default::default(),
-            exact: Default::default(),
             variables,
         }
     }
@@ -163,24 +159,7 @@ impl<'db> CseContext<'db> {
                 ExpressionKey::MultiResult(s.function, args)
             }
             Statement::Call(s) => {
-                let Some(op) = Scalar::classify(s, reusable) else {
-                    if s.inputs.len() != 2
-                        || !db.is_some_and(|db| super::const_folding::total_integer(db, s))
-                    {
-                        return false;
-                    }
-                    let args = [0, 1].map(|i| self.resolve_var(s.inputs[i].var_id));
-                    return match self.exact.entry((s.function, args)) {
-                        Entry::Vacant(e) => {
-                            e.insert(outputs[0]);
-                            false
-                        }
-                        Entry::Occupied(e) => {
-                            self.var_replacements.insert(outputs[0], *e.get());
-                            true
-                        }
-                    };
-                };
+                let Some(op) = Scalar::classify(s, reusable) else { return false };
                 let args = [0, 1].map(|i| self.resolve_var(s.inputs[i].var_id));
                 self.scalars.insert(s.outputs[0], (op, args));
                 scalar_key(op, args)
@@ -254,7 +233,6 @@ pub(super) fn cse_with_calls<'db>(
         ctx.expression_map = block_expression_map
             .remove(&block_id)
             .unwrap_or_else(|| panic!("{block_id:?} expressions were not prepared"));
-        ctx.exact.clear();
         block.statements.retain(|stmt| !ctx.process_statement(stmt, db, reusable, derivations));
         match &block.end {
             // No following blocks, no need to propagate expressions.
@@ -303,5 +281,72 @@ pub(super) fn cse_with_calls<'db>(
     let mut renamer = VarRenamer { renamed_vars };
     for block in lowered.blocks.iter_mut() {
         *block = renamer.rebuild_block(block);
+    }
+}
+
+/// Price a bounded binary instruction as consuming materialized
+/// operands here. An upcast or tuple constructor can pass a deferred
+/// expression all the way to the return stack. Duplicating the variable
+/// instead forces a temporary followed by copies into the same cells.
+///
+/// Run after dead arithmetic is pruned. Otherwise a discarded consumer
+/// can make a deferred expression look worth sharing. Candidates are
+/// block-local. Only the SSA substitutions survive the block boundary.
+pub(super) fn reuse_arithmetic<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>) {
+    let mut calls = Vec::new();
+    let mut available = UnorderedHashMap::<_, _>::default();
+    let mut operands = UnorderedHashSet::<VariableId>::default();
+    let mut renamed_vars = UnorderedHashMap::<VariableId, VariableId>::default();
+    for block in lowered.blocks.iter_mut() {
+        // Two definitions and a consumer, in either order of use.
+        if block.statements.len() < 3 {
+            continue;
+        }
+        calls.clear();
+        operands.clear();
+        for stmt in &block.statements {
+            let Statement::Call(call) = stmt else { continue };
+            let [a, b] = call.inputs.as_slice() else { continue };
+            if !super::const_folding::total_integer(db, call)
+                || lowered.variables[call.outputs[0]].info.copyable.is_err()
+                || call.inputs.iter().any(|v| lowered.variables[v.var_id].info.droppable.is_err())
+            {
+                continue;
+            }
+            let args = [a.var_id, b.var_id];
+            calls.push((call.function, args, call.outputs[0]));
+            operands.extend(args);
+        }
+        if calls.len() < 3 {
+            continue;
+        }
+        available.clear();
+        let before = renamed_vars.len();
+        for &(function, inputs, output) in &calls {
+            // Representatives are retained definitions. Each substitution
+            // thus maps directly to its final representative.
+            let args = inputs.map(|v| renamed_vars.get(&v).copied().unwrap_or(v));
+            let key = (function, args);
+            if let Some(&prior) = available.get(&key)
+                && (operands.contains(&prior) || operands.contains(&output))
+            {
+                renamed_vars.insert(output, prior);
+                operands.insert(prior);
+            } else {
+                available.insert(key, output);
+            }
+        }
+        if before != renamed_vars.len() {
+            block.statements.retain(|stmt| {
+                !matches!(stmt, Statement::Call(call)
+                    if matches!(call.outputs.as_slice(), [output] if renamed_vars.contains_key(output)))
+            });
+        }
+    }
+    if !renamed_vars.is_empty() {
+        let mut renamer = VarRenamer { renamed_vars };
+        for block in lowered.blocks.iter_mut() {
+            *block = renamer.rebuild_block(block);
+        }
     }
 }
