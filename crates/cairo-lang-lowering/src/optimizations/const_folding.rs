@@ -154,6 +154,7 @@ pub fn const_folding<'db>(
         return;
     }
 
+    let mut guarantees = arithmetic::guarantee::Pairs::analyze(db, lowered);
     // Note that we can keep the var_info across blocks because the lowering
     // is in static single assignment form.
     let mut ctx = ConstFoldingContext::new(db, function_id, &mut lowered.variables);
@@ -168,30 +169,46 @@ pub fn const_folding<'db>(
         }
 
         let block = &mut lowered.blocks[block_id];
-        let mut insertions = vec![];
+        enum Edit<'db> {
+            After([Statement<'db>; 2]),
+            Replace(Vec<Statement<'db>>),
+        }
+        let mut edits = Vec::new();
         for (pos, stmt) in block.statements.iter_mut().enumerate() {
             ctx.visit_statement(stmt);
-            if let Statement::Call(call) = stmt
-                && call.outputs.len() == 2
+            let Statement::Call(call) = stmt else { continue };
+            if call.outputs.len() == 2
                 && let Some(casts) = ctx.specialize_divisor(call)
             {
-                insertions.push((pos, casts));
+                edits.push((pos, Edit::After(casts)));
+            } else if let Some(pairs) = &mut guarantees
+                && let Some(code) = pairs.replace(&mut ctx, block_id, pos, call)
+            {
+                edits.push((pos, Edit::Replace(code)));
             }
         }
-        // Rebuild each changed block once. Keep the casts next to their definitions,
-        // including when the dividend was produced earlier in this same block.
-        if !insertions.is_empty() {
-            let mut expanded = Vec::with_capacity(block.statements.len() + 2 * insertions.len());
+        // Keep new definitions next to their producers. A deleted verifier
+        // has no outputs and its unique input has been eliminated as well.
+        if !edits.is_empty() {
+            let mut expanded = Vec::with_capacity(block.statements.len() + 2 * edits.len());
             let mut statements = block.statements.drain(..);
             let mut start = 0;
-            for (pos, casts) in insertions {
-                expanded.extend(statements.by_ref().take(pos + 1 - start));
-                expanded.extend(casts);
+            for (pos, edit) in edits {
+                expanded.extend(statements.by_ref().take(pos - start));
+                let old = statements.next().unwrap();
+                match edit {
+                    Edit::After(casts) => {
+                        expanded.push(old);
+                        expanded.extend(casts);
+                    }
+                    Edit::Replace(code) => expanded.extend(code),
+                }
                 start = pos + 1;
             }
             expanded.extend(statements);
             block.statements = expanded;
         }
+        assert!(guarantees.as_ref().is_none_or(|pairs| pairs.complete()));
         ctx.visit_block_end(block_id, block);
     }
     // Delay fixed hashes until after the specialization decisions. Propagating

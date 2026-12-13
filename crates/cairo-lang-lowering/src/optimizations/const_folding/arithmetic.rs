@@ -3,6 +3,7 @@
 pub mod affine;
 mod field;
 pub(crate) mod fusion;
+pub(super) mod guarantee;
 pub(crate) mod lanes;
 mod merge;
 mod refine;

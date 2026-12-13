@@ -348,3 +348,47 @@ fn pack_independent_byte_reversals_only_with_available_operations() {
     }
     assert_eq!(count(&db, src), 1);
 }
+
+#[test]
+fn wide_multiplication_requires_typed_evidence_for_the_entire_product() {
+    use cairo_lang_lowering::optimizations::OptimizationTarget;
+
+    use crate::compile_prepared_db_program;
+
+    let mut db = RootDatabase::builder().detect_corelib().build().unwrap();
+    let wide = |db: &RootDatabase, src: &str| {
+        let id = setup_test_crate(db, src);
+        let p = compile_prepared_db_program(db, vec![id], Default::default()).unwrap();
+        let uses = |name: &str| {
+            p.libfunc_declarations.iter().any(|d| d.long_id.generic_id.0.as_str() == name)
+        };
+        let needs_full_product = uses("u128_guarantee_mul");
+        assert_eq!(uses("u128_mul_guarantee_verify"), needs_full_product);
+        assert_eq!(uses("bounded_int_mul"), !needs_full_product);
+        needs_full_product
+    };
+    let src = indoc! {r#"
+        pub fn mul(a:u64,b:u64)->u128 {
+            let x:u128 = a.into();
+            let y:u128 = b.into();
+            x*y
+        }
+    "#};
+    assert!(!wide(&db, src));
+    for id in ["upcast", "bounded_int_mul"] {
+        OptimizationTarget::from_allowed(|name| name != id).install(&mut db);
+        assert!(wide(&db, src));
+    }
+    OptimizationTarget::SIERRA.install(&mut db);
+    assert!(!wide(&db, src));
+    assert!(wide(&db, &src.replace("b:u64", "b:u128").replace("b.into()", "b")));
+    // Largest multiplier for all u64 values, followed by its successor.
+    for (k, expected) in [(0x10000000000000001_u128, false), (0x10000000000000002, true)] {
+        let code = format!("pub fn mul(a:u64)->u128 {{let x:u128=a.into(); x*{k}}}");
+        assert_eq!(wide(&db, &code), expected);
+    }
+    let observe =
+        src.replace("->u128", "->u256").replace("x*y", "core::num::traits::WideMul::wide_mul(x,y)");
+    assert!(!wide(&db, &observe));
+    assert!(!wide(&db, src));
+}
