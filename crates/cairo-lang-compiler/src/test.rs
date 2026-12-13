@@ -1118,3 +1118,66 @@ fn preserve_typed_signed_calls_behind_size_and_capability_gates() {
     OptimizationTarget::SIERRA.install(&mut db);
     assert_eq!(arity(&db, src), (5, 4));
 }
+
+#[test]
+fn forward_decoder_exits_with_separate_success_and_failure_cursors() {
+    use cairo_lang_lowering::LoweringStage;
+    use cairo_lang_lowering::db::LoweringGroup;
+    use cairo_lang_lowering::optimizations::validate::validate;
+    use cairo_lang_sierra_generator::db::SierraGenGroup;
+
+    use crate::compile_prepared_db_program;
+    let db = RootDatabase::builder().detect_corelib().build().unwrap();
+    let compile = |src: &str| {
+        let id = setup_test_crate(&db, src);
+        let program = compile_prepared_db_program(&db, vec![id], Default::default()).unwrap();
+        for f in &program.funcs {
+            let Some(body) = db.lookup_sierra_function(&f.id).body(&db).unwrap() else { continue };
+            for stage in [LoweringStage::PostBaseline, LoweringStage::Final] {
+                validate(db.lowered_body(body, stage).unwrap()).unwrap();
+            }
+        }
+        crate::replace_sierra_ids_in_program(&db, &program).to_string()
+    };
+    let invoice = indoc! {"
+        #[derive(Copy, Drop, Serde)]
+        struct Item { code: u16, amount: u64, enabled: bool }
+        pub fn parse(ref raw: Span<felt252>) -> Option<Array<Item>> {
+            Serde::deserialize(ref raw)
+        }
+    "};
+    let action = invoice.replace(
+        "struct Item { code: u16, amount: u64, enabled: bool }",
+        "enum Item { Pause, Deposit: u64, Charge: (u32, u32), Close: u16 }",
+    );
+    for (src, reads) in [(invoice, 4), (&action, 6)] {
+        let body = compile(src);
+        assert!(body.contains("deserialize_array_helper"));
+        assert!(!body.contains("ItemSerde::deserialize@"));
+        assert_eq!(
+            body.lines().filter(|l| l.starts_with("array_snapshot_pop_front<")).count(),
+            reads
+        );
+        assert!(body.contains("u64_try_from_felt252(") && body.contains("u16_try_from_felt252("));
+    }
+    let wide = compile(&invoice.replace("amount: u64", "amount: u128"));
+    assert!(!wide.contains("ItemSerde::deserialize@"));
+    assert!(wide.contains("u128s_from_felt252("));
+    let nested = invoice.replace("enabled: bool", "payload: Span<felt252>");
+    assert!(compile(&nested).contains("ItemSerde::deserialize@"));
+    let pinned = indoc! {"
+        #[derive(Copy, Drop, Serde)]
+        struct Item { code: u16, amount: u64, enabled: bool }
+        #[inline(never)]
+        fn read(ref raw: Span<felt252>) -> Option<Item> {
+            Serde::deserialize(ref raw)
+        }
+        pub fn scan(ref raw: Span<felt252>) -> u32 {
+            match read(ref raw) {
+                Some(_) => scan(ref raw),
+                None => raw.len(),
+            }
+        }
+    "};
+    assert!(compile(pinned).contains("::read@"));
+}
