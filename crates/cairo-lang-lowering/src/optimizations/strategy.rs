@@ -4,7 +4,8 @@ use cairo_lang_proc_macros::HeapSize;
 use cairo_lang_utils::{Intern, define_short_id};
 use salsa::Database;
 
-use super::cse::cse;
+use super::config::reusable_scalars;
+use super::cse::cse_with_calls;
 use super::dedup_blocks::dedup_blocks;
 use super::early_unsafe_panic::early_unsafe_panic;
 use super::gas_redeposit::gas_redeposit;
@@ -96,7 +97,7 @@ impl<'db> ApplyOptimization<'db> for OptimizationPhase<'db> {
             }
             OptimizationPhase::BranchInversion => branch_inversion(db, lowered),
             OptimizationPhase::ConstFolding => const_folding(db, function, lowered),
-            OptimizationPhase::Cse => cse(lowered),
+            OptimizationPhase::Cse => cse_with_calls(lowered, reusable_scalars(db)),
             OptimizationPhase::EarlyUnsafePanic => early_unsafe_panic(db, lowered),
             OptimizationPhase::DedupBlocks => dedup_blocks(lowered),
             OptimizationPhase::OptimizeMatches => optimize_matches(db, lowered),

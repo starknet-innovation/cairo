@@ -1,0 +1,44 @@
+//! > Reuse identical field products while keeping distinct arguments and unknown calls.
+
+//! > test_runner_name
+test_scalar_reuse
+
+//! > cairo_code
+#[inline(never)]
+fn opaque(x: felt252) -> felt252 {
+    x
+}
+
+#[target_function]
+fn foo(x: felt252, y: felt252) -> (felt252, felt252, felt252, felt252, felt252) {
+    (x * y, x * y, x * x, opaque(y), opaque(y))
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::felt252, v1: core::felt252
+blk0 (root):
+Statements:
+  (v2: core::felt252) <- core::felt252_mul(v0, v1)
+  (v3: core::felt252) <- core::felt252_mul(v0, v1)
+  (v4: core::felt252) <- core::felt252_mul(v0, v0)
+  (v5: core::felt252) <- test::opaque(v1)
+  (v6: core::felt252) <- test::opaque(v1)
+  (v7: (core::felt252, core::felt252, core::felt252, core::felt252, core::felt252)) <- struct_construct(v2, v3, v4, v5, v6)
+End:
+  Return(v7)
+
+//! > after
+Parameters: v0: core::felt252, v1: core::felt252
+blk0 (root):
+Statements:
+  (v2: core::felt252) <- core::felt252_mul(v0, v1)
+  (v4: core::felt252) <- core::felt252_mul(v0, v0)
+  (v5: core::felt252) <- test::opaque(v1)
+  (v6: core::felt252) <- test::opaque(v1)
+  (v7: (core::felt252, core::felt252, core::felt252, core::felt252, core::felt252)) <- struct_construct(v2, v2, v4, v5, v6)
+End:
+  Return(v7)
+
+//! > lowering_diagnostics

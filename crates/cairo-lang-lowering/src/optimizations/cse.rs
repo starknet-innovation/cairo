@@ -60,7 +60,7 @@ impl<'db> CseContext<'db> {
     }
 
     /// Processes a statement and returns if it should be eliminated.
-    fn process_statement(&mut self, stmt: &Statement<'db>) -> bool {
+    fn process_statement(&mut self, stmt: &Statement<'db>, reusable: &[FunctionId<'db>]) -> bool {
         let outputs = stmt.outputs();
         if outputs.iter().any(|output| self.variables[*output].info.copyable.is_err())
             || stmt
@@ -88,10 +88,16 @@ impl<'db> CseContext<'db> {
                 ExpressionKey::Snapshot(self.resolve_var(s.input.var_id))
             }
             Statement::Desnap(s) => ExpressionKey::Desnap(self.resolve_var(s.input.var_id)),
-            Statement::Call(s) if self.is_pure_function(&s.function) => ExpressionKey::PureCall(
-                s.function,
-                s.inputs.iter().map(|usage| self.resolve_var(usage.var_id)).collect(),
-            ),
+            Statement::Call(s)
+                if !s.with_coupon
+                    && !s.is_specialization_base_call
+                    && reusable.contains(&s.function) =>
+            {
+                ExpressionKey::PureCall(
+                    s.function,
+                    s.inputs.iter().map(|usage| self.resolve_var(usage.var_id)).collect(),
+                )
+            }
             _ => return false, // Not optimizable
         };
         match self.expression_map.entry(key) {
@@ -114,14 +120,6 @@ impl<'db> CseContext<'db> {
             None => var,
         }
     }
-
-    /// Determines if a function is pure and safe to optimize
-    /// For now, we're conservative and only optimize very basic operations.
-    fn is_pure_function(&self, _function: &FunctionId<'db>) -> bool {
-        // TODO: Implement logic to determine if a function is pure
-        // For now, we're being conservative and not optimizing any function calls
-        false
-    }
 }
 
 /// Performs common sub-expression elimination on the lowered program.
@@ -130,6 +128,10 @@ impl<'db> CseContext<'db> {
 ///
 /// Blocks must be ordered topologically for the execution to be valid.
 pub fn cse<'db>(lowered: &mut Lowered<'db>) {
+    cse_with_calls(lowered, &[]);
+}
+
+pub(super) fn cse_with_calls<'db>(lowered: &mut Lowered<'db>, reusable: &[FunctionId<'db>]) {
     if lowered.blocks.is_empty() {
         return;
     }
@@ -141,15 +143,7 @@ pub fn cse<'db>(lowered: &mut Lowered<'db>) {
         ctx.expression_map = block_expression_map
             .remove(&block_id)
             .unwrap_or_else(|| panic!("{block_id:?} expressions were not prepared"));
-        let mut statements_to_remove = Vec::new();
-        for (stmt_idx, stmt) in block.statements.iter().enumerate() {
-            if ctx.process_statement(stmt) {
-                statements_to_remove.push(stmt_idx);
-            }
-        }
-        for stmt_idx in statements_to_remove.into_iter().rev() {
-            block.statements.remove(stmt_idx);
-        }
+        block.statements.retain(|stmt| !ctx.process_statement(stmt, reusable));
         match &block.end {
             // No following blocks, no need to propagate expressions.
             BlockEnd::NotSet | BlockEnd::Return(..) | BlockEnd::Panic(..) => {}

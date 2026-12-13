@@ -5,6 +5,7 @@ use itertools::chain;
 use salsa::Database;
 
 use crate::db::LoweringGroup;
+use crate::ids::{FunctionId, SemanticFunctionIdEx};
 use crate::utils::InliningStrategy;
 
 /// A configuration that controls occurrences of optimizations and their behavior.
@@ -117,4 +118,18 @@ fn default_moveable_functions() -> Vec<String> {
         moveable_functions.push(format!("integer::{ty}_wide_mul"));
     }
     moveable_functions
+}
+
+/// Reuse requires a stronger guarantee than motion: a total deterministic scalar
+/// result with no resource, memory or syscall effects. Resolve core functions by
+/// identity and respect the same motion policy used by statement reordering.
+#[salsa::tracked(returns(ref))]
+pub(super) fn reusable_scalars<'db>(db: &'db dyn Database) -> Vec<FunctionId<'db>> {
+    let core = ModuleHelper::core(db);
+    let movable = db.priv_movable_function_ids();
+    ["felt252_add", "felt252_mul"]
+        .into_iter()
+        .filter(|name| movable.contains(&core.extern_function_id(name)))
+        .map(|name| core.function_id(name, vec![]).lowered(db))
+        .collect()
 }

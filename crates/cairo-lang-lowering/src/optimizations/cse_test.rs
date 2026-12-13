@@ -20,3 +20,25 @@ fn test_cse(
 ) -> TestRunnerResult {
     run_lowering_phases_test(inputs, LoweringStage::Monomorphized, &[], &[OptimizationPhase::Cse])
 }
+
+cairo_lang_test_utils::test_file_test!(
+    scalar_reuse,
+    "src/optimizations/test_data",
+    { scalar_reuse: "scalar_reuse", },
+    test_scalar_reuse
+);
+
+fn test_scalar_reuse(
+    inputs: &OrderedHashMap<String, String>,
+    _args: &OrderedHashMap<String, String>,
+) -> TestRunnerResult {
+    run_lowering_phases_test(
+        inputs,
+        LoweringStage::PreOptimizations,
+        &[
+            OptimizationPhase::ApplyInlining { enable_const_folding: false },
+            OptimizationPhase::ReorganizeBlocks,
+        ],
+        &[OptimizationPhase::Cse, OptimizationPhase::Validate],
+    )
+}
