@@ -103,10 +103,10 @@ test_compiled_class_hash
 libfuncs_coverage__libfuncs_coverage
 
 //! > compiled_class_hash
-61685319b74b5ffd29f80f94c30789f7bbb48b500f05dc83c01896d25b25d38
+5fc0e78bebe351f2611e5a45a0dce6a515136e92e26bd215e03f399a6869e48
 
 //! > legacy_compiled_class_hash
-5ffe9e4c57840e893ae24e0c92b10b0b2d2ec45288348e9b4a8cdc3aa4632bc
+53fda632c31963811213105384be7379ed80dc7a5dbdeb0c86f270b810da493
 
 //! > ==========================================================================
 
@@ -119,10 +119,10 @@ test_compiled_class_hash
 erc20__erc_20
 
 //! > compiled_class_hash
-767bb47ea0a8e8f5651e6cb6af1780539445c895c5b8c358733b7ea4261e31b
+3dea5be5999e3c6f9f857aa55f3da11913b23119af5e1786bbb9c131c53ef98
 
 //! > legacy_compiled_class_hash
-52a0d03c7c7afd7c531b28635772e376e2aa723932309045a8bae512029a0d0
+6a9a81e825edf37e15f42bcfee35f9fa9c8ab6d44077602dc9614de6026ed53
 
 //! > ==========================================================================
 
@@ -151,10 +151,10 @@ test_compiled_class_hash
 with_erc20__erc20_contract
 
 //! > compiled_class_hash
-3f5b7b036f38bcc1e359605ef067a4e4fa26587f553c8ed3addffab60c76414
+323cf4786bd89ac784ebb1cfa37f7b96240de2a8fcbf90ceafe852acb3141d6
 
 //! > legacy_compiled_class_hash
-5107cc442925af5bbe7cd2cd42f771f9b79833fe91d21915abc3153cdfebf2b
+f57b4609a008d955d14cd4ec7a249a358e573a0759a6efb2115870fbe6e5b4
 
 //! > ==========================================================================
 
@@ -183,10 +183,10 @@ test_compiled_class_hash
 ownable_erc20__ownable_erc20_contract
 
 //! > compiled_class_hash
-5c3e298c68adb6a51c4c7e26da411398abeb1fbc1124dde0f494daaee88d5b6
+4957c400f218bf122808d4be0b632576478eed0873a30b06577350952eb3c4a
 
 //! > legacy_compiled_class_hash
-2a6e3a440b8cc67da1ed64a8e2bc2557b1c371ed4135e96c0197f692379587c
+649b1e92abcef5a194a06a500094030c8ce04c410866ccbcb84b68c7fbee46b
 
 //! > ==========================================================================
 
@@ -215,10 +215,10 @@ test_compiled_class_hash
 mintable__mintable_erc20_ownable
 
 //! > compiled_class_hash
-475b3e8b2b8522d9552f169b4fede0e8a7d5d7ff7613b4506a7ef9636618dc1
+1bdbb913a943aa74ac80a20b5f9a3c6882b4fbc65650b083199ce125a79f3d4
 
 //! > legacy_compiled_class_hash
-521963d97535b59aff39c14253fc7d6a732545eee4288f5dd55d036244e00d
+5ca17c54abb43a966bc704cca708347040035a1cb1825c35da22f5ac7257d47
 
 //! > ==========================================================================
 
@@ -231,7 +231,7 @@ test_compiled_class_hash
 multi_component__contract_with_4_components
 
 //! > compiled_class_hash
-3df1447c22bb91deeca3ae32936afa818eb370c941bbc112fb75f8e8ebd8a37
+38ca7eaf070ab50b26162f5b8ba57c3bf317abf9da980c90b3e8ec6d3b33076
 
 //! > legacy_compiled_class_hash
-311e268267ddf16fdc267546a6921f4150397c578088a89bd79d717f284d7eb
+75fdf216a15e4957c579040f02fadcd02591fc0f97db817ea31b249b70ed113
