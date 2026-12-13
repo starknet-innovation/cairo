@@ -2,6 +2,7 @@ pub(super) mod arithmetic;
 mod divisor;
 pub(super) mod guards;
 mod joins;
+mod parameters;
 
 #[cfg(test)]
 #[path = "const_folding_test.rs"]
@@ -847,7 +848,7 @@ impl<'db, 'mt> ConstFoldingContext<'db, 'mt> {
             return None;
         }
 
-        let Ok(Some(mut called_function)) = call_stmt.function.body(self.db) else {
+        let Ok(Some(called_function)) = call_stmt.function.body(self.db) else {
             return None;
         };
 
@@ -890,15 +891,35 @@ impl<'db, 'mt> ConstFoldingContext<'db, 'mt> {
             return None;
         }
 
-        if call_stmt.inputs.iter().all(|arg| self.var_info.get(&arg.var_id).is_none()) {
-            // No const inputs
+        // Parameter representations form a separate family of specializations.
+        // Never combine a flattened constant layout with positional range facts.
+        if parameters::has_widen(self.db, called_function) {
             return None;
         }
+        let recursive = caller_base == called_base;
+        let typed_caller = recursive && parameters::has_widen(self.db, self.caller_function);
+        if !typed_caller
+            && call_stmt.inputs.iter().any(|a| self.var_info.contains_key(&a.var_id))
+            && let Some(stmt) = self.specialize_constants(call_stmt, called_function, recursive)
+        {
+            return Some(stmt);
+        }
+        if scc.len() != 1 || called_function != called_base || (recursive && !typed_caller) {
+            return None;
+        }
+        self.specialize_parameters(call_stmt, called_base, recursive)
+    }
 
+    fn specialize_constants(
+        &self,
+        call_stmt: &mut StatementCall<'db>,
+        mut called_function: ConcreteFunctionWithBodyId<'db>,
+        recursive: bool,
+    ) -> Option<Statement<'db>> {
         // If we are specializing a recursive call, use only subset of the caller.
         let self_specializition = if let ConcreteFunctionWithBodyLongId::Specialized(specialized) =
             self.caller_function.long(self.db)
-            && caller_base == called_base
+            && recursive
         {
             specialized.long(self.db).args.iter().map(Some).collect()
         } else {
@@ -945,6 +966,7 @@ impl<'db, 'mt> ConstFoldingContext<'db, 'mt> {
             while let Some(arg) = stack.pop() {
                 match arg {
                     SpecializationArg::Const { .. } => {}
+                    SpecializationArg::Widen(_) => return None,
                     SpecializationArg::Snapshot(inner) => {
                         stack.push(inner.as_mut());
                     }
@@ -968,9 +990,7 @@ impl<'db, 'mt> ConstFoldingContext<'db, 'mt> {
         let specialized_func_id =
             ConcreteFunctionWithBodyLongId::Specialized(specialized).intern(self.db);
 
-        if caller_base != called_base
-            && self.db.priv_should_specialize(specialized_func_id) == Ok(false)
-        {
+        if !recursive && self.db.priv_should_specialize(specialized_func_id) == Ok(false) {
             return None;
         }
 

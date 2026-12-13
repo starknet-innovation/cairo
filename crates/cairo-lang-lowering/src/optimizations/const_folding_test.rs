@@ -92,3 +92,48 @@ fn test_checked_arithmetic(
         &[OptimizationPhase::CheckedArithmetic, OptimizationPhase::Validate],
     )
 }
+
+cairo_lang_test_utils::test_file_test!(
+    parameter_ranges,
+    "src/optimizations/test_data",
+    { parameter_ranges: "parameter_ranges", },
+    test_parameter_ranges
+);
+
+fn test_parameter_ranges(
+    inputs: &OrderedHashMap<String, String>,
+    _args: &OrderedHashMap<String, String>,
+) -> TestRunnerResult {
+    use crate::db::init_lowering_group;
+    use crate::ids::ConcreteFunctionWithBodyLongId;
+    use crate::optimizations::config::Optimizations;
+    use crate::test_runner::run_lowering_phases_test_with_db;
+    use crate::test_utils::LoweringDatabaseForTesting;
+
+    // Isolate layout and recursion checks from the size heuristic. Favor
+    // every variant, including the one with an incompatible recursive edge.
+    let mut db = LoweringDatabaseForTesting::new();
+    init_lowering_group(
+        &mut db,
+        Optimizations::enabled_with_default_movable_functions(Default::default()),
+        Some(|db, f| {
+            Ok(match f.long(db) {
+                ConcreteFunctionWithBodyLongId::Specialized(_) => 1,
+                _ => 2,
+            })
+        }),
+    );
+    run_lowering_phases_test_with_db(
+        db,
+        inputs,
+        LoweringStage::PreOptimizations,
+        &[
+            OptimizationPhase::ReorganizeBlocks,
+            OptimizationPhase::ApplyInlining { enable_const_folding: false },
+            OptimizationPhase::ReorganizeBlocks,
+            OptimizationPhase::VariableForwarding,
+            OptimizationPhase::ReorganizeBlocks,
+        ],
+        &[OptimizationPhase::ConstFolding, OptimizationPhase::Validate],
+    )
+}

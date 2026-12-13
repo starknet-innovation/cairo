@@ -301,6 +301,7 @@ fn monomorphized_signature<'db>(
             while let Some((param_ty, arg)) = stack.pop() {
                 match arg {
                     SpecializationArg::Const { .. } => {}
+                    SpecializationArg::Widen(ty) => params.push(*ty),
                     SpecializationArg::Snapshot(inner) => {
                         let desnap_ty = *extract_matches!(param_ty.long(db), TypeLongId::Snapshot);
                         stack.push((desnap_ty, inner.as_ref()));

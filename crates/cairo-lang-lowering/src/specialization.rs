@@ -1,6 +1,7 @@
 use cairo_lang_debug::DebugWithDb;
 use cairo_lang_diagnostics::Maybe;
 use cairo_lang_proc_macros::HeapSize;
+use cairo_lang_semantic::corelib::CorelibSemantic;
 use cairo_lang_semantic::helper::ModuleHelper;
 use cairo_lang_semantic::items::constant::ConstValueId;
 use cairo_lang_semantic::items::functions::GenericFunctionId;
@@ -21,7 +22,7 @@ use crate::{
     StatementSnapshot, StatementStructConstruct, VarUsage, VariableId,
 };
 
-// A const argument for a specialized function.
+/// How to reconstruct one original argument in a specialized function.
 #[derive(Clone, Debug, Hash, PartialEq, Eq, salsa::SalsaValue, HeapSize)]
 pub enum SpecializationArg<'db> {
     Const {
@@ -36,6 +37,9 @@ pub enum SpecializationArg<'db> {
         variant: ConcreteVariant<'db>,
         payload: Box<SpecializationArg<'db>>,
     },
+    /// Accept a narrower unsigned parameter and reconstruct the base type
+    /// using a lossless upcast. Only supported at top-level argument positions.
+    Widen(TypeId<'db>),
     NotSpecialized,
 }
 
@@ -58,6 +62,7 @@ impl<'db> SpecializationArg<'db> {
             SpecializationArg::Enum { variant, payload } => {
                 format!("{}({})", variant.key_name(db), payload.key_name(db))
             }
+            SpecializationArg::Widen(ty) => format!("widen::<{}>", ty.key_name(db)),
             SpecializationArg::NotSpecialized => "NotSpecialized".to_string(),
         }
     }
@@ -107,6 +112,7 @@ impl<'a> DebugWithDb<'a> for SpecializationArg<'a> {
                 payload.fmt(f, db)?;
                 write!(f, ")")
             }
+            SpecializationArg::Widen(ty) => write!(f, "widen::<{:?}>", ty.debug(db)),
             SpecializationArg::NotSpecialized => write!(f, "NotSpecialized"),
         }
     }
@@ -158,6 +164,20 @@ pub fn specialized_function_lowered<'db>(
         while let Some((var_id, state)) = stack.pop() {
             match state {
                 SpecializationArgBuildingState::Initial(c) => match c {
+                    SpecializationArg::Widen(ty) => {
+                        let input = variables.new_var(VarRequest { ty: *ty, location });
+                        parameters.push(input);
+                        let args =
+                            [*ty, variables[var_id].ty].map(GenericArgumentId::Type).to_vec();
+                        statements.push(Statement::Call(StatementCall {
+                            function: db.core_info().upcast_fn.concretize(db, args).lowered(db),
+                            inputs: vec![VarUsage { var_id: input, location }],
+                            outputs: vec![var_id],
+                            location,
+                            with_coupon: false,
+                            is_specialization_base_call: false,
+                        }));
+                    }
                     SpecializationArg::Const { value, boxed } => {
                         if db.type_size_info(variables[var_id].ty)?
                             == TypeSizeInformation::ZeroSized
