@@ -18,9 +18,9 @@ use crate::{
 #[derive(Default)]
 pub(super) struct Witnesses<'db>(UnorderedHashMap<VariableId, (VarUsage<'db>, Signed)>);
 
-struct Term<'db> {
+pub(super) struct Term<'db> {
     input: Option<VarUsage<'db>>,
-    ty: TypeId<'db>,
+    pub(super) ty: TypeId<'db>,
     bounds: Signed,
 }
 
@@ -171,15 +171,7 @@ impl<'db> Witnesses<'db> {
         let (helper, name) = names(op);
         let args = [a.ty, b.ty].map(GenericArgumentId::Type).to_vec();
         let function = bounded_function(db, helper, name, args, &[("Result", result)])?;
-        let inputs = [a, b].map(|arg| {
-            arg.input.unwrap_or_else(|| {
-                let var_id =
-                    ctx.variables.alloc(Variable::with_default_context(db, arg.ty, location));
-                let c = ConstValue::Int(arg.bounds.lo.into(), arg.ty).intern(db);
-                stmts.push(Statement::Const(StatementConst::new_flat(c, var_id)));
-                VarUsage { var_id, location }
-            })
-        });
+        let inputs = [a, b].map(|arg| arg.materialize(ctx, location, stmts));
         let var_id = ctx.variables.alloc(Variable::with_default_context(db, result, location));
         stmts.push(Statement::Call(StatementCall {
             function,
@@ -190,5 +182,37 @@ impl<'db> Witnesses<'db> {
             is_specialization_base_call: false,
         }));
         Some((VarUsage { var_id, location }, range))
+    }
+}
+
+impl<'db> Term<'db> {
+    pub(super) fn materialize(
+        self,
+        ctx: &mut ConstFoldingContext<'db, '_>,
+        location: LocationId<'db>,
+        stmts: &mut Vec<Statement<'db>>,
+    ) -> VarUsage<'db> {
+        let db = ctx.db;
+        self.input.unwrap_or_else(|| {
+            let var_id = ctx.variables.alloc(Variable::with_default_context(db, self.ty, location));
+            let c = ConstValue::Int(self.bounds.lo.into(), self.ty).intern(db);
+            stmts.push(Statement::Const(StatementConst::new_flat(c, var_id)));
+            VarUsage { var_id, location }
+        })
+    }
+}
+
+impl<'db> Witnesses<'db> {
+    /// A unit offset can leave just one exceptional value even for a
+    /// full-width input. Only the endpoint rule accepts that fallback.
+    pub(super) fn endpoint_term(
+        &self,
+        ctx: &ConstFoldingContext<'db, '_>,
+        v: VarUsage<'db>,
+    ) -> Option<Term<'db>> {
+        self.term(ctx, v).or_else(|| {
+            let ty = ctx.variables[v.var_id].ty;
+            Some(Term { input: Some(v), ty, bounds: primitive(ctx, ty)? })
+        })
     }
 }

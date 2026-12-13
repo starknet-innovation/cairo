@@ -1027,8 +1027,13 @@ fn signed_product_requires_bounds_and_available_operations() {
     let calls = |db: &RootDatabase, src: &str| {
         let id = setup_test_crate(db, src);
         let p = compile_prepared_db_program(db, vec![id], Default::default()).unwrap();
-        ["u128_mul_guarantee_verify", "i128_overflowing_add_impl", "i64_wide_mul"]
-            .map(|op| p.libfunc_declarations.iter().any(|d| d.long_id.generic_id.0.as_str() == op))
+        [
+            "u128_mul_guarantee_verify",
+            "i128_overflowing_add_impl",
+            "i64_wide_mul",
+            "bounded_int_trim_max",
+        ]
+        .map(|op| p.libfunc_declarations.iter().any(|d| d.long_id.generic_id.0.as_str() == op))
     };
     let dot = "pub fn dot(a:i16,b:i16,c:i16,d:i16)->i128 {
         let x:i128=a.into(); let y:i128=b.into();
@@ -1046,18 +1051,18 @@ fn signed_product_requires_bounds_and_available_operations() {
     let small = dot.replace("i128", "i64");
     let edge = dot.replace("i16", "i64");
     let unrestricted = "pub fn mul(a:i128,b:i128)->i128 { a*b }";
-    assert_eq!(calls(&db, dot), [false, false, false]);
-    assert_eq!(calls(&db, &edge), [false, true, false]);
-    assert_eq!(calls(&db, &small), [false, false, false]);
+    assert_eq!(calls(&db, dot), [false, false, false, false]);
+    assert_eq!(calls(&db, &edge), [false, false, false, true]);
+    assert_eq!(calls(&db, &small), [false, false, false, false]);
     assert!(calls(&db, unrestricted)[0]);
     for disabled in ["bounded_int_mul", "upcast"] {
         OptimizationTarget::from_allowed(|name| name != disabled).install(&mut db);
-        assert_eq!(calls(&db, dot), [true, true, false]);
+        assert_eq!(calls(&db, dot), [true, true, false, false]);
         assert!(calls(&db, &small)[2]);
         assert!(calls(&db, tail)[0]);
     }
     OptimizationTarget::SIERRA.install(&mut db);
-    assert_eq!(calls(&db, dot), [false, false, false]);
+    assert_eq!(calls(&db, dot), [false, false, false, false]);
 }
 
 #[test]
@@ -1296,11 +1301,52 @@ fn signed_product_identity_reuses_a_dominating_widening() {
         );
         let id = setup_test_crate(&db, &src);
         let p = compile_prepared_db_program(&db, vec![id], Default::default()).unwrap();
-        p.libfunc_declarations
-            .iter()
-            .any(|d| d.long_id.generic_id.0.as_str() == "i128_overflowing_add_impl")
+        p.libfunc_declarations.iter().any(|d| {
+            matches!(
+                d.long_id.generic_id.0.as_str(),
+                "i128_overflowing_add_impl" | "bounded_int_trim_max"
+            )
+        })
     };
     assert!(!checks("x*y-u*v+v*u"));
     assert!(checks("x*y-u*v+u*y"));
     assert!(checks("x*y+u*v-u*v"));
+}
+
+#[test]
+fn one_exception_requires_trim_support_and_exact_bounds() {
+    use cairo_lang_lowering::optimizations::OptimizationTarget;
+
+    use crate::compile_prepared_db_program;
+    let mut db = RootDatabase::builder().detect_corelib().build().unwrap();
+    let shape = |db: &RootDatabase, src: &str| {
+        let id = setup_test_crate(db, src);
+        let p = compile_prepared_db_program(db, vec![id], Default::default()).unwrap();
+        ["bounded_int_trim_max", "bounded_int_trim_min"]
+            .map(|op| p.libfunc_declarations.iter().any(|d| d.long_id.generic_id.0.as_str() == op))
+    };
+    let dot = "pub fn dot(a:i64,b:i64,c:i64,d:i64)->i128 {
+        let x:i128=a.into(); let y:i128=b.into();
+        let u:i128=c.into(); let v:i128=d.into(); x*y+u*v
+    }";
+    let dec = "pub fn dec(a:i128)->i128 {a+(-1)}";
+    assert_eq!(shape(&db, dot), [true, false]);
+    assert_eq!(shape(&db, dec), [false, true]);
+    assert_eq!(shape(&db, "pub fn skip(a:i128)->i128 {a+2}"), [false, false]);
+    for op in [
+        "bounded_int_trim_max",
+        "bounded_int_add",
+        "bounded_int_mul",
+        "upcast",
+        "const_as_immediate",
+    ] {
+        OptimizationTarget::from_allowed(|name| name != op).install(&mut db);
+        assert_eq!(shape(&db, dot), [false, false], "{op}");
+    }
+    for op in ["bounded_int_trim_min", "bounded_int_add", "upcast", "const_as_immediate"] {
+        OptimizationTarget::from_allowed(|name| name != op).install(&mut db);
+        assert_eq!(shape(&db, dec), [false, false], "{op}");
+    }
+    OptimizationTarget::SIERRA.install(&mut db);
+    assert_eq!(shape(&db, dot), [true, false]);
 }

@@ -2,6 +2,7 @@
 //! does not authorize a narrower Sierra signature.
 pub mod affine;
 mod division;
+pub(crate) mod endpoint;
 mod field;
 pub(crate) mod fusion;
 pub(super) mod guarantee;
