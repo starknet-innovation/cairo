@@ -6,6 +6,11 @@
 //!
 //! On the first edge, replay pack and a small, closed copy of tail with
 //! the incoming state and x. Keep every implicit argument and effect.
+//!
+//! A second case has no known tag. The join itself holds the guard
+//! and both branches terminate. Copy the guard as well as the two
+//! exits, substituting only this edge's operands. The other edge
+//! still executes the original guard with its own operands.
 use salsa::Database;
 
 use crate::analysis::forward::compute_predecessor_counts;
@@ -18,13 +23,13 @@ use crate::{BlockEnd, BlockId, Lowered, MatchArm, MatchInfo, Statement, Variable
 
 struct Plan {
     edge: BlockId,
-    join: BlockId,
+    packing: Option<BlockId>,
     entry: BlockId,
     names: VarRenamer,
     locals: Vec<VariableId>,
 }
 
-fn plan<'db>(
+fn known<'db>(
     lowered: &Lowered<'db>,
     db: &'db dyn Database,
     base: ConcreteFunctionWithBodyId<'db>,
@@ -60,6 +65,82 @@ fn plan<'db>(
     {
         return None;
     }
+    let uses = UseSites::analyze(lowered);
+    if uses.use_count(arg) != 0 || uses.use_count(test.input.var_id) != 1 {
+        return None;
+    }
+    let mut names = VarRenamer::default();
+    names.renamed_vars.extend(args.iter().map(|(&dst, src)| (dst, src.var_id)));
+    names.renamed_vars.insert(payload, arg);
+    let plan = Plan { edge, packing: Some(*join), entry, names, locals: Vec::new() };
+    closed_tail(db, lowered, base, plan, &incoming)
+}
+
+/// A late check, typically the counter increment, can keep an entire
+/// loop state live on the stack across a two-way join. Retain the
+/// check in place after all incoming effects, on *both* paths.
+fn guarded<'db>(
+    lowered: &Lowered<'db>,
+    db: &'db dyn Database,
+    base: ConcreteFunctionWithBodyId<'db>,
+    edge: BlockId,
+) -> Option<Plan> {
+    let BlockEnd::Goto(entry, args) = &lowered.blocks[edge].end else { return None };
+    if args.len() < 2
+        || args.iter().any(|(&dst, src)| {
+            args.contains_key(&src.var_id)
+                || lowered.variables[dst].ty != lowered.variables[src.var_id].ty
+        })
+    {
+        return None;
+    }
+    let join = &lowered.blocks[*entry];
+    match &join.end {
+        // A specialized first step may have folded its guard and
+        // aggregate, leaving just the two builtins. Apply the same
+        // tail budget when estimating the benefit of a separate entry.
+        BlockEnd::Return(..)
+            if matches!(
+                join.statements.as_slice(),
+                [Statement::Const(_), Statement::StructConstruct(_), Statement::Call(_)]
+            ) => {}
+        // A surviving check must also have an updated state slot,
+        // typically an array or a running aggregate.
+        BlockEnd::Match { info: MatchInfo::Extern(test) }
+            if args.len() >= 3 && join.statements.is_empty() && test.inputs.len() == 1 =>
+        {
+            let [err, ok] = test.arms.as_slice() else { return None };
+            if !err.var_ids.is_empty() || ok.var_ids.len() != 1 {
+                return None;
+            }
+        }
+        _ => return None,
+    }
+    let incoming = compute_predecessor_counts(lowered);
+    if incoming[edge.0] != 1 || incoming[entry.0] != 2 {
+        return None;
+    }
+    // There must be exactly two direct edges with the same interface.
+    if !lowered.blocks.iter().any(|(id, block)| {
+        let BlockEnd::Goto(other, remap) = &block.end else { return false };
+        id != edge && other == entry && remap.keys().eq(args.keys())
+    }) {
+        return None;
+    }
+    let mut names = VarRenamer::default();
+    names.renamed_vars.extend(args.iter().map(|(&dst, src)| (dst, src.var_id)));
+    let plan = Plan { edge, packing: None, entry: *entry, names, locals: Vec::new() };
+    closed_tail(db, lowered, base, plan, &incoming)
+}
+
+fn closed_tail<'db>(
+    db: &'db dyn Database,
+    lowered: &Lowered<'db>,
+    base: ConcreteFunctionWithBodyId<'db>,
+    mut plan: Plan,
+    incoming: &[usize],
+) -> Option<Plan> {
+    let entry = plan.entry;
     let mut blocks = vec![entry];
     // A single checked operation is common before the recursive call.
     // The copy must not have jumps to live joins or shared successors.
@@ -96,29 +177,22 @@ fn plan<'db>(
     {
         return None;
     }
-    let uses = UseSites::analyze(lowered);
-    if uses.use_count(arg) != 0 || uses.use_count(test.input.var_id) != 1 {
-        return None;
-    }
-    let mut names = VarRenamer::default();
-    names.renamed_vars.extend(args.iter().map(|(&dst, src)| (dst, src.var_id)));
-    names.renamed_vars.insert(payload, arg);
-    let mut locals = Vec::new();
-    for b in std::iter::once(shared).chain(blocks.into_iter().map(|id| &lowered.blocks[id])) {
+    for id in plan.packing.into_iter().chain(blocks) {
+        let b = &lowered.blocks[id];
         for s in &b.statements {
             if matches!(s, Statement::Call(call) if call.with_coupon || call.is_specialization_base_call)
             {
                 return None;
             }
-            locals.extend_from_slice(s.outputs());
+            plan.locals.extend_from_slice(s.outputs());
         }
         if let BlockEnd::Match { info: MatchInfo::Extern(test) } = &b.end {
             for arm in &test.arms {
-                locals.extend_from_slice(&arm.var_ids);
+                plan.locals.extend_from_slice(&arm.var_ids);
             }
         }
     }
-    Some(Plan { edge, join: *join, entry, names, locals })
+    Some(plan)
 }
 
 pub(super) fn split<'db>(
@@ -126,11 +200,14 @@ pub(super) fn split<'db>(
     lowered: &mut Lowered<'db>,
     base: ConcreteFunctionWithBodyId<'db>,
 ) -> bool {
-    let Some(Plan { edge, join, entry, mut names, locals }) =
-        lowered.blocks.iter().find_map(|(_, block)| {
+    let Some(Plan { edge, packing, entry, mut names, locals }) = lowered
+        .blocks
+        .iter()
+        .find_map(|(_, block)| {
             let BlockEnd::Match { info: MatchInfo::Enum(test) } = &block.end else { return None };
-            test.arms.iter().find_map(|arm| plan(lowered, db, base, test.input.var_id, arm))
+            test.arms.iter().find_map(|arm| known(lowered, db, base, test.input.var_id, arm))
         })
+        .or_else(|| lowered.blocks.iter().find_map(|(id, _)| guarded(lowered, db, base, id)))
     else {
         return false;
     };
@@ -138,9 +215,9 @@ pub(super) fn split<'db>(
         let new = lowered.variables.alloc(lowered.variables[id].clone());
         names.renamed_vars.insert(id, new);
     }
-    let packing = lowered.blocks[join]
-        .statements
-        .iter()
+    let packing = packing
+        .into_iter()
+        .flat_map(|id| &lowered.blocks[id].statements)
         .map(|s| names.rebuild_statement(s))
         .collect::<Vec<_>>();
     let mut body = names.rebuild_block(&lowered.blocks[entry]);

@@ -380,7 +380,9 @@ pub fn priv_should_specialize<'db>(
     // A split tail can make the first constant iteration look relatively
     // cheap while still retaining the entire dynamic loop. Do not add a
     // large entry-only copy with multiple direct transfers back to it.
-    if candidate >= crate::inline::DEFAULT_INLINE_SMALL_FUNCTIONS_THRESHOLD as isize
+    // Both bodies remain live in this case. Use the smaller inlining
+    // budget for a copy that cannot replace its original.
+    if candidate >= (crate::inline::DEFAULT_INLINE_SMALL_FUNCTIONS_THRESHOLD / 2) as isize
         && matches!(
             base.long(db),
             ids::ConcreteFunctionWithBodyLongId::Generated(ids::GeneratedFunction {
