@@ -8,9 +8,11 @@ use cairo_lang_sierra::extensions::bounded_int::{
 use cairo_lang_sierra::extensions::felt252::Felt252BinaryOperator;
 use cairo_lang_sierra::extensions::gas::CostTokenType;
 use cairo_lang_sierra::extensions::utils::Range;
+use cairo_lang_sierra_gas::objects::ConstCost;
 use num_bigint::BigInt;
 use num_traits::One;
 
+use crate::division_chains::SharedLimb;
 use crate::invocations::casts::{validate_ge, validate_lt};
 use crate::invocations::felt252::build_felt252_op_with_var;
 use crate::invocations::misc::{build_identity, build_is_zero};
@@ -62,7 +64,7 @@ pub fn build_div_rem(
 ) -> Result<CompiledInvocation, InvocationError> {
     let alg = BoundedIntDivRemAlgorithm::try_new(lhs, rhs).unwrap();
     if let BoundedIntDivRemAlgorithm::KnownSmallRhs(Some(divisor)) = alg {
-        return build_div_rem_by_small_constant(builder, divisor);
+        return build_div_rem_by_small_constant(builder, divisor, None);
     }
     let [range_check, a, b] = builder.try_get_single_cells()?;
 
@@ -185,10 +187,23 @@ pub fn build_div_rem(
     ))
 }
 
+pub(crate) fn build_shared(
+    builder: CompiledInvocationBuilder<'_>,
+    limb: SharedLimb,
+) -> Result<CompiledInvocation, InvocationError> {
+    use cairo_lang_sierra::extensions::core::CoreConcreteLibfunc;
+    let CoreConcreteLibfunc::BoundedInt(BoundedIntConcreteLibfunc::DivRem(div)) = builder.libfunc
+    else {
+        unreachable!("Only bounded division can share checks.")
+    };
+    build_div_rem_by_small_constant(builder, div.rhs.lower.clone(), Some(limb))
+}
+
 /// Divides by a positive singleton divisor satisfying `divisor * 2**128 < prime`.
 fn build_div_rem_by_small_constant(
     builder: CompiledInvocationBuilder<'_>,
     divisor: BigInt,
+    shared: Option<SharedLimb>,
 ) -> Result<CompiledInvocation, InvocationError> {
     let [range_check, value, _] = builder.try_get_single_cells()?;
     let mut casm_builder = CasmBuilder::with_capacity(7, 1);
@@ -205,13 +220,20 @@ fn build_div_rem_by_small_constant(
         tempvar shifted_r;
         tempvar product;
         hint DivMod { lhs: value, rhs: divisor } into { quotient: q, remainder: r };
-        assert r = *(range_check++);
-        // With r < 2**128, adding shift cannot wrap in the field. The second
-        // range check then proves r < divisor.
+    };
+    // The suffix proof in division_chains replaces exactly one raw check.
+    // Keep the shifted remainder check and all four original stack cells.
+    if shared != Some(SharedLimb::Remainder) {
+        casm_build_extend!(casm_builder, assert r = *(range_check++););
+    }
+    casm_build_extend! {casm_builder,
         assert shifted_r = r + shift;
         assert shifted_r = *(range_check++);
-        assert q = *(range_check++);
-        // q * divisor + r < 2**128 * divisor < prime.
+    }
+    if shared != Some(SharedLimb::Quotient) {
+        casm_build_extend!(casm_builder, assert q = *(range_check++););
+    }
+    casm_build_extend! {casm_builder,
         assert product = q * divisor;
         assert value = product + r;
     };
@@ -224,7 +246,9 @@ fn build_div_rem_by_small_constant(
                 start: orig_range_check,
                 end: range_check,
             }],
-            extra_costs: None,
+            // The original per-libfunc charge still covers the saved resources.
+            extra_costs: shared
+                .map(|_| [ConstCost::steps(1).add(ConstCost::range_checks(1)).cost()]),
         },
     ))
 }

@@ -654,7 +654,17 @@ pub fn compile_invocation(
 ) -> Result<CompiledInvocation, InvocationError> {
     let builder =
         CompiledInvocationBuilder { program_info, invocation, libfunc, idx, refs, environment };
-    match libfunc {
+    compile_planned(builder, None)
+}
+
+pub(crate) fn compile_planned(
+    builder: CompiledInvocationBuilder<'_>,
+    shared: Option<crate::division_chains::SharedLimb>,
+) -> Result<CompiledInvocation, InvocationError> {
+    if let Some(limb) = shared {
+        return int::bounded::build_shared(builder, limb);
+    }
+    match builder.libfunc {
         Felt252(libfunc) => felt252::build(libfunc, builder),
         Felt252SquashedDict(libfunc) => squashed_felt252_dict::build(libfunc, builder),
         Bool(libfunc) => boolean::build(libfunc, builder),

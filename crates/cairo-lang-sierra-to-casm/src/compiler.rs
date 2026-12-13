@@ -30,7 +30,8 @@ use crate::annotations::{AnnotationError, ProgramAnnotations, StatementAnnotatio
 use crate::circuit::CircuitsInfo;
 use crate::invocations::enm::get_variant_selector;
 use crate::invocations::{
-    BranchChanges, InvocationError, ProgramInfo, check_references_on_stack, compile_invocation,
+    BranchChanges, CompiledInvocationBuilder, InvocationError, ProgramInfo,
+    check_references_on_stack, compile_planned,
 };
 use crate::metadata::Metadata;
 use crate::references::{ReferenceValue, ReferencesError, check_types_match};
@@ -444,6 +445,37 @@ pub fn compile(
     metadata: &Metadata,
     config: SierraToCasmConfig,
 ) -> Result<CairoProgram, Box<CompilationError>> {
+    compile_impl(program, program_info, metadata, config, &[])
+}
+
+/// Opt in to sharing range checks across eligible constant divisions.
+/// Preserves the Sierra gas tariff and AP changes. Changes CASM offsets,
+/// builtin consumption and compiled hashes. Use only on targets accepting
+/// this backend. The canonical compiler remains [compile].
+pub fn compile_with_division_chains(
+    program: &Program,
+    program_info: &ProgramRegistryInfo,
+    metadata: &Metadata,
+    config: SierraToCasmConfig,
+) -> Result<CairoProgram, Box<CompilationError>> {
+    let plan = crate::division_chains::plan(program, program_info);
+    if plan.iter().any(Option::is_some) {
+        // A shorter buffer may no longer agree with an incoming reference at
+        // a later join. Never bypass annotation or cost validation.
+        if let Ok(program) = compile_impl(program, program_info, metadata, config, &plan) {
+            return Ok(program);
+        }
+    }
+    compile(program, program_info, metadata, config)
+}
+
+fn compile_impl(
+    program: &Program,
+    program_info: &ProgramRegistryInfo,
+    metadata: &Metadata,
+    config: SierraToCasmConfig,
+    plan: &[Option<crate::division_chains::SharedLimb>],
+) -> Result<CairoProgram, Box<CompilationError>> {
     let mut instructions = Vec::new();
     let mut relocations: Vec<RelocationEntry> = Vec::new();
 
@@ -551,18 +583,21 @@ pub fn compile(
                     Box::new(AnnotationError::ReferencesError { statement_idx, error }.into())
                 })?;
                 invoke_refs.iter().for_each(|r| r.validate(&program_info.type_sizes));
-                let compiled_invocation = compile_invocation(
-                    ProgramInfo {
-                        metadata,
-                        type_sizes: &program_info.type_sizes,
-                        circuits_info: &circuits_info,
-                        const_data_values: &|ty| extract_const_value(program_info, ty).unwrap(),
+                let compiled_invocation = compile_planned(
+                    CompiledInvocationBuilder {
+                        program_info: ProgramInfo {
+                            metadata,
+                            type_sizes: &program_info.type_sizes,
+                            circuits_info: &circuits_info,
+                            const_data_values: &|ty| extract_const_value(program_info, ty).unwrap(),
+                        },
+                        invocation,
+                        libfunc,
+                        idx: statement_idx,
+                        refs: &invoke_refs,
+                        environment: annotations.environment,
                     },
-                    invocation,
-                    libfunc,
-                    statement_idx,
-                    &invoke_refs,
-                    annotations.environment,
+                    plan.get(statement_id).copied().flatten(),
                 )
                 .map_err(|error| CompilationError::InvocationError { statement_idx, error })?;
 
