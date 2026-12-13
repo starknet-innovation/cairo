@@ -146,6 +146,12 @@ impl OptimizationTarget {
         self.field_sum && self.field_debit && self.max_materializations <= 2 && count >= 3
     }
 
+    /// A charge composed of full low limbs may need one three-check
+    /// split before the single retained subtraction.
+    pub(crate) fn prefers_half_debit(self, count: usize) -> bool {
+        self.field_sum && self.max_materializations <= 2 && count >= 3
+    }
+
     /// Limit the witnesses exposed to consumers before they can depend on
     /// virtual SSA values. One downcast can expose only one arm. Break ties
     /// in favor of the low arm. Dead witnesses are pruned after planning.

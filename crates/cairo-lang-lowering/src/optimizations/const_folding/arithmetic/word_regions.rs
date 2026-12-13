@@ -35,6 +35,9 @@ use crate::{
     StatementStructDestructure, VarRemapping, VarUsage, Variable, VariableId,
 };
 
+#[path = "narrow_debits.rs"]
+mod narrow;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Sum,
@@ -222,7 +225,8 @@ fn call_at<'a, 'db>(lowered: &'a Lowered<'db>, b: BlockId) -> Option<&'a Stateme
         .then_some(call)
 }
 
-/// Only the generated success projection may occur between calls.
+/// Only the generated projection and a single-use RHS widening may
+/// intervene. The narrow path validates that widening independently.
 /// Require each error to return exactly the same variant with the
 /// original panic data. This rejects cleanup, state changes and joins.
 fn region<'db>(
@@ -299,11 +303,9 @@ fn region<'db>(
             closed = nodes.len();
         }
         let count = uses.use_count(*result);
-        if continuation.statements.len() != 2
-            || count == 0
-            || nodes.len() - closed >= 64
-            || nodes.len() == 256
-        {
+        let adjacent = continuation.statements.len() == 2
+            || (wrapper.kind == Kind::Debit && narrow::adjacent(&continuation.statements, uses));
+        if !adjacent || count == 0 || nodes.len() - closed >= 64 || nodes.len() == 256 {
             break;
         }
         let Some(total) = rest.checked_add(count) else { break };
@@ -479,7 +481,7 @@ impl<'db> Emitter<'db, '_> {
     }
 
     /// Return the common continuation, the u128 remainder and the
-    /// quotient lifted into the field. On the narrow arm q is zero.
+    /// u128 quotient. On the narrow arm q is zero.
     fn split_low(
         &mut self,
         start: BlockId,
@@ -497,8 +499,7 @@ impl<'db> Emitter<'db, '_> {
         let carry = self.fresh(core.u128);
         self.jump(small, join, [(lo, one), (carry, zero)]);
         self.jump(large, join, [(lo, r), (carry, q)]);
-        let inc = self.field(join, self.lift, vec![carry]);
-        (join, lo, inc)
+        (join, lo, carry)
     }
 
     fn emit(&mut self, nodes: &[Node<'db>], wrapper: &Wrapper<'db>) {
@@ -539,7 +540,8 @@ impl<'db> Emitter<'db, '_> {
         } else {
             (low, high, None)
         };
-        let (join, lo, inc) = self.split_low(start, low);
+        let (join, lo, carry) = self.split_low(start, low);
+        let inc = self.field(join, self.lift, vec![carry]);
         let core = self.db.core_info();
         let mut total = self.field(join, self.add, vec![high, inc]);
         if let Some((cost, sub)) = correction {
@@ -575,10 +577,7 @@ impl<'db> Emitter<'db, '_> {
 }
 
 pub(crate) fn fold<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>) {
-    if db.optimizations().skip_const_folding()
-        || !Target::get(db).field_sum
-        || lowered.blocks.len() < 7
-    {
+    if db.optimizations().skip_const_folding() || lowered.blocks.len() < 5 {
         return;
     }
     let starts = lowered
@@ -592,7 +591,7 @@ pub(crate) fn fold<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>) {
             Some((b, call.function, canonical(db, call.function)?))
         })
         .collect::<Vec<_>>();
-    if starts.len() < 3 {
+    if starts.len() < 2 {
         return;
     }
     let (sum, debit) = (OnceCell::new(), OnceCell::new());
@@ -617,20 +616,32 @@ pub(crate) fn fold<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>) {
             Kind::Sum => target.prefers_word_sum(nodes.len()),
             Kind::Debit => target.prefers_word_debit(nodes.len()),
         };
-        if !profitable {
+        let narrow =
+            (kind == Kind::Debit).then(|| narrow::plan(db, lowered, &defs, &nodes)).flatten();
+        if narrow.is_none() && !profitable {
             continue;
         }
         for node in &nodes {
             covered[node.block.0] = true;
         }
-        if !compatible_inputs(lowered, &defs, &nodes, kind) {
+        // Only the narrow plan is allowed to discard a conversion.
+        // The ordinary word emitter requires strictly adjacent calls.
+        if narrow.is_none()
+            && (nodes[1..].iter().any(|node| lowered.blocks[node.block].statements.len() != 2)
+                || !compatible_inputs(lowered, &defs, &nodes, kind))
+        {
             continue;
         }
         let core = ModuleHelper::core(db);
         let lift = core.submodule("integer").function_id("u128_to_felt252", vec![]).lowered(db);
         let add = core.function_id("felt252_add", vec![]).lowered(db);
-        Emitter { db, lowered: &mut proposed, location: nodes[0].location, lift, add }
-            .emit(&nodes, wrapper);
+        let mut emitter =
+            Emitter { db, lowered: &mut proposed, location: nodes[0].location, lift, add };
+        if let Some(plan) = narrow {
+            emitter.emit_narrow(&nodes, plan);
+        } else {
+            emitter.emit(&nodes, wrapper);
+        }
         changed = true;
     }
     if changed {

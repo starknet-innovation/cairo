@@ -1,0 +1,260 @@
+//! Recognize amounts widened directly from unsigned inputs. Preserve
+//! the last installed checked subtraction and construct its aggregate
+//! charge from a typed subtotal or an exact two-limb split.
+use cairo_lang_defs::ids::{ModuleItemId, NamedLanguageElementId};
+use cairo_lang_filesystem::ids::SmolStrId;
+use cairo_lang_semantic::corelib::{CorelibSemantic, bounded_int_ty};
+use cairo_lang_semantic::helper::ModuleHelper;
+use cairo_lang_semantic::items::constant::ConstValue;
+use cairo_lang_semantic::items::functions::{GenericFunctionId, ImplGenericFunctionId};
+use cairo_lang_semantic::items::imp::ImplLongId;
+use cairo_lang_semantic::items::module::ModuleSemantic;
+use cairo_lang_semantic::{GenericArgumentId, TypeId};
+use cairo_lang_utils::Intern;
+use num_traits::Zero;
+use salsa::Database;
+
+use super::super::{
+    Node, Operation, Target, bounded_function, names, priv_const_folding_info, wide,
+};
+use super::Emitter;
+use crate::analysis::DefLocation;
+use crate::analysis::def_site::DefSites;
+use crate::analysis::use_sites::UseSites;
+use crate::db::LoweringGroup;
+use crate::ids::{FunctionId, FunctionLongId, SemanticFunctionIdEx};
+use crate::optimizations::proof::select;
+use crate::{
+    BlockEnd, BlockId, Lowered, LoweringStage, Statement, StatementCall, StatementConst,
+    StatementStructConstruct, VarUsage, VariableId,
+};
+
+/// Only the RHS conversion of this very debit may intervene. It has
+/// exactly one use, and plan() checks its semantics before any rewrite.
+pub(super) fn adjacent(stmts: &[Statement<'_>], uses: &UseSites) -> bool {
+    let [_, Statement::Call(c), Statement::Call(next)] = stmts else { return false };
+    let [out] = c.outputs.as_slice() else { return false };
+    c.inputs.len() == 1
+        && !c.with_coupon
+        && !c.is_specialization_base_call
+        && next.inputs.get(1).is_some_and(|rhs| rhs.var_id == *out)
+        && uses.use_count(*out) == 1
+}
+
+/// Verify the loaded core implementation as well as its identity. The
+/// only accepted body widens a limb if needed and packs it with zero.
+fn conversion<'db>(
+    db: &'db dyn Database,
+    lowered: &Lowered<'db>,
+    call: &StatementCall<'db>,
+) -> Option<VarUsage<'db>> {
+    let core = db.core_info();
+    let [arg] = call.inputs.as_slice() else { return None };
+    let [dst] = call.outputs.as_slice() else { return None };
+    if call.with_coupon
+        || call.is_specialization_base_call
+        || lowered.variables[*dst].ty != core.u256
+    {
+        return None;
+    }
+    let ty = lowered.variables[arg.var_id].ty;
+    let name = [
+        (core.u8, "U8IntoU256"),
+        (core.u16, "U16IntoU256"),
+        (core.u32, "U32IntoU256"),
+        (core.u64, "U64IntoU256"),
+        (core.u128, "U128IntoU256"),
+    ]
+    .into_iter()
+    .find(|(t, _)| *t == ty)?
+    .1;
+    let FunctionLongId::Semantic(id) = call.function.long(db) else { return None };
+    let concrete = id.get_concrete(db);
+    let GenericFunctionId::Impl(ImplGenericFunctionId { impl_id, function }) =
+        concrete.generic_function
+    else {
+        return None;
+    };
+    let ImplLongId::Concrete(imp) = impl_id.long(db) else { return None };
+    let module = ModuleHelper::core(db).submodule("integer");
+    let Some(ModuleItemId::Impl(expected)) =
+        db.module_item_by_name(module.id, SmolStrId::from(db, name)).ok()?
+    else {
+        return None;
+    };
+    if imp.impl_def_id(db) != expected
+        || !imp.long(db).generic_args.is_empty()
+        || !concrete.generic_args.is_empty()
+        || function.name(db) != SmolStrId::from(db, "into")
+    {
+        return None;
+    }
+    let body =
+        db.lowered_body(call.function.body(db).ok()??, LoweringStage::PreOptimizations).ok()?;
+    if body.blocks.len() != 1 {
+        return None;
+    }
+    let [input] = body.parameters.as_slice() else { return None };
+    let block = &body.blocks[BlockId::root()];
+    let [init @ .., Statement::Const(zero), Statement::StructConstruct(pack)] =
+        block.statements.as_slice()
+    else {
+        return None;
+    };
+    let [lo, hi] = pack.inputs.as_slice() else { return None };
+    let BlockEnd::Return(ret, _) = &block.end else { return None };
+    if hi.var_id != zero.output
+        || zero.boxed
+        || !zero.value.to_int(db)?.is_zero()
+        || ret.len() != 1
+        || ret[0].var_id != pack.output
+    {
+        return None;
+    }
+    if ty == core.u128 {
+        return (init.is_empty() && lo.var_id == *input).then_some(*arg);
+    }
+    let [Statement::Call(widen)] = init else { return None };
+    let args = [ty, core.u128].map(GenericArgumentId::Type).to_vec();
+    (!widen.with_coupon
+        && !widen.is_specialization_base_call
+        && widen.inputs.len() == 1
+        && widen.inputs[0].var_id == *input
+        && widen.outputs.as_slice() == [lo.var_id]
+        && widen.function == core.upcast_fn.concretize(db, args).lowered(db))
+    .then_some(*arg)
+}
+
+struct Add<'db> {
+    operation: FunctionId<'db>,
+    ty: TypeId<'db>,
+    rhs: VarUsage<'db>,
+}
+
+pub(super) struct Plan<'db> {
+    first: VarUsage<'db>,
+    adds: Vec<Add<'db>>,
+    split: bool,
+}
+
+pub(super) fn plan<'db>(
+    db: &'db dyn Database,
+    lowered: &Lowered<'db>,
+    defs: &DefSites,
+    nodes: &[Node<'db>],
+) -> Option<Plan<'db>> {
+    let target = Target::get(db);
+    if nodes.len() < 2 || !target.upcast {
+        return None;
+    }
+    let definition = |v: VariableId| match defs[v.index()] {
+        Some(DefLocation::Statement((b, i))) => Some(&lowered.blocks[b].statements[i]),
+        _ => None,
+    };
+    match definition(nodes[0].inputs[0].var_id) {
+        Some(Statement::Call(c)) if conversion(db, lowered, c).is_some() => return None,
+        Some(Statement::Const(_) | Statement::StructConstruct(_)) => return None,
+        _ => {}
+    }
+    let sources = nodes
+        .iter()
+        .map(|node| {
+            let Statement::Call(call) = definition(node.inputs[1].var_id)? else { return None };
+            let source = conversion(db, lowered, call)?;
+            (!matches!(definition(source.var_id), Some(Statement::Const(_)))).then_some(source)
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let ty = |x: VarUsage<'db>| lowered.variables[x.var_id].ty;
+    let first = sources[0];
+    let mut adds = Vec::with_capacity(sources.len() - 1);
+    let split = sources.iter().any(|&x| ty(x) == db.core_info().u128);
+    if split {
+        if !target.prefers_half_debit(sources.len()) {
+            return None;
+        }
+        let operation = ModuleHelper::core(db).function_id("felt252_add", vec![]).lowered(db);
+        for &rhs in &sources[1..] {
+            adds.push(Add { operation, ty: db.core_info().felt252, rhs });
+        }
+    } else {
+        let lib = priv_const_folding_info(db);
+        let mut left = ty(first);
+        let mut bounds = lib.unsigned_interval(db, left)?;
+        let (helper, name) = names(Operation::Add);
+        for &rhs in &sources[1..] {
+            let next = lib.unsigned_interval(db, ty(rhs))?;
+            bounds = select(target, Operation::Add, bounds, next, u128::MAX)?;
+            let result = bounded_int_ty(db, bounds.lo.into(), bounds.hi.into());
+            let args = [left, ty(rhs)].map(GenericArgumentId::Type).to_vec();
+            let operation = bounded_function(db, helper, name, args, &[("Result", result)])?;
+            adds.push(Add { operation, ty: result, rhs });
+            left = result;
+        }
+    }
+    Some(Plan { first, adds, split })
+}
+
+impl<'db> Emitter<'db, '_> {
+    fn as_limb(&mut self, b: BlockId, value: VarUsage<'db>) -> VarUsage<'db> {
+        let ty = self.lowered.variables[value.var_id].ty;
+        let core = self.db.core_info();
+        if ty == core.u128 {
+            return value;
+        }
+        let args = [ty, core.u128].map(GenericArgumentId::Type).to_vec();
+        let widen = core.upcast_fn.concretize(self.db, args).lowered(self.db);
+        wide::call(self.db, self.lowered, (b, self.location), widen, vec![value], core.u128)
+    }
+
+    pub(super) fn emit_narrow(&mut self, nodes: &[Node<'db>], plan: Plan<'db>) {
+        let start = nodes[0].block;
+        let last = nodes[nodes.len() - 1].block;
+        let core = self.db.core_info();
+        self.lowered.blocks[start].statements.pop();
+        let lift = |this: &mut Self, value| {
+            if !plan.split {
+                return value;
+            }
+            let x = this.as_limb(start, value);
+            this.field(start, this.lift, vec![x])
+        };
+        let mut total = lift(self, plan.first);
+        for add in plan.adds {
+            let rhs = lift(self, add.rhs);
+            total = wide::call(
+                self.db,
+                self.lowered,
+                (start, self.location),
+                add.operation,
+                vec![total, rhs],
+                add.ty,
+            );
+        }
+        let (block, lo, hi) = if plan.split {
+            // At most 256 charges. The sum is below 2^136 and its
+            // complete quotient, not a boolean carry, is the high limb.
+            self.split_low(start, total)
+        } else {
+            let lo = self.as_limb(start, total);
+            let hi = self.fresh(core.u128);
+            let zero = ConstValue::Int(0.into(), core.u128).intern(self.db);
+            self.lowered.blocks[start]
+                .statements
+                .push(Statement::Const(StatementConst::new_flat(zero, hi.var_id)));
+            (start, lo, hi)
+        };
+        let charge = self.fresh(core.u256);
+        let Some(Statement::Call(mut call)) = self.lowered.blocks[last].statements.pop() else {
+            unreachable!()
+        };
+        call.inputs = vec![nodes[0].inputs[0], charge];
+        self.lowered.blocks[block].end = self.lowered.blocks[last].end.clone();
+        self.lowered.blocks[block].statements.extend([
+            Statement::StructConstruct(StatementStructConstruct {
+                inputs: vec![lo, hi],
+                output: charge.var_id,
+            }),
+            Statement::Call(call),
+        ]);
+    }
+}
