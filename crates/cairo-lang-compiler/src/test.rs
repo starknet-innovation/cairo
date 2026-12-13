@@ -1394,7 +1394,7 @@ fn common_balance_preserves_updates_and_only_elides_the_residual() {
 }
 
 #[test]
-fn signed_regions_preserve_failures_and_require_nonnegative_subtotals() {
+fn signed_regions_preserve_failures_and_require_a_prefix_certificate() {
     use cairo_lang_lowering::optimizations::OptimizationTarget;
     use cairo_lang_sierra::program::Statement;
 
@@ -1439,4 +1439,18 @@ fn signed_regions_preserve_failures_and_require_nonnegative_subtotals() {
     }
     OptimizationTarget::SIERRA.install(&mut db);
     assert_eq!(count(&db, src), 1);
+    let corrections = "pub fn post(b:i128,x:i8)->i128{
+        let a:i128=x.into(); b+128+a+128
+    }";
+    assert_eq!(count(&db, corrections), 1);
+    assert_eq!(count(&db, &corrections.replace("b+128", "b+127")), 3);
+    assert_eq!(count(&db, &corrections.replace("a+128", "a+127")), 3);
+    let repeated = corrections.replace("128+a+128", "a+a+a");
+    assert_eq!(count(&db, &repeated), 1);
+    for disabled in ["const_as_immediate", "bounded_int_mul", "upcast"] {
+        OptimizationTarget::from_allowed(|name| name != disabled).install(&mut db);
+        assert_eq!(count(&db, &repeated), 3);
+    }
+    OptimizationTarget::SIERRA.install(&mut db);
+    assert_eq!(count(&db, &repeated), 1);
 }

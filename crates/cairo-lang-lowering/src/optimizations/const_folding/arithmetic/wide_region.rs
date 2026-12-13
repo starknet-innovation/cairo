@@ -22,7 +22,7 @@ use crate::{BlockId, Lowered, MatchExternInfo, Statement, StatementCall, VarUsag
 /// on every edge, so every lifted node is below 2^250 < PRIME.
 pub(super) const MAX_LEAVES: u128 = 1 << 122;
 
-type Site<'db> = (BlockId, LocationId<'db>);
+pub(super) type Site<'db> = (BlockId, LocationId<'db>);
 
 pub(super) fn call<'db>(
     db: &'db dyn Database,

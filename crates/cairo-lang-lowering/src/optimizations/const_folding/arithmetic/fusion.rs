@@ -25,6 +25,8 @@ use crate::{
     Variable, VariableId,
 };
 
+#[path = "envelope.rs"]
+mod envelope;
 #[path = "indexed.rs"]
 pub(crate) mod indexed;
 #[path = "wide_region.rs"]
@@ -254,9 +256,8 @@ fn fuse<'db>(
     let range = lib.type_value_ranges.get(&ty)?;
     let max = range.max.to_u128()?;
     if signed {
-        // Only use the typed-subtotal proof. Its nonnegative terms
-        // fit in [0, MAX]. The one unrestricted signed term can be
-        // negative, so the terminal operation still checks both ends.
+        // Keep both directional failure arms. Try the tighter spine
+        // certificate before the nonnegative subtotal on a general DAG.
         let nodes = region(db, lowered, start, uses, preds, op, u128::MAX)?;
         if nodes.len() < 2
             || range.min.sign() != num_bigint::Sign::Minus
@@ -265,6 +266,9 @@ fn fuse<'db>(
             return None;
         }
         let defs = defs.get_or_init(|| DefSiteAnalysis::analyze(lowered));
+        if envelope::fuse(db, lowered, &nodes, op, defs, covered).is_some() {
+            return Some(());
+        }
         return wide::fuse(db, lowered, &nodes, op, defs, covered);
     }
     if !range.min.is_zero() {
