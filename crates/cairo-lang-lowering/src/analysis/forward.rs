@@ -43,8 +43,17 @@ impl<'db, 'a, TAnalyzer: DataflowAnalyzer<'db, 'a>> ForwardDataflowAnalysis<'db,
     /// For acyclic CFGs, this processes blocks in topological order.
     /// Returns the exit info Vec indexed by BlockId.
     pub fn run(&mut self) -> Vec<Option<TAnalyzer::Info>> {
-        let n_blocks = self.lowered.blocks.len();
-        let mut block_info: Vec<Option<TAnalyzer::Info>> = vec![None; n_blocks];
+        self.run_projected(|_, info| info)
+    }
+
+    /// Retain only the part of each exit state that the client needs.
+    /// The projection runs after every successor has received its original
+    /// edge state. It cannot change propagation, merge or visitation order.
+    pub(crate) fn run_projected<T>(
+        &mut self,
+        mut project: impl FnMut(BlockId, TAnalyzer::Info) -> T,
+    ) -> Vec<Option<T>> {
+        let mut block_info: Vec<Option<T>> = (0..self.lowered.blocks.len()).map(|_| None).collect();
 
         // Root block has 0 predecessors, so it's immediately ready.
         let root_id = BlockId::root();
@@ -60,7 +69,7 @@ impl<'db, 'a, TAnalyzer: DataflowAnalyzer<'db, 'a>> ForwardDataflowAnalysis<'db,
 
             // Transfer to successors and check readiness.
             self.propagate_to_successors(block_id, &info, &mut ready);
-            block_info[block_id.0] = Some(info);
+            block_info[block_id.0] = Some(project(block_id, info));
         }
         assert!(
             self.incoming.iter().all(Option::is_none),

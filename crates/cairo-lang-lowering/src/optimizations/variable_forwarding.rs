@@ -11,10 +11,10 @@ use salsa::Database;
 
 use crate::analysis::def_site::DefSiteAnalysis;
 use crate::analysis::dominator::Dominators;
-use crate::analysis::equality_analysis::{EqualityAnalysis, EqualityState};
+use crate::analysis::equality_analysis::EqualityAnalysis;
 use crate::analysis::topological_order::TopologicalOrder;
 use crate::analysis::use_sites::UseSites;
-use crate::analysis::{DefLocation, UseLocation};
+use crate::analysis::{DefLocation, ForwardDataflowAnalysis, UseLocation};
 use crate::objects::blocks::Blocks;
 use crate::{BlockEnd, BlockId, Lowered, Statement, VariableArena, VariableId};
 
@@ -88,10 +88,10 @@ pub fn variable_forwarding<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db
         return;
     }
 
-    let equalities = EqualityAnalysis::analyze(db, lowered);
     let dominators = Dominators::analyze(lowered);
     let def_sites = DefSiteAnalysis::analyze(lowered).0;
     let use_sites = UseSites::analyze(lowered);
+    let equalities = Representatives::analyze(db, lowered, &use_sites);
     let topological_order = TopologicalOrder::analyze(lowered);
     let ctx = ForwardingCtx {
         variables: &lowered.variables,
@@ -102,6 +102,59 @@ pub fn variable_forwarding<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db
         equalities: &equalities,
     };
     ctx.forward_all(topological_order);
+}
+
+/// All forwarding queries ask for a representative at a use, in the
+/// original exit state of that block. Prefill may move a use to the
+/// representative at that same location. The representative is already
+/// a root, so its default identity answer is also exact.
+struct Representatives(Vec<(VariableId, VariableId)>);
+
+impl Representatives {
+    fn analyze<'db>(
+        db: &'db dyn Database,
+        lowered: &Lowered<'db>,
+        uses: &UseSites,
+    ) -> Vec<Option<Self>> {
+        // Group by variable in arena order, not statement order. A value
+        // used more than once in a block needs just one lookup.
+        let mut queries = vec![Vec::new(); lowered.blocks.len()];
+        for (v, _) in &lowered.variables {
+            for (loc, _) in uses.use_locs(v) {
+                let q = &mut queries[loc.block().0];
+                if q.last() != Some(&v) {
+                    q.push(v);
+                }
+            }
+        }
+        let mut analysis =
+            ForwardDataflowAnalysis::new(lowered, EqualityAnalysis::new(db, lowered));
+        analysis.run_projected(|block, state| {
+            let mut pairs = Vec::new();
+            for &v in &queries[block.0] {
+                let rep = state.find_immut(v);
+                if rep != v {
+                    pairs.push((v, rep));
+                }
+            }
+            let result = Self(pairs);
+            #[cfg(test)]
+            for &v in &queries[block.0] {
+                let rep = state.find_immut(v);
+                assert_eq!(result.find_immut(v), rep);
+                assert_eq!(result.find_immut(rep), state.find_immut(rep));
+                assert_eq!(state.find_immut(rep), rep);
+            }
+            result
+        })
+    }
+
+    fn find_immut(&self, v: VariableId) -> VariableId {
+        match self.0.binary_search_by_key(&v.index(), |(key, _)| key.index()) {
+            Ok(i) => self.0[i].1,
+            Err(_) => v,
+        }
+    }
 }
 
 /// Working context for the forwarding optimization.
@@ -116,8 +169,8 @@ struct ForwardingCtx<'a, 'db> {
     def_sites: Vec<Option<DefLocation>>,
     /// Use sites for each variable, mutated in-place by `prefill` renames.
     use_sites: UseSites,
-    /// Per-block equality analysis state, used to find each variable's representative.
-    equalities: &'a [Option<EqualityState<'db>>],
+    /// Sparse representatives of variables consumed in each block.
+    equalities: &'a [Option<Representatives>],
 }
 
 impl<'a, 'db> ForwardingCtx<'a, 'db> {
