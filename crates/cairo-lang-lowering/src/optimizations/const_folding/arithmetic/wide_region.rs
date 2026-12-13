@@ -119,6 +119,7 @@ impl<'db> Subtotal<'db> {
         nodes: &[Node<'db>],
         op: Operation,
         defs: &DefSites,
+        limit: u128,
     ) -> Option<Self> {
         let target = Target::get(db);
         if !target.upcast || !target.bounded_add {
@@ -149,8 +150,7 @@ impl<'db> Subtotal<'db> {
             }
             let term = match (a, b) {
                 (Some(a), Some(b)) => {
-                    let Some(bounds) =
-                        select(target, Operation::Add, a.bounds, b.bounds, u128::MAX)
+                    let Some(bounds) = select(target, Operation::Add, a.bounds, b.bounds, limit)
                     else {
                         break;
                     };
@@ -196,10 +196,11 @@ impl<'db> Subtotal<'db> {
             values.push(call(db, lowered, add.site, add.function, inputs, add.ty));
         }
         let core = db.core_info();
-        let args = [self.result.ty, core.u128].map(GenericArgumentId::Type).to_vec();
+        let dest = lowered.variables[self.pivot.var_id].ty;
+        let args = [self.result.ty, dest].map(GenericArgumentId::Type).to_vec();
         let upcast = core.upcast_fn.concretize(db, args).lowered(db);
         let input = self.result.input.resolve(&values);
-        let subtotal = call(db, lowered, (block, end.location), upcast, vec![input], core.u128);
+        let subtotal = call(db, lowered, (block, end.location), upcast, vec![input], dest);
         end.inputs = vec![self.pivot, subtotal];
     }
 }
@@ -212,8 +213,15 @@ pub(super) fn fuse<'db>(
     defs: &DefSites,
     covered: &mut [bool],
 ) -> Option<()> {
-    let field = op == Operation::Add && Target::get(db).prefers_field_sum(nodes.len());
-    let typed = Subtotal::plan(db, lowered, nodes, op, defs)
+    let ty = lowered.variables[nodes.first()?.inputs[0].var_id].ty;
+    let unsigned = ty == db.core_info().u128;
+    let limit = if unsigned {
+        u128::MAX
+    } else {
+        u128::try_from(priv_const_folding_info(db).signed_interval(db, ty)?.hi).ok()?
+    };
+    let field = unsigned && op == Operation::Add && Target::get(db).prefers_field_sum(nodes.len());
+    let typed = Subtotal::plan(db, lowered, nodes, op, defs, limit)
         .filter(|plan| plan.count == nodes.len() || !field);
     let chosen = if let Some(plan) = &typed {
         &nodes[..plan.count]

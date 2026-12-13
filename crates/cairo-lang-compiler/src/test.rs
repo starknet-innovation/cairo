@@ -1392,3 +1392,51 @@ fn common_balance_preserves_updates_and_only_elides_the_residual() {
     OptimizationTarget::SIERRA.install(&mut db);
     assert_eq!(counts(&db, src), [2, 0, 1]);
 }
+
+#[test]
+fn signed_regions_preserve_failures_and_require_nonnegative_subtotals() {
+    use cairo_lang_lowering::optimizations::OptimizationTarget;
+    use cairo_lang_sierra::program::Statement;
+
+    use crate::compile_prepared_db_program;
+    let mut db = RootDatabase::builder().detect_corelib().build().unwrap();
+    let count = |db: &RootDatabase, src: &str| {
+        let id = setup_test_crate(db, src);
+        let p = compile_prepared_db_program(db, vec![id], Default::default()).unwrap();
+        p.libfunc_declarations
+            .iter()
+            .filter(|d| {
+                matches!(
+                    d.long_id.generic_id.0.as_str(),
+                    "i128_overflowing_add_impl" | "i128_overflowing_sub_impl"
+                )
+            })
+            .map(|d| {
+                p.statements
+                    .iter()
+                    .filter(|s| matches!(s,Statement::Invocation(c) if c.libfunc_id==d.id))
+                    .count()
+            })
+            .sum::<usize>()
+    };
+    let src = "pub fn post(b:i128,x:u64,y:u64)->i128{
+        let a:i128=x.into(); let c:i128=y.into(); b+a+c
+    }";
+    assert_eq!(count(&db, src), 1);
+    assert_eq!(count(&db, &src.replace("b+a+c", "b-a-c")), 1);
+    assert_eq!(count(&db, &src.replace("b+a+c", "b+a-c")), 2);
+    assert_eq!(count(&db, &src.replace("u64", "i64")), 2);
+    let live = src.replace("->i128", "->(i128,i128)").replace("b+a+c", "let v=b+a; (v,v+c)");
+    assert_eq!(count(&db, &live), 2);
+    let handlers =
+        src.replace("b+a+c", "b.checked_add(a).expect('one').checked_add(c).expect('two')");
+    assert_eq!(count(&db, &format!("use core::num::traits::CheckedAdd; {handlers}")), 2);
+    let wrap = src.replace("b+a+c", "let (v,fail)=b.overflowing_add(a); if fail {return v;} v+c");
+    assert_eq!(count(&db, &format!("use core::num::traits::OverflowingAdd; {wrap}")), 2);
+    for disabled in ["upcast", "bounded_int_add"] {
+        OptimizationTarget::from_allowed(|name| name != disabled).install(&mut db);
+        assert_eq!(count(&db, src), 2);
+    }
+    OptimizationTarget::SIERRA.install(&mut db);
+    assert_eq!(count(&db, src), 1);
+}

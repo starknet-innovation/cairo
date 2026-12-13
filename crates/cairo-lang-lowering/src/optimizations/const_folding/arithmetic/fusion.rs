@@ -4,6 +4,7 @@
 use std::cell::OnceCell;
 
 use cairo_lang_semantic::corelib::{self, CorelibSemantic, bounded_int_ty};
+use cairo_lang_semantic::items::functions::GenericFunctionWithBodyId;
 use cairo_lang_semantic::{GenericArgumentId, MatchArmSelector};
 use cairo_lang_utils::unordered_hash_map::UnorderedHashMap;
 use num_bigint::BigInt;
@@ -31,6 +32,33 @@ mod wide;
 #[path = "word_regions.rs"]
 pub(crate) mod words;
 
+/// The same core panic may be inlined at several distinct source
+/// locations. Match the complete closed handler modulo its two fresh
+/// SSA names. The concrete function id includes the constant payload.
+fn closed_panic<'db>(
+    db: &'db dyn Database,
+    lowered: &Lowered<'db>,
+    id: BlockId,
+) -> Option<(crate::ids::FunctionId<'db>, cairo_lang_semantic::ConcreteVariant<'db>)> {
+    let block = &lowered.blocks[id];
+    let [Statement::Call(c), Statement::EnumConstruct(e)] = block.statements.as_slice() else {
+        return None;
+    };
+    let BlockEnd::Return(values, _) = &block.end else { return None };
+    let [value] = values.as_slice() else { return None };
+    if !c.inputs.is_empty()
+        || c.with_coupon
+        || c.is_specialization_base_call
+        || c.outputs.as_slice() != [e.input.var_id]
+        || value.var_id != e.output
+        || c.function.body(db).ok()??.base_semantic_function(db).generic_function(db)
+            != GenericFunctionWithBodyId::Free(priv_const_folding_info(db).panic_with_const_felt252)
+    {
+        return None;
+    }
+    Some((c.function, e.variant))
+}
+
 /// A deduplicated failure handler may have distinct empty entry blocks.
 /// Mapping to the same block is insufficient if any argument differs.
 fn same_failure(lowered: &Lowered<'_>, a: BlockId, b: BlockId) -> bool {
@@ -53,7 +81,7 @@ fn checked<'a, 'db>(lowered: &'a Lowered<'db>, block: BlockId) -> Option<&'a Mat
         return None;
     };
     (info.inputs.len() == 2
-        && info.arms.len() == 2
+        && matches!(info.arms.len(), 2 | 3)
         && info.arms.iter().all(|a| a.var_ids.len() == 1))
     .then_some(info)
 }
@@ -125,8 +153,14 @@ fn region<'db>(
     let mut closed = 0;
     while let Some(current) = checked(lowered, block) {
         if current.function != first.function
-            || uses.use_count(current.arms[1].var_ids[0]) != 0
-            || !same_failure(lowered, first.arms[1].block_id, current.arms[1].block_id)
+            || first.arms.len() != current.arms.len()
+            || first.arms[1..].iter().zip(&current.arms[1..]).any(|(a, b)| {
+                uses.use_count(b.var_ids[0]) != 0
+                    || !(same_failure(lowered, a.block_id, b.block_id)
+                        || (first.arms.len() == 3
+                            && closed_panic(db, lowered, a.block_id)
+                                .is_some_and(|h| Some(h) == closed_panic(db, lowered, b.block_id))))
+            })
         {
             break;
         }
@@ -209,16 +243,30 @@ fn fuse<'db>(
         return None;
     }
     let lib = priv_const_folding_info(db);
-    let op = if lib.uadd_fns.contains(&id) {
-        Operation::Add
-    } else if lib.usub_fns.contains(&id) {
-        Operation::Sub
-    } else {
-        return None;
+    let (op, signed) = match first.arms.len() {
+        2 if lib.uadd_fns.contains(&id) => (Operation::Add, false),
+        2 if lib.usub_fns.contains(&id) => (Operation::Sub, false),
+        3 if lib.iadd_fns.contains(&id) => (Operation::Add, true),
+        3 if lib.isub_fns.contains(&id) => (Operation::Sub, true),
+        _ => return None,
     };
     let ty = lowered.variables[first.inputs[0].var_id].ty;
     let range = lib.type_value_ranges.get(&ty)?;
     let max = range.max.to_u128()?;
+    if signed {
+        // Only use the typed-subtotal proof. Its nonnegative terms
+        // fit in [0, MAX]. The one unrestricted signed term can be
+        // negative, so the terminal operation still checks both ends.
+        let nodes = region(db, lowered, start, uses, preds, op, u128::MAX)?;
+        if nodes.len() < 2
+            || range.min.sign() != num_bigint::Sign::Minus
+            || Target::get(db).max_materializations > 2
+        {
+            return None;
+        }
+        let defs = defs.get_or_init(|| DefSiteAnalysis::analyze(lowered));
+        return wide::fuse(db, lowered, &nodes, op, defs, covered);
+    }
     if !range.min.is_zero() {
         return None;
     }
@@ -301,7 +349,10 @@ pub(crate) fn fold<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>) {
         .filter_map(|(b, _)| {
             let info = checked(lowered, b)?;
             let (id, _) = info.function.get_extern(db)?;
-            ((lib.uadd_fns.contains(&id) || lib.usub_fns.contains(&id))
+            ((lib.uadd_fns.contains(&id)
+                || lib.usub_fns.contains(&id)
+                || lib.iadd_fns.contains(&id)
+                || lib.isub_fns.contains(&id))
                 && checked(lowered, info.arms[0].block_id)
                     .is_some_and(|next| next.function == info.function))
             .then_some(b)
