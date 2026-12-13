@@ -149,7 +149,7 @@ impl<'db> Witnesses<'db> {
         Some(BlockEnd::Goto(success.block_id, Default::default()))
     }
 
-    fn emit(
+    pub(super) fn emit(
         &self,
         ctx: &mut ConstFoldingContext<'db, '_>,
         [lhs, rhs]: [VarUsage<'db>; 2],

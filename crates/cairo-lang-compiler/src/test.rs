@@ -1017,3 +1017,35 @@ fn signed_join_requires_every_predecessor() {
     OptimizationTarget::SIERRA.install(&mut db);
     assert!(!checks(&db, "-127"));
 }
+
+#[test]
+fn signed_product_requires_bounds_and_available_operations() {
+    use cairo_lang_lowering::optimizations::OptimizationTarget;
+
+    use crate::compile_prepared_db_program;
+    let mut db = RootDatabase::builder().detect_corelib().build().unwrap();
+    let calls = |db: &RootDatabase, src: &str| {
+        let id = setup_test_crate(db, src);
+        let p = compile_prepared_db_program(db, vec![id], Default::default()).unwrap();
+        ["u128_mul_guarantee_verify", "i128_overflowing_add_impl", "i64_wide_mul"]
+            .map(|op| p.libfunc_declarations.iter().any(|d| d.long_id.generic_id.0.as_str() == op))
+    };
+    let dot = "pub fn dot(a:i16,b:i16,c:i16,d:i16)->i128 {
+        let x:i128=a.into(); let y:i128=b.into();
+        let z:i128=c.into(); let t:i128=d.into(); x*y+z*t
+    }";
+    let small = dot.replace("i128", "i64");
+    let edge = dot.replace("i16", "i64");
+    let unrestricted = "pub fn mul(a:i128,b:i128)->i128 { a*b }";
+    assert_eq!(calls(&db, dot), [false, false, false]);
+    assert_eq!(calls(&db, &edge), [false, true, false]);
+    assert_eq!(calls(&db, &small), [false, false, false]);
+    assert!(calls(&db, unrestricted)[0]);
+    for disabled in ["bounded_int_mul", "upcast"] {
+        OptimizationTarget::from_allowed(|name| name != disabled).install(&mut db);
+        assert_eq!(calls(&db, dot), [true, true, false]);
+        assert!(calls(&db, &small)[2]);
+    }
+    OptimizationTarget::SIERRA.install(&mut db);
+    assert_eq!(calls(&db, dot), [false, false, false]);
+}

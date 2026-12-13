@@ -10,6 +10,7 @@ mod merge;
 mod refine;
 pub(crate) mod returns;
 mod signed;
+mod wide_product;
 
 use cairo_lang_filesystem::ids::SmolStrId;
 use cairo_lang_semantic::corelib::{bounded_int_ty, try_extract_bounded_int_type};
@@ -301,17 +302,22 @@ pub(crate) fn fold<'db>(
 ) {
     use crate::{BlockId, MatchInfo};
     let lib = super::priv_const_folding_info(db);
-    if !lowered.blocks.iter().any(|(_, block)| {
-        let BlockEnd::Match { info: MatchInfo::Extern(info) } = &block.end else { return false };
-        info.function.get_extern(db).is_some_and(|(id, _)| {
-            lib.uadd_fns.contains(&id)
-                || lib.usub_fns.contains(&id)
-                || lib.iadd_fns.contains(&id)
-                || lib.isub_fns.contains(&id)
-                || id == lib.u128s_from_felt252
-                || lib.downcast_fns.get(&id) == Some(&false)
+    let products = wide_product::uses(db, lowered);
+    if products.is_none()
+        && !lowered.blocks.iter().any(|(_, block)| {
+            let BlockEnd::Match { info: MatchInfo::Extern(info) } = &block.end else {
+                return false;
+            };
+            info.function.get_extern(db).is_some_and(|(id, _)| {
+                lib.uadd_fns.contains(&id)
+                    || lib.usub_fns.contains(&id)
+                    || lib.iadd_fns.contains(&id)
+                    || lib.isub_fns.contains(&id)
+                    || id == lib.u128s_from_felt252
+                    || lib.downcast_fns.get(&id) == Some(&false)
+            })
         })
-    }) {
+    {
         return;
     }
     if !Target::get(db).upcast {
@@ -330,6 +336,14 @@ pub(crate) fn fold<'db>(
         guards.enter(&mut ctx, BlockId(i));
         let block = &mut lowered.blocks[BlockId(i)];
         observe(&mut ctx, &block.statements, &mut fields, Some(&mut signed), &mut demand);
+        if let Some(uses) = &products
+            && wide_product::reduce(&mut ctx, &mut signed, &mut lowered.blocks, BlockId(i), uses)
+                .is_some()
+        {
+            changed = true;
+            continue;
+        }
+        let block = &mut lowered.blocks[BlockId(i)];
         let BlockEnd::Match { info: MatchInfo::Extern(info) } = &mut block.end else { continue };
         let Some((id, _)) = info.function.get_extern(db) else { continue };
         let replacement = if id == lib.bounded_int_trim_min || id == lib.bounded_int_trim_max {
