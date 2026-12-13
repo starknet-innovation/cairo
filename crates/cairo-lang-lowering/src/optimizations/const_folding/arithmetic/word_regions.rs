@@ -543,7 +543,6 @@ impl<'db> Emitter<'db, '_> {
         };
         let (join, lo, carry) = self.split_low(start, low);
         let inc = self.field(join, self.lift, vec![carry]);
-        let core = self.db.core_info();
         let mut total = self.field(join, self.add, vec![high, inc]);
         if let Some((cost, sub)) = correction {
             // T = a.high + q - (C+n) lies in [-nR, R-1]. Negative
@@ -552,6 +551,18 @@ impl<'db> Emitter<'db, '_> {
             total = self.field(join, sub, vec![total, cost]);
         }
         let Branches { narrow: (ok, hi), wide: (err, _, _) } = self.split(join, total);
+        self.finish_word(wrapper, [ok, err, last], [lo, hi]);
+    }
+
+    /// Keep the exact expect call, literal and panic continuation from the
+    /// installed wrapper. Only the way to prove success has changed.
+    fn finish_word(
+        &mut self,
+        wrapper: &Wrapper<'db>,
+        [ok, err, last]: [BlockId; 3],
+        [lo, hi]: [VarUsage<'db>; 2],
+    ) {
+        let core = self.db.core_info();
         let some = self.option(
             ok,
             wrapper.option,
@@ -569,11 +580,15 @@ impl<'db> Emitter<'db, '_> {
         self.jump(err, last, [(value, none)]);
         let text = self.fresh(core.felt252);
         let tail = &mut self.lowered.blocks[last];
-        let Some(Statement::Call(call)) = tail.statements.last_mut() else { unreachable!() };
+        // A validated widening may stand between the old projection and call.
+        let Some(Statement::Call(mut call)) = tail.statements.pop() else { unreachable!() };
         call.function = wrapper.expect;
         call.inputs = vec![value, text];
-        tail.statements[0] =
-            Statement::Const(StatementConst::new_flat(wrapper.message, text.var_id));
+        tail.statements.clear();
+        tail.statements.extend([
+            Statement::Const(StatementConst::new_flat(wrapper.message, text.var_id)),
+            Statement::Call(call),
+        ]);
     }
 }
 
@@ -640,7 +655,7 @@ pub(crate) fn fold<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>) {
         let mut emitter =
             Emitter { db, lowered: &mut proposed, location: nodes[0].location, lift, add };
         if let Some(plan) = narrow {
-            emitter.emit_narrow(&nodes, plan);
+            emitter.emit_narrow(&nodes, wrapper, plan);
         } else {
             emitter.emit(&nodes, wrapper);
         }

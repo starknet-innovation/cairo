@@ -17,7 +17,7 @@ use salsa::Database;
 use super::super::{
     Node, Operation, Target, bounded_function, names, priv_const_folding_info, wide,
 };
-use super::Emitter;
+use super::{Branches, Emitter, Wrapper};
 use crate::analysis::DefLocation;
 use crate::analysis::def_site::DefSites;
 use crate::analysis::use_sites::UseSites;
@@ -138,16 +138,15 @@ pub(super) fn starts<'db>(
     conversion(db, lowered, call).is_some()
 }
 
-struct Add<'db> {
+pub(super) struct Add<'db> {
     operation: FunctionId<'db>,
     ty: TypeId<'db>,
     rhs: VarUsage<'db>,
 }
 
-pub(super) struct Plan<'db> {
-    first: VarUsage<'db>,
-    adds: Vec<Add<'db>>,
-    split: bool,
+pub(super) enum Plan<'db> {
+    Aggregate { first: VarUsage<'db>, adds: Vec<Add<'db>>, split: bool },
+    Difference { opening: VarUsage<'db>, charges: Vec<VarUsage<'db>> },
 }
 
 pub(super) fn plan<'db>(
@@ -164,11 +163,11 @@ pub(super) fn plan<'db>(
         Some(DefLocation::Statement((b, i))) => Some(&lowered.blocks[b].statements[i]),
         _ => None,
     };
-    match definition(nodes[0].inputs[0].var_id) {
-        Some(Statement::Call(c)) if conversion(db, lowered, c).is_some() => return None,
+    let opening = match definition(nodes[0].inputs[0].var_id) {
+        Some(Statement::Call(c)) => conversion(db, lowered, c),
         Some(Statement::Const(_) | Statement::StructConstruct(_)) => return None,
-        _ => {}
-    }
+        _ => None,
+    };
     let sources = nodes
         .iter()
         .map(|node| {
@@ -177,6 +176,15 @@ pub(super) fn plan<'db>(
             (!matches!(definition(source.var_id), Some(Statement::Const(_)))).then_some(source)
         })
         .collect::<Option<Vec<_>>>()?;
+    if let Some(opening) = opening {
+        if !target.prefers_word_debit(sources.len())
+            || matches!(definition(opening.var_id), Some(Statement::Const(_)))
+            || sources.iter().any(|x| x.var_id == opening.var_id)
+        {
+            return None;
+        }
+        return Some(Plan::Difference { opening, charges: sources });
+    }
     let ty = |x: VarUsage<'db>| lowered.variables[x.var_id].ty;
     let first = sources[0];
     let mut adds = Vec::with_capacity(sources.len() - 1);
@@ -204,7 +212,7 @@ pub(super) fn plan<'db>(
             left = result;
         }
     }
-    Some(Plan { first, adds, split })
+    Some(Plan::Aggregate { first, adds, split })
 }
 
 impl<'db> Emitter<'db, '_> {
@@ -219,20 +227,72 @@ impl<'db> Emitter<'db, '_> {
         wide::call(self.db, self.lowered, (b, self.location), widen, vec![value], core.u128)
     }
 
-    pub(super) fn emit_narrow(&mut self, nodes: &[Node<'db>], plan: Plan<'db>) {
+    pub(super) fn emit_narrow(
+        &mut self,
+        nodes: &[Node<'db>],
+        wrapper: &Wrapper<'db>,
+        plan: Plan<'db>,
+    ) {
+        match plan {
+            Plan::Aggregate { first, adds, split } => self.emit_charge(nodes, first, adds, split),
+            Plan::Difference { opening, charges } => {
+                self.emit_difference(nodes, wrapper, opening, charges)
+            }
+        }
+    }
+
+    /// All inputs are below R = 2^128, and at most 256 nonnegative
+    /// charges occur on a closed left spine. Their sum fits in 136 bits.
+    /// A negative balance is represented above PRIME - 2^136 > R.
+    /// Thus the narrow split is equivalent to every original prefix check.
+    fn emit_difference(
+        &mut self,
+        nodes: &[Node<'db>],
+        wrapper: &Wrapper<'db>,
+        opening: VarUsage<'db>,
+        charges: Vec<VarUsage<'db>>,
+    ) {
+        let start = nodes[0].block;
+        let last = nodes[nodes.len() - 1].block;
+        self.lowered.blocks[start].statements.pop();
+        let sub = ModuleHelper::core(self.db).function_id("felt252_sub", vec![]).lowered(self.db);
+        let amount = self.as_limb(start, opening);
+        let mut value = self.field(start, self.lift, vec![amount]);
+        for charge in charges {
+            let limb = self.as_limb(start, charge);
+            let rhs = self.field(start, self.lift, vec![limb]);
+            value = self.field(start, sub, vec![value, rhs]);
+        }
+        let Branches { narrow: (ok, lo), wide: (err, _, _) } = self.split(start, value);
+        let limb = self.db.core_info().u128;
+        let hi = self.fresh(limb);
+        let zero = ConstValue::Int(0.into(), limb).intern(self.db);
+        self.lowered.blocks[ok]
+            .statements
+            .push(Statement::Const(StatementConst::new_flat(zero, hi.var_id)));
+        self.finish_word(wrapper, [ok, err, last], [lo, hi]);
+    }
+
+    fn emit_charge(
+        &mut self,
+        nodes: &[Node<'db>],
+        first: VarUsage<'db>,
+        adds: Vec<Add<'db>>,
+        split: bool,
+    ) {
         let start = nodes[0].block;
         let last = nodes[nodes.len() - 1].block;
         let core = self.db.core_info();
         self.lowered.blocks[start].statements.pop();
         let lift = |this: &mut Self, value| {
-            if !plan.split {
+            if !split {
                 return value;
             }
             let x = this.as_limb(start, value);
             this.field(start, this.lift, vec![x])
         };
-        let mut total = lift(self, plan.first);
-        for add in plan.adds {
+        let mut total = lift(self, first);
+        for add in adds {
             let rhs = lift(self, add.rhs);
             total = wide::call(
                 self.db,
@@ -243,7 +303,7 @@ impl<'db> Emitter<'db, '_> {
                 add.ty,
             );
         }
-        let (block, lo, hi) = if plan.split {
+        let (block, lo, hi) = if split {
             // At most 256 charges. The sum is below 2^136 and its
             // complete quotient, not a boolean carry, is the high limb.
             self.split_low(start, total)
