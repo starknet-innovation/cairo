@@ -27,6 +27,8 @@ pub struct OptimizationTarget {
     pub fold_pedersen: bool,
     /// All existing libfuncs used for an exact u128 sum in the field.
     pub field_sum: bool,
+    /// Additional operations for a checked polynomial returned as a u256.
+    pub field_product: bool,
     /// Both directions of the signed conversion for a private accumulator.
     pub signed64_cast: bool,
     pub signed128_cast: bool,
@@ -56,6 +58,7 @@ impl OptimizationTarget {
         upcast: true,
         fold_pedersen: true,
         field_sum: true,
+        field_product: true,
         signed64_cast: true,
         signed128_cast: true,
         field_debit: true,
@@ -85,6 +88,7 @@ impl OptimizationTarget {
             fold_pedersen: allows("pedersen"),
             signed64_cast: allows("i64_to_felt252") && allows("i64_try_from_felt252"),
             signed128_cast: allows("i128_to_felt252") && allows("i128_try_from_felt252"),
+            field_product: allows("felt252_mul") && allows("struct_construct"),
             field_sum: allows("u128_to_felt252")
                 && allows("felt252_add")
                 && allows("u128s_from_felt252"),
@@ -169,6 +173,18 @@ impl OptimizationTarget {
         self.field_sum && self.field_debit && self.max_materializations <= 2 && count >= 3
     }
 
+    /// A dynamic wide limb product and its verifier charge 24 steps and
+    /// 9 range checks. Only target regions containing at least one such
+    /// operation per output. One field split costs at most 11 steps and
+    /// 3 checks. This local policy does not predict AP padding or inlining.
+    pub(crate) fn prefers_word_product(self) -> bool {
+        self.field_sum
+            && self.field_product
+            && self.const_as_immediate
+            && self.upcast
+            && self.max_materializations <= 2
+    }
+
     /// A charge composed of full low limbs may need a three-check
     /// split and two checks for the retained subtraction. Require a
     /// strict improvement even on this high-carry success path.
@@ -232,6 +248,26 @@ mod tests {
             });
             assert_eq!(target.cursor_pop, bits == 3);
         }
+    }
+
+    #[test]
+    fn word_products_require_the_entire_backend_and_cheap_materialization() {
+        let names = [
+            "u128_to_felt252",
+            "felt252_add",
+            "felt252_mul",
+            "u128s_from_felt252",
+            "struct_construct",
+            "const_as_immediate",
+            "upcast",
+        ];
+        assert!(OptimizationTarget::from_allowed(|s| names.contains(&s)).prefers_word_product());
+        for missing in names {
+            assert!(!OptimizationTarget::from_allowed(|s| s != missing).prefers_word_product());
+        }
+        let expensive =
+            OptimizationTarget { max_materializations: 3, ..OptimizationTarget::SIERRA };
+        assert!(!expensive.prefers_word_product());
     }
 
     #[test]

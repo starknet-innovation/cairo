@@ -20,7 +20,7 @@ use cairo_lang_utils::unordered_hash_map::UnorderedHashMap;
 use num_bigint::BigInt;
 use salsa::Database;
 
-use super::{Node, Target, wide};
+use super::{Node, Operation, Target, wide};
 use crate::analysis::DefLocation;
 use crate::analysis::def_site::{DefSiteAnalysis, DefSites};
 use crate::analysis::forward::compute_predecessor_counts;
@@ -37,6 +37,8 @@ use crate::{
 
 #[path = "narrow_debits.rs"]
 mod narrow;
+#[path = "word_products.rs"]
+mod products;
 #[path = "transfers.rs"]
 pub(crate) mod transfers;
 
@@ -48,7 +50,7 @@ enum Kind {
 
 /// Bind to the actual core implementation. User operators need not
 /// calculate the corresponding result, be pure or panic on overflow.
-fn canonical<'db>(db: &'db dyn Database, f: FunctionId<'db>) -> Option<Kind> {
+fn operator<'db>(db: &'db dyn Database, f: FunctionId<'db>) -> Option<Operation> {
     let FunctionLongId::Semantic(id) = f.long(db) else { return None };
     let concrete = id.get_concrete(db);
     let GenericFunctionId::Impl(ImplGenericFunctionId { impl_id, function }) =
@@ -60,9 +62,11 @@ fn canonical<'db>(db: &'db dyn Database, f: FunctionId<'db>) -> Option<Kind> {
         return None;
     }
     let (kind, name) = if function == db.core_info().add_fn {
-        (Kind::Sum, "U256Add")
+        (Operation::Add, "U256Add")
     } else if function == db.core_info().sub_fn {
-        (Kind::Debit, "U256Sub")
+        (Operation::Sub, "U256Sub")
+    } else if function == db.core_info().mul_fn {
+        (Operation::Mul, "U256Mul")
     } else {
         return None;
     };
@@ -74,6 +78,14 @@ fn canonical<'db>(db: &'db dyn Database, f: FunctionId<'db>) -> Option<Kind> {
         return None;
     };
     (imp.impl_def_id(db) == expected && imp.long(db).generic_args.is_empty()).then_some(kind)
+}
+
+fn canonical<'db>(db: &'db dyn Database, f: FunctionId<'db>) -> Option<Kind> {
+    match operator(db, f)? {
+        Operation::Add => Some(Kind::Sum),
+        Operation::Sub => Some(Kind::Debit),
+        Operation::Mul => None,
+    }
 }
 
 struct Wrapper<'db> {
@@ -130,9 +142,8 @@ fn forwarded<'db>(
         .then_some(variant)
 }
 
-/// Preserve the installed corelib's exact expect specialization and
-/// message. Fail closed when the wrapper no longer has this shape.
-fn wrapper<'db>(db: &'db dyn Database, f: FunctionId<'db>, kind: Kind) -> Option<Wrapper<'db>> {
+/// All synthesized words must use the installed low-then-high layout.
+fn word_layout(db: &dyn Database) -> Option<()> {
     let info = db.core_info();
     let TypeLongId::Concrete(ConcreteTypeId::Struct(word)) = info.u256.long(db) else {
         return None;
@@ -145,6 +156,13 @@ fn wrapper<'db>(db: &'db dyn Database, f: FunctionId<'db>, kind: Kind) -> Option
     {
         return None;
     }
+    Some(())
+}
+
+/// Preserve the installed corelib's exact expect specialization and
+/// message. Fail closed when the wrapper no longer has this shape.
+fn wrapper<'db>(db: &'db dyn Database, f: FunctionId<'db>, kind: Kind) -> Option<Wrapper<'db>> {
+    word_layout(db)?;
     let body = db.lowered_body(f.body(db).ok()??, LoweringStage::PreOptimizations).ok()?;
     if body.blocks.len() != 4 {
         return None;
@@ -597,9 +615,15 @@ impl<'db> Emitter<'db, '_> {
 pub(crate) fn fold<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>) {
     let target = Target::get(db);
     if db.optimizations().skip_const_folding()
-        || lowered.blocks.len() < 5
+        || lowered.blocks.len() < 3
         || !(target.field_sum || (target.upcast && target.bounded_add))
     {
+        return;
+    }
+    if target.prefers_word_product() {
+        products::fold(db, lowered);
+    }
+    if lowered.blocks.len() < 5 {
         return;
     }
     let starts = lowered
