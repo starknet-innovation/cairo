@@ -3,6 +3,7 @@ pub use arithmetic::affine::affine_candidate;
 pub(crate) use arithmetic::returns::narrowed_body;
 mod array_facts;
 pub(super) mod arrays;
+pub(super) mod cast_chains;
 pub(super) mod casts;
 pub(super) mod cursor;
 pub(super) mod deferred;

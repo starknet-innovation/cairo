@@ -71,6 +71,8 @@ pub enum OptimizationPhase<'db> {
     FoldUnitSlices,
     /// Fuse a discarded emptiness probe and a subsequent pop of the same input.
     FoldGuardedPops,
+    /// Replace a nested validation chain by its narrowest verified result.
+    FuseCastChains,
     OptimizeRemappings,
     Reboxing,
     ReorderStatements,
@@ -188,6 +190,9 @@ impl<'db> ApplyOptimization<'db> for OptimizationPhase<'db> {
             }
             OptimizationPhase::EarlyUnsafePanic => early_unsafe_panic(db, lowered),
             OptimizationPhase::DedupBlocks => dedup_blocks(lowered),
+            OptimizationPhase::FuseCastChains => {
+                super::const_folding::cast_chains::fold(db, lowered)
+            }
             OptimizationPhase::FoldGuardedPops => {
                 super::const_folding::guarded_pops::fold(db, lowered)
             }
@@ -366,6 +371,7 @@ pub fn final_optimization_strategy<'db>(db: &'db dyn Database) -> OptimizationSt
                 OptimizationPhase::FuseWindowReads,
                 OptimizationPhase::FoldUnitSlices,
                 OptimizationPhase::FoldGuardedPops,
+                OptimizationPhase::FuseCastChains,
                 OptimizationPhase::GasRedeposit,
                 OptimizationPhase::EarlyUnsafePanic,
                 // Apply `TrimUnreachable` here to remove unreachable `redeposit_gas` and

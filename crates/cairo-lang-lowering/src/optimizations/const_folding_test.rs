@@ -178,6 +178,29 @@ fn test_windows(
     _args: &OrderedHashMap<String, String>,
 ) -> TestRunnerResult {
     use OptimizationPhase::*;
+    run_late_test(inputs, &[FuseWindowReads, FoldUnitSlices, FoldGuardedPops, Validate])
+}
+
+cairo_lang_test_utils::test_file_test!(
+    cast_chains,
+    "src/optimizations/test_data",
+    { cast_chains: "cast_chains", },
+    test_cast_chains
+);
+
+fn test_cast_chains(
+    inputs: &OrderedHashMap<String, String>,
+    _args: &OrderedHashMap<String, String>,
+) -> TestRunnerResult {
+    use OptimizationPhase::*;
+    run_late_test(inputs, &[FuseCastChains, Validate])
+}
+
+fn run_late_test(
+    inputs: &OrderedHashMap<String, String>,
+    phases: &[OptimizationPhase<'_>],
+) -> TestRunnerResult {
+    use OptimizationPhase::*;
 
     use crate::db::init_lowering_group;
     use crate::optimizations::OptimizationTarget;
@@ -194,7 +217,7 @@ fn test_windows(
         inputs,
         LoweringStage::PostBaseline,
         &[TrimUnusedParams, PackLanes, ReorderStatements],
-        &[FuseWindowReads, FoldUnitSlices, FoldGuardedPops, Validate],
+        phases,
     )
 }
 
