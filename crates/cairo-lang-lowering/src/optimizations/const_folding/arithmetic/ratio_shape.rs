@@ -224,3 +224,44 @@ pub(super) fn rounding<'db>(db: &'db dyn Database, f: FunctionId<'db>) -> Option
     returns(db, &body, next, tail, result(cast, &[q])?)?;
     Some(round_up)
 }
+
+/// Exact failure packet of the installed DivImpl. The caller has
+/// already checked the complete floor-division shape. Require its
+/// inner divisor conversion and literal passed to Option::expect.
+pub(super) fn zero_message<'db>(
+    db: &'db dyn Database,
+    f: FunctionId<'db>,
+) -> Option<cairo_lang_semantic::items::constant::ConstValueId<'db>> {
+    let helper = body(db, f)?;
+    let [_, _, Statement::Call(div)] = helper.blocks[BlockId::root()].statements.as_slice() else {
+        return None;
+    };
+    core_method(db, div.function, "DivImpl", "div")?;
+    let division = body(db, div.function)?;
+    let [_, denominator] = division.parameters.as_slice() else { return None };
+    let [Statement::Call(convert), Statement::Const(code), Statement::Call(expect)] =
+        division.blocks[BlockId::root()].statements.as_slice()
+    else {
+        return None;
+    };
+    core_method(db, convert.function, "U256TryIntoNonZero", "try_into")?;
+    let input = result(convert, &[*denominator])?;
+    result(expect, &[input, code.output])?;
+    if code.boxed || division.variables[code.output].ty != db.core_info().felt252 {
+        return None;
+    }
+    let FunctionLongId::Semantic(id) = expect.function.long(db) else { return None };
+    let concrete = id.get_concrete(db);
+    let GenericFunctionId::Impl(ImplGenericFunctionId { impl_id, function }) =
+        concrete.generic_function
+    else {
+        return None;
+    };
+    let ImplLongId::Concrete(imp) = impl_id.long(db) else { return None };
+    let option = corelib::get_submodule(db, db.core_module(), SmolStrId::from(db, "option"))?;
+    let expected =
+        db.module_item_by_name(option, SmolStrId::from(db, "OptionTraitImpl")).ok()??;
+    (expected == ModuleItemId::Impl(imp.impl_def_id(db))
+        && function.name(db) == SmolStrId::from(db, "expect"))
+    .then_some(code.value)
+}

@@ -278,7 +278,9 @@ fn field_sum<'db>(
 
 /// Both single-word and multiword sums project through the existing
 /// Narrow(u128) and Wide(high, low) branches of this corelib extern.
-pub(super) fn split<'db>(db: &'db dyn Database) -> (FunctionId<'db>, [MatchArmSelector<'db>; 2]) {
+pub(in super::super) fn split<'db>(
+    db: &'db dyn Database,
+) -> (FunctionId<'db>, [MatchArmSelector<'db>; 2]) {
     let integer = ModuleHelper::core(db).submodule("integer");
     let function = integer.function_id("u128s_from_felt252", vec![]).lowered(db);
     let selectors = ["Narrow", "Wide"].map(|variant| {
