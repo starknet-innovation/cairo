@@ -160,9 +160,9 @@ impl<'db> Emitter<'db, '_> {
         result
     }
 
-    /// The upper bound is 192 bits. A canonical felt split directly
-    /// classifies the Option<u128> result, even if both limbs are live.
-    fn narrow(&mut self, term: Term<'db>, plan: &Plan<'db>) {
+    /// A canonical felt split distinguishes values below 2^128.
+    /// Keep emitting from the small branch and return the error edge.
+    fn split(&mut self, term: Term<'db>) -> (VarUsage<'db>, BlockId) {
         let core = self.db.core_info();
         let value = self.extend(term, core.felt252);
         let (function, [small, large]) = word_split(self.db);
@@ -182,9 +182,70 @@ impl<'db> Emitter<'db, '_> {
             ],
         );
         self.block = ok;
+        (result, overflow)
+    }
+
+    fn narrow(&mut self, term: Term<'db>, plan: &Plan<'db>) {
+        let (result, overflow) = self.split(term);
         self.finish(Some(result), plan);
         self.block = overflow;
         self.finish(None, plan);
+    }
+
+    /// Form an exact 256-bit product as a*K + b without ever materializing
+    /// that integer in the field. K = 2^64, x = hi*K + lo, lo*y = c*K + b.
+    /// Both partial products and a = hi*y + c are below 2^192.
+    pub(super) fn digits(
+        &mut self,
+        plan: &Plan<'db>,
+        input: &Input<'db>,
+        x: Term<'db>,
+        y: Term<'db>,
+    ) -> Option<()> {
+        let d = self.nonzero(input);
+        let (hi, lo) = self.divide(x, RADIX)?;
+        let low = self.binary(Operation::Mul, lo, y.clone())?;
+        let (c, b) = self.divide(low, RADIX)?;
+        let upper = self.binary(Operation::Mul, hi, y)?;
+        let a = self.binary(Operation::Add, upper, c)?;
+        let [small, large] = self.partition(d)?;
+
+        // If d < K and a >= 2^128 then even a*K/d overflows.
+        // Otherwise both division witnesses have 128-bit numerators.
+        self.block = small.block;
+        let (value, overflow) = self.split(a.clone());
+        let short = Term { value, lo: 0.into(), hi: u128::MAX.into() };
+        self.assemble(plan, short, b.clone(), small, 1, RADIX - 1)?;
+        self.block = overflow;
+        self.finish(None, plan);
+
+        // If d >= K, both divisions have a 128-bit quotient even
+        // for a 192-bit numerator. Check the final combined result.
+        self.block = large.block;
+        self.assemble(plan, a, b, large, RADIX, u128::MAX)
+    }
+
+    /// For a = q*d + r, floor((a*K+b)/d) = q*K + floor((r*K+b)/d).
+    /// Both sides admit exact Sierra bounds, including the second
+    /// numerator where r is bounded by the branch's divisor interval.
+    fn assemble(
+        &mut self,
+        plan: &Plan<'db>,
+        a: Term<'db>,
+        b: Term<'db>,
+        d: Side<'db>,
+        min: u128,
+        max: u128,
+    ) -> Option<()> {
+        let (q, r) = self.quotient(a, d.inner, d.value, min, max)?;
+        let k = self.constant(RADIX, false);
+        let left = self.binary(Operation::Mul, r, k.clone())?;
+        let tail = self.binary(Operation::Add, left, b)?;
+        let (low, _) = self.quotient(tail, d.inner, d.value, min, max)?;
+        let high = self.binary(Operation::Mul, q, k)?;
+        let result = self.binary(Operation::Add, high, low)?;
+        self.narrow(result, plan);
+        Some(())
     }
 
     pub(super) fn weighted(

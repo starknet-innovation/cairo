@@ -439,7 +439,7 @@ End:
 
 //! > ==========================================================================
 
-//! > Do not narrow a full-width product.
+//! > Split an arbitrary full-width product into bounded digits.
 
 //! > test_runner_name
 test_multiword
@@ -485,6 +485,297 @@ End:
 Parameters: v0: core::integer::u128, v1: core::integer::u128, v2: core::integer::u128
 blk0 (root):
 Statements:
+End:
+  Match(match core::integer::u128_is_zero(v2) {
+    IsZeroResult::Zero => blk1,
+    IsZeroResult::NonZero(v3) => blk2,
+  })
+
+blk1:
+Statements:
+  (v4: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<5420154128225384396790819266608>()
+  (v5: core::panics::PanicResult::<(core::option::Option::<core::integer::u128>,)>) <- PanicResult::Err(v4)
+End:
+  Return(v5)
+
+blk2:
+Statements:
+  (v6: core::zeroable::NonZero::<core::internal::bounded_int::BoundedInt::<18446744073709551616, 18446744073709551616>>) <- NonZero(18446744073709551616)
+  (v7: core::internal::bounded_int::BoundedInt::<0, 18446744073709551615>, v8: core::internal::bounded_int::BoundedInt::<0, 18446744073709551615>) <- core::internal::bounded_int::bounded_int_div_rem::<core::integer::u128, core::internal::bounded_int::BoundedInt::<18446744073709551616, 18446744073709551616>, Generated core::internal::bounded_int::DivRemHelper::<core::integer::u128, core::internal::bounded_int::BoundedInt::<18446744073709551616, 18446744073709551616>>>(v0, v6)
+  (v9: core::internal::bounded_int::BoundedInt::<0, 6277101735386680763495507056286727952620534092958556749825>) <- core::internal::bounded_int::bounded_int_mul::<core::internal::bounded_int::BoundedInt::<0, 18446744073709551615>, core::integer::u128, Generated core::internal::bounded_int::MulHelper::<core::internal::bounded_int::BoundedInt::<0, 18446744073709551615>, core::integer::u128>>(v8, v1)
+  (v10: core::zeroable::NonZero::<core::internal::bounded_int::BoundedInt::<18446744073709551616, 18446744073709551616>>) <- NonZero(18446744073709551616)
+  (v11: core::internal::bounded_int::BoundedInt::<0, 340282366920938463444927863358058659839>, v12: core::internal::bounded_int::BoundedInt::<0, 18446744073709551615>) <- core::internal::bounded_int::bounded_int_div_rem::<core::internal::bounded_int::BoundedInt::<0, 6277101735386680763495507056286727952620534092958556749825>, core::internal::bounded_int::BoundedInt::<18446744073709551616, 18446744073709551616>, Generated core::internal::bounded_int::DivRemHelper::<core::internal::bounded_int::BoundedInt::<0, 6277101735386680763495507056286727952620534092958556749825>, core::internal::bounded_int::BoundedInt::<18446744073709551616, 18446744073709551616>>>(v9, v10)
+  (v13: core::internal::bounded_int::BoundedInt::<0, 6277101735386680763495507056286727952620534092958556749825>) <- core::internal::bounded_int::bounded_int_mul::<core::internal::bounded_int::BoundedInt::<0, 18446744073709551615>, core::integer::u128, Generated core::internal::bounded_int::MulHelper::<core::internal::bounded_int::BoundedInt::<0, 18446744073709551615>, core::integer::u128>>(v7, v1)
+  (v14: core::internal::bounded_int::BoundedInt::<0, 6277101735386680763835789423207666416065461956316615409664>) <- core::internal::bounded_int::bounded_int_add::<core::internal::bounded_int::BoundedInt::<0, 6277101735386680763495507056286727952620534092958556749825>, core::internal::bounded_int::BoundedInt::<0, 340282366920938463444927863358058659839>, Generated core::internal::bounded_int::AddHelper::<core::internal::bounded_int::BoundedInt::<0, 6277101735386680763495507056286727952620534092958556749825>, core::internal::bounded_int::BoundedInt::<0, 340282366920938463444927863358058659839>>>(v13, v11)
+End:
+  Match(match core::internal::bounded_int::bounded_int_constrain::<core::zeroable::NonZero::<core::integer::u128>, 18446744073709551616, Generated core::internal::bounded_int::ConstrainHelper::<core::zeroable::NonZero::<core::integer::u128>, 18446744073709551616>>(v3) {
+    Result::Ok(v15) => blk3,
+    Result::Err(v16) => blk8,
+  })
+
+blk3:
+Statements:
+  (v17: core::felt252) <- core::internal::bounded_int::upcast::<core::internal::bounded_int::BoundedInt::<0, 6277101735386680763835789423207666416065461956316615409664>, core::felt252>(v14)
+End:
+  Match(match core::integer::u128s_from_felt252(v17) {
+    U128sFromFelt252Result::Narrow(v18) => blk4,
+    U128sFromFelt252Result::Wide(v19, v20) => blk7,
+  })
+
+blk4:
+Statements:
+  (v21: core::internal::bounded_int::BoundedInt::<0, 340282366920938463463374607431768211455>, v22: core::internal::bounded_int::BoundedInt::<0, 18446744073709551614>) <- core::internal::bounded_int::bounded_int_div_rem::<core::integer::u128, core::internal::bounded_int::BoundedInt::<0, 18446744073709551615>, Generated core::internal::bounded_int::DivRemHelper::<core::integer::u128, core::internal::bounded_int::BoundedInt::<0, 18446744073709551615>>>(v18, v15)
+  (v23: core::internal::bounded_int::BoundedInt::<18446744073709551616, 18446744073709551616>) <- 18446744073709551616
+  (v24: core::internal::bounded_int::BoundedInt::<0, 340282366920938463426481119284349108224>) <- core::internal::bounded_int::bounded_int_mul::<core::internal::bounded_int::BoundedInt::<0, 18446744073709551614>, core::internal::bounded_int::BoundedInt::<18446744073709551616, 18446744073709551616>, Generated core::internal::bounded_int::MulHelper::<core::internal::bounded_int::BoundedInt::<0, 18446744073709551614>, core::internal::bounded_int::BoundedInt::<18446744073709551616, 18446744073709551616>>>(v22, v23)
+  (v25: core::internal::bounded_int::BoundedInt::<0, 340282366920938463444927863358058659839>) <- core::internal::bounded_int::bounded_int_add::<core::internal::bounded_int::BoundedInt::<0, 340282366920938463426481119284349108224>, core::internal::bounded_int::BoundedInt::<0, 18446744073709551615>, Generated core::internal::bounded_int::AddHelper::<core::internal::bounded_int::BoundedInt::<0, 340282366920938463426481119284349108224>, core::internal::bounded_int::BoundedInt::<0, 18446744073709551615>>>(v24, v12)
+  (v26: core::internal::bounded_int::BoundedInt::<0, 340282366920938463444927863358058659839>, v27: core::internal::bounded_int::BoundedInt::<0, 18446744073709551614>) <- core::internal::bounded_int::bounded_int_div_rem::<core::internal::bounded_int::BoundedInt::<0, 340282366920938463444927863358058659839>, core::internal::bounded_int::BoundedInt::<0, 18446744073709551615>, Generated core::internal::bounded_int::DivRemHelper::<core::internal::bounded_int::BoundedInt::<0, 340282366920938463444927863358058659839>, core::internal::bounded_int::BoundedInt::<0, 18446744073709551615>>>(v25, v15)
+  (v28: core::internal::bounded_int::BoundedInt::<0, 6277101735386680763835789423207666416083908700390324961280>) <- core::internal::bounded_int::bounded_int_mul::<core::internal::bounded_int::BoundedInt::<0, 340282366920938463463374607431768211455>, core::internal::bounded_int::BoundedInt::<18446744073709551616, 18446744073709551616>, Generated core::internal::bounded_int::MulHelper::<core::internal::bounded_int::BoundedInt::<0, 340282366920938463463374607431768211455>, core::internal::bounded_int::BoundedInt::<18446744073709551616, 18446744073709551616>>>(v21, v23)
+  (v29: core::internal::bounded_int::BoundedInt::<0, 6277101735386680764176071790128604879528836563748383621119>) <- core::internal::bounded_int::bounded_int_add::<core::internal::bounded_int::BoundedInt::<0, 6277101735386680763835789423207666416083908700390324961280>, core::internal::bounded_int::BoundedInt::<0, 340282366920938463444927863358058659839>, Generated core::internal::bounded_int::AddHelper::<core::internal::bounded_int::BoundedInt::<0, 6277101735386680763835789423207666416083908700390324961280>, core::internal::bounded_int::BoundedInt::<0, 340282366920938463444927863358058659839>>>(v28, v26)
+  (v30: core::felt252) <- core::internal::bounded_int::upcast::<core::internal::bounded_int::BoundedInt::<0, 6277101735386680764176071790128604879528836563748383621119>, core::felt252>(v29)
+End:
+  Match(match core::integer::u128s_from_felt252(v30) {
+    U128sFromFelt252Result::Narrow(v31) => blk5,
+    U128sFromFelt252Result::Wide(v32, v33) => blk6,
+  })
+
+blk5:
+Statements:
+  (v34: core::option::Option::<core::integer::u128>) <- Option::Some(v31)
+End:
+  Goto(blk11, {v34 -> v35})
+
+blk6:
+Statements:
+  (v36: ()) <- struct_construct()
+  (v37: core::option::Option::<core::integer::u128>) <- Option::None(v36)
+End:
+  Goto(blk11, {v37 -> v35})
+
+blk7:
+Statements:
+  (v38: ()) <- struct_construct()
+  (v39: core::option::Option::<core::integer::u128>) <- Option::None(v38)
+End:
+  Goto(blk11, {v39 -> v35})
+
+blk8:
+Statements:
+  (v40: core::internal::bounded_int::BoundedInt::<0, 340282366920938463463374607431768211454>, v41: core::internal::bounded_int::BoundedInt::<0, 340282366920938463463374607431768211454>) <- core::internal::bounded_int::bounded_int_div_rem::<core::internal::bounded_int::BoundedInt::<0, 6277101735386680763835789423207666416065461956316615409664>, core::internal::bounded_int::BoundedInt::<18446744073709551616, 340282366920938463463374607431768211455>, Generated core::internal::bounded_int::DivRemHelper::<core::internal::bounded_int::BoundedInt::<0, 6277101735386680763835789423207666416065461956316615409664>, core::internal::bounded_int::BoundedInt::<18446744073709551616, 340282366920938463463374607431768211455>>>(v14, v16)
+  (v42: core::internal::bounded_int::BoundedInt::<18446744073709551616, 18446744073709551616>) <- 18446744073709551616
+  (v43: core::internal::bounded_int::BoundedInt::<0, 6277101735386680763835789423207666416065461956316615409664>) <- core::internal::bounded_int::bounded_int_mul::<core::internal::bounded_int::BoundedInt::<0, 340282366920938463463374607431768211454>, core::internal::bounded_int::BoundedInt::<18446744073709551616, 18446744073709551616>, Generated core::internal::bounded_int::MulHelper::<core::internal::bounded_int::BoundedInt::<0, 340282366920938463463374607431768211454>, core::internal::bounded_int::BoundedInt::<18446744073709551616, 18446744073709551616>>>(v41, v42)
+  (v44: core::internal::bounded_int::BoundedInt::<0, 6277101735386680763835789423207666416083908700390324961279>) <- core::internal::bounded_int::bounded_int_add::<core::internal::bounded_int::BoundedInt::<0, 6277101735386680763835789423207666416065461956316615409664>, core::internal::bounded_int::BoundedInt::<0, 18446744073709551615>, Generated core::internal::bounded_int::AddHelper::<core::internal::bounded_int::BoundedInt::<0, 6277101735386680763835789423207666416065461956316615409664>, core::internal::bounded_int::BoundedInt::<0, 18446744073709551615>>>(v43, v12)
+  (v45: core::internal::bounded_int::BoundedInt::<0, 340282366920938463463374607431768211454>, v46: core::internal::bounded_int::BoundedInt::<0, 340282366920938463463374607431768211454>) <- core::internal::bounded_int::bounded_int_div_rem::<core::internal::bounded_int::BoundedInt::<0, 6277101735386680763835789423207666416083908700390324961279>, core::internal::bounded_int::BoundedInt::<18446744073709551616, 340282366920938463463374607431768211455>, Generated core::internal::bounded_int::DivRemHelper::<core::internal::bounded_int::BoundedInt::<0, 6277101735386680763835789423207666416083908700390324961279>, core::internal::bounded_int::BoundedInt::<18446744073709551616, 340282366920938463463374607431768211455>>>(v44, v16)
+  (v47: core::internal::bounded_int::BoundedInt::<0, 6277101735386680763835789423207666416065461956316615409664>) <- core::internal::bounded_int::bounded_int_mul::<core::internal::bounded_int::BoundedInt::<0, 340282366920938463463374607431768211454>, core::internal::bounded_int::BoundedInt::<18446744073709551616, 18446744073709551616>, Generated core::internal::bounded_int::MulHelper::<core::internal::bounded_int::BoundedInt::<0, 340282366920938463463374607431768211454>, core::internal::bounded_int::BoundedInt::<18446744073709551616, 18446744073709551616>>>(v40, v42)
+  (v48: core::internal::bounded_int::BoundedInt::<0, 6277101735386680764176071790128604879528836563748383621118>) <- core::internal::bounded_int::bounded_int_add::<core::internal::bounded_int::BoundedInt::<0, 6277101735386680763835789423207666416065461956316615409664>, core::internal::bounded_int::BoundedInt::<0, 340282366920938463463374607431768211454>, Generated core::internal::bounded_int::AddHelper::<core::internal::bounded_int::BoundedInt::<0, 6277101735386680763835789423207666416065461956316615409664>, core::internal::bounded_int::BoundedInt::<0, 340282366920938463463374607431768211454>>>(v47, v45)
+  (v49: core::felt252) <- core::internal::bounded_int::upcast::<core::internal::bounded_int::BoundedInt::<0, 6277101735386680764176071790128604879528836563748383621118>, core::felt252>(v48)
+End:
+  Match(match core::integer::u128s_from_felt252(v49) {
+    U128sFromFelt252Result::Narrow(v50) => blk9,
+    U128sFromFelt252Result::Wide(v51, v52) => blk10,
+  })
+
+blk9:
+Statements:
+  (v53: core::option::Option::<core::integer::u128>) <- Option::Some(v50)
+End:
+  Goto(blk11, {v53 -> v35})
+
+blk10:
+Statements:
+  (v54: ()) <- struct_construct()
+  (v55: core::option::Option::<core::integer::u128>) <- Option::None(v54)
+End:
+  Goto(blk11, {v55 -> v35})
+
+blk11:
+Statements:
+  (v56: (core::option::Option::<core::integer::u128>,)) <- struct_construct(v35)
+  (v57: core::panics::PanicResult::<(core::option::Option::<core::integer::u128>,)>) <- PanicResult::Ok(v56)
+End:
+  Return(v57)
+
+//! > lowering_diagnostics
+
+//! > ==========================================================================
+
+//! > Repeated input still undergoes a denominator check.
+
+//! > test_runner_name
+test_multiword
+
+//! > cairo_code
+use core::num::traits::WideMul;
+#[target_function]
+fn repeated(x: u128) -> Option<u128> {
+    (x.wide_mul(x) / x.into()).try_into()
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::integer::u128
+blk0 (root):
+Statements:
+  (v1: core::integer::u256) <- core::num::traits::ops::widemul::WideMulU128::wide_mul(v0, v0)
+  (v2: core::integer::u256) <- core::integer::U128IntoU256::into(v0)
+  (v3: core::panics::PanicResult::<(core::integer::u256,)>) <- core::integer::by_div_rem::DivImpl::<core::integer::u256, core::integer::U256DivRem, core::integer::U256TryIntoNonZero, core::integer::u256Drop>::div(v1, v2)
+End:
+  Match(match_enum(v3) {
+    PanicResult::Ok(v4) => blk1,
+    PanicResult::Err(v5) => blk2,
+  })
+
+blk1:
+Statements:
+  (v6: core::integer::u256) <- struct_destructure(v4)
+  (v7: core::option::Option::<core::integer::u128>) <- core::integer::U256TryIntoU128::try_into(v6)
+  (v8: (core::option::Option::<core::integer::u128>,)) <- struct_construct(v7)
+  (v9: core::panics::PanicResult::<(core::option::Option::<core::integer::u128>,)>) <- PanicResult::Ok(v8)
+End:
+  Return(v9)
+
+blk2:
+Statements:
+  (v10: core::panics::PanicResult::<(core::option::Option::<core::integer::u128>,)>) <- PanicResult::Err(v5)
+End:
+  Return(v10)
+
+//! > after
+Parameters: v0: core::integer::u128
+blk0 (root):
+Statements:
+End:
+  Match(match core::integer::u128_is_zero(v0) {
+    IsZeroResult::Zero => blk1,
+    IsZeroResult::NonZero(v1) => blk2,
+  })
+
+blk1:
+Statements:
+  (v2: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<5420154128225384396790819266608>()
+  (v3: core::panics::PanicResult::<(core::option::Option::<core::integer::u128>,)>) <- PanicResult::Err(v2)
+End:
+  Return(v3)
+
+blk2:
+Statements:
+  (v4: core::zeroable::NonZero::<core::internal::bounded_int::BoundedInt::<18446744073709551616, 18446744073709551616>>) <- NonZero(18446744073709551616)
+  (v5: core::internal::bounded_int::BoundedInt::<0, 18446744073709551615>, v6: core::internal::bounded_int::BoundedInt::<0, 18446744073709551615>) <- core::internal::bounded_int::bounded_int_div_rem::<core::integer::u128, core::internal::bounded_int::BoundedInt::<18446744073709551616, 18446744073709551616>, Generated core::internal::bounded_int::DivRemHelper::<core::integer::u128, core::internal::bounded_int::BoundedInt::<18446744073709551616, 18446744073709551616>>>(v0, v4)
+  (v7: core::internal::bounded_int::BoundedInt::<0, 6277101735386680763495507056286727952620534092958556749825>) <- core::internal::bounded_int::bounded_int_mul::<core::internal::bounded_int::BoundedInt::<0, 18446744073709551615>, core::integer::u128, Generated core::internal::bounded_int::MulHelper::<core::internal::bounded_int::BoundedInt::<0, 18446744073709551615>, core::integer::u128>>(v6, v0)
+  (v8: core::zeroable::NonZero::<core::internal::bounded_int::BoundedInt::<18446744073709551616, 18446744073709551616>>) <- NonZero(18446744073709551616)
+  (v9: core::internal::bounded_int::BoundedInt::<0, 340282366920938463444927863358058659839>, v10: core::internal::bounded_int::BoundedInt::<0, 18446744073709551615>) <- core::internal::bounded_int::bounded_int_div_rem::<core::internal::bounded_int::BoundedInt::<0, 6277101735386680763495507056286727952620534092958556749825>, core::internal::bounded_int::BoundedInt::<18446744073709551616, 18446744073709551616>, Generated core::internal::bounded_int::DivRemHelper::<core::internal::bounded_int::BoundedInt::<0, 6277101735386680763495507056286727952620534092958556749825>, core::internal::bounded_int::BoundedInt::<18446744073709551616, 18446744073709551616>>>(v7, v8)
+  (v11: core::internal::bounded_int::BoundedInt::<0, 6277101735386680763495507056286727952620534092958556749825>) <- core::internal::bounded_int::bounded_int_mul::<core::internal::bounded_int::BoundedInt::<0, 18446744073709551615>, core::integer::u128, Generated core::internal::bounded_int::MulHelper::<core::internal::bounded_int::BoundedInt::<0, 18446744073709551615>, core::integer::u128>>(v5, v0)
+  (v12: core::internal::bounded_int::BoundedInt::<0, 6277101735386680763835789423207666416065461956316615409664>) <- core::internal::bounded_int::bounded_int_add::<core::internal::bounded_int::BoundedInt::<0, 6277101735386680763495507056286727952620534092958556749825>, core::internal::bounded_int::BoundedInt::<0, 340282366920938463444927863358058659839>, Generated core::internal::bounded_int::AddHelper::<core::internal::bounded_int::BoundedInt::<0, 6277101735386680763495507056286727952620534092958556749825>, core::internal::bounded_int::BoundedInt::<0, 340282366920938463444927863358058659839>>>(v11, v9)
+End:
+  Match(match core::internal::bounded_int::bounded_int_constrain::<core::zeroable::NonZero::<core::integer::u128>, 18446744073709551616, Generated core::internal::bounded_int::ConstrainHelper::<core::zeroable::NonZero::<core::integer::u128>, 18446744073709551616>>(v1) {
+    Result::Ok(v13) => blk3,
+    Result::Err(v14) => blk8,
+  })
+
+blk3:
+Statements:
+  (v15: core::felt252) <- core::internal::bounded_int::upcast::<core::internal::bounded_int::BoundedInt::<0, 6277101735386680763835789423207666416065461956316615409664>, core::felt252>(v12)
+End:
+  Match(match core::integer::u128s_from_felt252(v15) {
+    U128sFromFelt252Result::Narrow(v16) => blk4,
+    U128sFromFelt252Result::Wide(v17, v18) => blk7,
+  })
+
+blk4:
+Statements:
+  (v19: core::internal::bounded_int::BoundedInt::<0, 340282366920938463463374607431768211455>, v20: core::internal::bounded_int::BoundedInt::<0, 18446744073709551614>) <- core::internal::bounded_int::bounded_int_div_rem::<core::integer::u128, core::internal::bounded_int::BoundedInt::<0, 18446744073709551615>, Generated core::internal::bounded_int::DivRemHelper::<core::integer::u128, core::internal::bounded_int::BoundedInt::<0, 18446744073709551615>>>(v16, v13)
+  (v21: core::internal::bounded_int::BoundedInt::<18446744073709551616, 18446744073709551616>) <- 18446744073709551616
+  (v22: core::internal::bounded_int::BoundedInt::<0, 340282366920938463426481119284349108224>) <- core::internal::bounded_int::bounded_int_mul::<core::internal::bounded_int::BoundedInt::<0, 18446744073709551614>, core::internal::bounded_int::BoundedInt::<18446744073709551616, 18446744073709551616>, Generated core::internal::bounded_int::MulHelper::<core::internal::bounded_int::BoundedInt::<0, 18446744073709551614>, core::internal::bounded_int::BoundedInt::<18446744073709551616, 18446744073709551616>>>(v20, v21)
+  (v23: core::internal::bounded_int::BoundedInt::<0, 340282366920938463444927863358058659839>) <- core::internal::bounded_int::bounded_int_add::<core::internal::bounded_int::BoundedInt::<0, 340282366920938463426481119284349108224>, core::internal::bounded_int::BoundedInt::<0, 18446744073709551615>, Generated core::internal::bounded_int::AddHelper::<core::internal::bounded_int::BoundedInt::<0, 340282366920938463426481119284349108224>, core::internal::bounded_int::BoundedInt::<0, 18446744073709551615>>>(v22, v10)
+  (v24: core::internal::bounded_int::BoundedInt::<0, 340282366920938463444927863358058659839>, v25: core::internal::bounded_int::BoundedInt::<0, 18446744073709551614>) <- core::internal::bounded_int::bounded_int_div_rem::<core::internal::bounded_int::BoundedInt::<0, 340282366920938463444927863358058659839>, core::internal::bounded_int::BoundedInt::<0, 18446744073709551615>, Generated core::internal::bounded_int::DivRemHelper::<core::internal::bounded_int::BoundedInt::<0, 340282366920938463444927863358058659839>, core::internal::bounded_int::BoundedInt::<0, 18446744073709551615>>>(v23, v13)
+  (v26: core::internal::bounded_int::BoundedInt::<0, 6277101735386680763835789423207666416083908700390324961280>) <- core::internal::bounded_int::bounded_int_mul::<core::internal::bounded_int::BoundedInt::<0, 340282366920938463463374607431768211455>, core::internal::bounded_int::BoundedInt::<18446744073709551616, 18446744073709551616>, Generated core::internal::bounded_int::MulHelper::<core::internal::bounded_int::BoundedInt::<0, 340282366920938463463374607431768211455>, core::internal::bounded_int::BoundedInt::<18446744073709551616, 18446744073709551616>>>(v19, v21)
+  (v27: core::internal::bounded_int::BoundedInt::<0, 6277101735386680764176071790128604879528836563748383621119>) <- core::internal::bounded_int::bounded_int_add::<core::internal::bounded_int::BoundedInt::<0, 6277101735386680763835789423207666416083908700390324961280>, core::internal::bounded_int::BoundedInt::<0, 340282366920938463444927863358058659839>, Generated core::internal::bounded_int::AddHelper::<core::internal::bounded_int::BoundedInt::<0, 6277101735386680763835789423207666416083908700390324961280>, core::internal::bounded_int::BoundedInt::<0, 340282366920938463444927863358058659839>>>(v26, v24)
+  (v28: core::felt252) <- core::internal::bounded_int::upcast::<core::internal::bounded_int::BoundedInt::<0, 6277101735386680764176071790128604879528836563748383621119>, core::felt252>(v27)
+End:
+  Match(match core::integer::u128s_from_felt252(v28) {
+    U128sFromFelt252Result::Narrow(v29) => blk5,
+    U128sFromFelt252Result::Wide(v30, v31) => blk6,
+  })
+
+blk5:
+Statements:
+  (v32: core::option::Option::<core::integer::u128>) <- Option::Some(v29)
+End:
+  Goto(blk11, {v32 -> v33})
+
+blk6:
+Statements:
+  (v34: ()) <- struct_construct()
+  (v35: core::option::Option::<core::integer::u128>) <- Option::None(v34)
+End:
+  Goto(blk11, {v35 -> v33})
+
+blk7:
+Statements:
+  (v36: ()) <- struct_construct()
+  (v37: core::option::Option::<core::integer::u128>) <- Option::None(v36)
+End:
+  Goto(blk11, {v37 -> v33})
+
+blk8:
+Statements:
+  (v38: core::internal::bounded_int::BoundedInt::<0, 340282366920938463463374607431768211454>, v39: core::internal::bounded_int::BoundedInt::<0, 340282366920938463463374607431768211454>) <- core::internal::bounded_int::bounded_int_div_rem::<core::internal::bounded_int::BoundedInt::<0, 6277101735386680763835789423207666416065461956316615409664>, core::internal::bounded_int::BoundedInt::<18446744073709551616, 340282366920938463463374607431768211455>, Generated core::internal::bounded_int::DivRemHelper::<core::internal::bounded_int::BoundedInt::<0, 6277101735386680763835789423207666416065461956316615409664>, core::internal::bounded_int::BoundedInt::<18446744073709551616, 340282366920938463463374607431768211455>>>(v12, v14)
+  (v40: core::internal::bounded_int::BoundedInt::<18446744073709551616, 18446744073709551616>) <- 18446744073709551616
+  (v41: core::internal::bounded_int::BoundedInt::<0, 6277101735386680763835789423207666416065461956316615409664>) <- core::internal::bounded_int::bounded_int_mul::<core::internal::bounded_int::BoundedInt::<0, 340282366920938463463374607431768211454>, core::internal::bounded_int::BoundedInt::<18446744073709551616, 18446744073709551616>, Generated core::internal::bounded_int::MulHelper::<core::internal::bounded_int::BoundedInt::<0, 340282366920938463463374607431768211454>, core::internal::bounded_int::BoundedInt::<18446744073709551616, 18446744073709551616>>>(v39, v40)
+  (v42: core::internal::bounded_int::BoundedInt::<0, 6277101735386680763835789423207666416083908700390324961279>) <- core::internal::bounded_int::bounded_int_add::<core::internal::bounded_int::BoundedInt::<0, 6277101735386680763835789423207666416065461956316615409664>, core::internal::bounded_int::BoundedInt::<0, 18446744073709551615>, Generated core::internal::bounded_int::AddHelper::<core::internal::bounded_int::BoundedInt::<0, 6277101735386680763835789423207666416065461956316615409664>, core::internal::bounded_int::BoundedInt::<0, 18446744073709551615>>>(v41, v10)
+  (v43: core::internal::bounded_int::BoundedInt::<0, 340282366920938463463374607431768211454>, v44: core::internal::bounded_int::BoundedInt::<0, 340282366920938463463374607431768211454>) <- core::internal::bounded_int::bounded_int_div_rem::<core::internal::bounded_int::BoundedInt::<0, 6277101735386680763835789423207666416083908700390324961279>, core::internal::bounded_int::BoundedInt::<18446744073709551616, 340282366920938463463374607431768211455>, Generated core::internal::bounded_int::DivRemHelper::<core::internal::bounded_int::BoundedInt::<0, 6277101735386680763835789423207666416083908700390324961279>, core::internal::bounded_int::BoundedInt::<18446744073709551616, 340282366920938463463374607431768211455>>>(v42, v14)
+  (v45: core::internal::bounded_int::BoundedInt::<0, 6277101735386680763835789423207666416065461956316615409664>) <- core::internal::bounded_int::bounded_int_mul::<core::internal::bounded_int::BoundedInt::<0, 340282366920938463463374607431768211454>, core::internal::bounded_int::BoundedInt::<18446744073709551616, 18446744073709551616>, Generated core::internal::bounded_int::MulHelper::<core::internal::bounded_int::BoundedInt::<0, 340282366920938463463374607431768211454>, core::internal::bounded_int::BoundedInt::<18446744073709551616, 18446744073709551616>>>(v38, v40)
+  (v46: core::internal::bounded_int::BoundedInt::<0, 6277101735386680764176071790128604879528836563748383621118>) <- core::internal::bounded_int::bounded_int_add::<core::internal::bounded_int::BoundedInt::<0, 6277101735386680763835789423207666416065461956316615409664>, core::internal::bounded_int::BoundedInt::<0, 340282366920938463463374607431768211454>, Generated core::internal::bounded_int::AddHelper::<core::internal::bounded_int::BoundedInt::<0, 6277101735386680763835789423207666416065461956316615409664>, core::internal::bounded_int::BoundedInt::<0, 340282366920938463463374607431768211454>>>(v45, v43)
+  (v47: core::felt252) <- core::internal::bounded_int::upcast::<core::internal::bounded_int::BoundedInt::<0, 6277101735386680764176071790128604879528836563748383621118>, core::felt252>(v46)
+End:
+  Match(match core::integer::u128s_from_felt252(v47) {
+    U128sFromFelt252Result::Narrow(v48) => blk9,
+    U128sFromFelt252Result::Wide(v49, v50) => blk10,
+  })
+
+blk9:
+Statements:
+  (v51: core::option::Option::<core::integer::u128>) <- Option::Some(v48)
+End:
+  Goto(blk11, {v51 -> v33})
+
+blk10:
+Statements:
+  (v52: ()) <- struct_construct()
+  (v53: core::option::Option::<core::integer::u128>) <- Option::None(v52)
+End:
+  Goto(blk11, {v53 -> v33})
+
+blk11:
+Statements:
+  (v54: (core::option::Option::<core::integer::u128>,)) <- struct_construct(v33)
+  (v55: core::panics::PanicResult::<(core::option::Option::<core::integer::u128>,)>) <- PanicResult::Ok(v54)
+End:
+  Return(v55)
+
+//! > lowering_diagnostics
+
+//! > ==========================================================================
+
+//! > An observable high limb prevents eliminating the original product.
+
+//! > test_runner_name
+test_multiword
+
+//! > cairo_code
+use core::num::traits::WideMul;
+#[target_function]
+fn retained_product(x: u128, y: u128, d: u128) -> (Option<u128>, u128) {
+    let product = x.wide_mul(y);
+    ((product / d.into()).try_into(), product.high)
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::integer::u128, v1: core::integer::u128, v2: core::integer::u128
+blk0 (root):
+Statements:
   (v3: core::integer::u256) <- core::num::traits::ops::widemul::WideMulU128::wide_mul(v0, v1)
   (v4: core::integer::u256) <- core::integer::U128IntoU256::into(v2)
   (v5: core::panics::PanicResult::<(core::integer::u256,)>) <- core::integer::by_div_rem::DivImpl::<core::integer::u256, core::integer::U256DivRem, core::integer::U256TryIntoNonZero, core::integer::u256Drop>::div(v3, v4)
@@ -498,15 +789,121 @@ blk1:
 Statements:
   (v8: core::integer::u256) <- struct_destructure(v6)
   (v9: core::option::Option::<core::integer::u128>) <- core::integer::U256TryIntoU128::try_into(v8)
-  (v10: (core::option::Option::<core::integer::u128>,)) <- struct_construct(v9)
-  (v11: core::panics::PanicResult::<(core::option::Option::<core::integer::u128>,)>) <- PanicResult::Ok(v10)
+  (v10: core::integer::u128, v11: core::integer::u128) <- struct_destructure(v3)
+  (v12: (core::option::Option::<core::integer::u128>, core::integer::u128)) <- struct_construct(v9, v11)
+  (v13: ((core::option::Option::<core::integer::u128>, core::integer::u128),)) <- struct_construct(v12)
+  (v14: core::panics::PanicResult::<((core::option::Option::<core::integer::u128>, core::integer::u128),)>) <- PanicResult::Ok(v13)
 End:
-  Return(v11)
+  Return(v14)
 
 blk2:
 Statements:
-  (v12: core::panics::PanicResult::<(core::option::Option::<core::integer::u128>,)>) <- PanicResult::Err(v7)
+  (v15: core::panics::PanicResult::<((core::option::Option::<core::integer::u128>, core::integer::u128),)>) <- PanicResult::Err(v7)
 End:
-  Return(v12)
+  Return(v15)
+
+//! > after
+Parameters: v0: core::integer::u128, v1: core::integer::u128, v2: core::integer::u128
+blk0 (root):
+Statements:
+  (v3: core::integer::u256) <- core::num::traits::ops::widemul::WideMulU128::wide_mul(v0, v1)
+  (v4: core::integer::u256) <- core::integer::U128IntoU256::into(v2)
+  (v5: core::panics::PanicResult::<(core::integer::u256,)>) <- core::integer::by_div_rem::DivImpl::<core::integer::u256, core::integer::U256DivRem, core::integer::U256TryIntoNonZero, core::integer::u256Drop>::div(v3, v4)
+End:
+  Match(match_enum(v5) {
+    PanicResult::Ok(v6) => blk1,
+    PanicResult::Err(v7) => blk2,
+  })
+
+blk1:
+Statements:
+  (v8: core::integer::u256) <- struct_destructure(v6)
+  (v9: core::option::Option::<core::integer::u128>) <- core::integer::U256TryIntoU128::try_into(v8)
+  (v10: core::integer::u128, v11: core::integer::u128) <- struct_destructure(v3)
+  (v12: (core::option::Option::<core::integer::u128>, core::integer::u128)) <- struct_construct(v9, v11)
+  (v13: ((core::option::Option::<core::integer::u128>, core::integer::u128),)) <- struct_construct(v12)
+  (v14: core::panics::PanicResult::<((core::option::Option::<core::integer::u128>, core::integer::u128),)>) <- PanicResult::Ok(v13)
+End:
+  Return(v14)
+
+blk2:
+Statements:
+  (v15: core::panics::PanicResult::<((core::option::Option::<core::integer::u128>, core::integer::u128),)>) <- PanicResult::Err(v7)
+End:
+  Return(v15)
+
+//! > lowering_diagnostics
+
+//! > ==========================================================================
+
+//! > Full factors do not match the constant quotient template.
+
+//! > test_runner_name
+test_multiword
+
+//! > cairo_code
+use core::num::traits::WideMul;
+#[target_function]
+fn literal(x: u128, y: u128) -> Option<u128> {
+    (x.wide_mul(y) / 10000).try_into()
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::integer::u128, v1: core::integer::u128
+blk0 (root):
+Statements:
+  (v2: core::integer::u256) <- core::num::traits::ops::widemul::WideMulU128::wide_mul(v0, v1)
+  (v3: core::integer::u256) <- { 10000: core::integer::u128, 0: core::integer::u128 }
+  (v4: core::panics::PanicResult::<(core::integer::u256,)>) <- core::integer::by_div_rem::DivImpl::<core::integer::u256, core::integer::U256DivRem, core::integer::U256TryIntoNonZero, core::integer::u256Drop>::div(v2, v3)
+End:
+  Match(match_enum(v4) {
+    PanicResult::Ok(v5) => blk1,
+    PanicResult::Err(v6) => blk2,
+  })
+
+blk1:
+Statements:
+  (v7: core::integer::u256) <- struct_destructure(v5)
+  (v8: core::option::Option::<core::integer::u128>) <- core::integer::U256TryIntoU128::try_into(v7)
+  (v9: (core::option::Option::<core::integer::u128>,)) <- struct_construct(v8)
+  (v10: core::panics::PanicResult::<(core::option::Option::<core::integer::u128>,)>) <- PanicResult::Ok(v9)
+End:
+  Return(v10)
+
+blk2:
+Statements:
+  (v11: core::panics::PanicResult::<(core::option::Option::<core::integer::u128>,)>) <- PanicResult::Err(v6)
+End:
+  Return(v11)
+
+//! > after
+Parameters: v0: core::integer::u128, v1: core::integer::u128
+blk0 (root):
+Statements:
+  (v2: core::integer::u256) <- core::num::traits::ops::widemul::WideMulU128::wide_mul(v0, v1)
+  (v3: core::integer::u256) <- { 10000: core::integer::u128, 0: core::integer::u128 }
+  (v4: core::panics::PanicResult::<(core::integer::u256,)>) <- core::integer::by_div_rem::DivImpl::<core::integer::u256, core::integer::U256DivRem, core::integer::U256TryIntoNonZero, core::integer::u256Drop>::div(v2, v3)
+End:
+  Match(match_enum(v4) {
+    PanicResult::Ok(v5) => blk1,
+    PanicResult::Err(v6) => blk2,
+  })
+
+blk1:
+Statements:
+  (v7: core::integer::u256) <- struct_destructure(v5)
+  (v8: core::option::Option::<core::integer::u128>) <- core::integer::U256TryIntoU128::try_into(v7)
+  (v9: (core::option::Option::<core::integer::u128>,)) <- struct_construct(v8)
+  (v10: core::panics::PanicResult::<(core::option::Option::<core::integer::u128>,)>) <- PanicResult::Ok(v9)
+End:
+  Return(v10)
+
+blk2:
+Statements:
+  (v11: core::panics::PanicResult::<(core::option::Option::<core::integer::u128>,)>) <- PanicResult::Err(v6)
+End:
+  Return(v11)
 
 //! > lowering_diagnostics
