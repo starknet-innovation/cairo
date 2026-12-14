@@ -14,6 +14,8 @@ use crate::optimizations::validate::validate;
 use crate::reorganize_blocks::reorganize_blocks;
 use crate::{BlockEnd, BlockId, Lowered, MatchInfo, VariableId};
 
+#[path = "order_coincident.rs"]
+mod coincident;
 #[path = "order_join.rs"]
 mod join;
 #[path = "order_tail.rs"]
@@ -248,6 +250,7 @@ pub(crate) fn fold<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>) {
             *lowered = proposed;
         }
     }
+    coincident::fold(db, lowered, lib);
 }
 
 #[cfg(test)]

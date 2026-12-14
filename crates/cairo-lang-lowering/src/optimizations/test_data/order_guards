@@ -356,28 +356,10 @@ End:
 Parameters: v0: core::integer::i64, v1: core::integer::i64
 blk0 (root):
 Statements:
+  (v2: ()) <- struct_construct()
+  (v3: core::bool) <- bool::True(v2)
 End:
-  Match(match core::integer::i64_diff(v0, v1) {
-    Result::Ok(v2) => blk1,
-    Result::Err(v3) => blk2,
-  })
-
-blk1:
-Statements:
-End:
-  Goto(blk3, {})
-
-blk2:
-Statements:
-End:
-  Goto(blk3, {})
-
-blk3:
-Statements:
-  (v4: ()) <- struct_construct()
-  (v5: core::bool) <- bool::True(v4)
-End:
-  Return(v5)
+  Return(v3)
 
 //! > ==========================================================================
 
@@ -939,7 +921,7 @@ Statements:
 End:
   Match(match core::integer::u64_overflowing_sub(v0, v1) {
     Result::Ok(v3) => blk1,
-    Result::Err(v4) => blk7,
+    Result::Err(v4) => blk4,
   })
 
 blk1:
@@ -947,49 +929,29 @@ Statements:
 End:
   Match(match core::integer::u64_overflowing_sub(v0, v2) {
     Result::Ok(v5) => blk2,
-    Result::Err(v6) => blk6,
+    Result::Err(v6) => blk3,
   })
 
 blk2:
 Statements:
+  (v7: ()) <- struct_construct()
+  (v8: core::bool) <- bool::True(v7)
 End:
-  Match(match core::integer::u64_overflowing_sub(v3, v5) {
-    Result::Ok(v7) => blk3,
-    Result::Err(v8) => blk4,
-  })
+  Return(v8)
 
 blk3:
 Statements:
   (v9: ()) <- struct_construct()
-  (v10: core::bool) <- bool::True(v9)
+  (v10: core::bool) <- bool::False(v9)
 End:
-  Goto(blk5, {v10 -> v11})
+  Return(v10)
 
 blk4:
 Statements:
-  (v12: ()) <- struct_construct()
-  (v13: core::bool) <- bool::True(v12)
+  (v11: ()) <- struct_construct()
+  (v12: core::bool) <- bool::False(v11)
 End:
-  Goto(blk5, {v13 -> v11})
-
-blk5:
-Statements:
-End:
-  Return(v11)
-
-blk6:
-Statements:
-  (v14: ()) <- struct_construct()
-  (v15: core::bool) <- bool::False(v14)
-End:
-  Return(v15)
-
-blk7:
-Statements:
-  (v16: ()) <- struct_construct()
-  (v17: core::bool) <- bool::False(v16)
-End:
-  Return(v17)
+  Return(v12)
 
 //! > ==========================================================================
 

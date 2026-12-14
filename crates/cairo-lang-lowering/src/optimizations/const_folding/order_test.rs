@@ -8,7 +8,7 @@ use crate::test_runner::run_lowering_phases_test;
 cairo_lang_test_utils::test_file_test!(
     order,
     "src/optimizations/test_data",
-    { order_guards: "order_guards" },
+    { order_guards: "order_guards", coincident: "order_coincident" },
     test_order
 );
 

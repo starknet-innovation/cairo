@@ -1,0 +1,400 @@
+//! > Keep both checked sums and remove the outer comparison after cancellation.
+
+//! > test_runner_name
+test_order
+
+//! > cairo_code
+#[target_function]
+fn checked(a: i128, b: i128, c: i128) -> (i128, i128) {
+    let x = a + c;
+    let y = c + b;
+    if x < y && a >= b {
+        panic_with_felt252('bad');
+    }
+    (x, y)
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::integer::i128, v1: core::integer::i128, v2: core::integer::i128
+blk0 (root):
+Statements:
+End:
+  Match(match core::integer::i128_overflowing_add_impl(v0, v2) {
+    SignedIntegerResult::InRange(v3) => blk1,
+    SignedIntegerResult::Underflow(v4) => blk9,
+    SignedIntegerResult::Overflow(v5) => blk10,
+  })
+
+blk1:
+Statements:
+  (v6: core::panics::PanicResult::<(core::integer::i128,)>) <- core::integer::I128Add::add(v2, v1)
+End:
+  Match(match_enum(v6) {
+    PanicResult::Ok(v7) => blk2,
+    PanicResult::Err(v8) => blk8,
+  })
+
+blk2:
+Statements:
+  (v9: core::integer::i128) <- struct_destructure(v7)
+  (v10: core::bool) <- core::integer::I128PartialOrd::lt(v3, v9)
+End:
+  Match(match_enum(v10) {
+    bool::False(v11) => blk3,
+    bool::True(v12) => blk4,
+  })
+
+blk3:
+Statements:
+End:
+  Goto(blk6, {})
+
+blk4:
+Statements:
+  (v13: core::bool) <- core::integer::I128PartialOrd::ge(v0, v1)
+End:
+  Match(match_enum(v13) {
+    bool::False(v14) => blk5,
+    bool::True(v15) => blk7,
+  })
+
+blk5:
+Statements:
+End:
+  Goto(blk6, {})
+
+blk6:
+Statements:
+  (v16: (core::integer::i128, core::integer::i128)) <- struct_construct(v3, v9)
+  (v17: ((core::integer::i128, core::integer::i128),)) <- struct_construct(v16)
+  (v18: core::panics::PanicResult::<((core::integer::i128, core::integer::i128),)>) <- PanicResult::Ok(v17)
+End:
+  Return(v18)
+
+blk7:
+Statements:
+  (v19: core::felt252) <- 6447460
+  (v20: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_felt252(v19)
+  (v21: core::panics::PanicResult::<((core::integer::i128, core::integer::i128),)>) <- PanicResult::Err(v20)
+End:
+  Return(v21)
+
+blk8:
+Statements:
+  (v22: core::panics::PanicResult::<((core::integer::i128, core::integer::i128),)>) <- PanicResult::Err(v8)
+End:
+  Return(v22)
+
+blk9:
+Statements:
+  (v23: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<9163530612916910320006255273874725024853879>()
+End:
+  Goto(blk11, {v23 -> v24})
+
+blk10:
+Statements:
+  (v25: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<35795041456706680937524004570963876015991>()
+End:
+  Goto(blk11, {v25 -> v24})
+
+blk11:
+Statements:
+  (v26: core::panics::PanicResult::<((core::integer::i128, core::integer::i128),)>) <- PanicResult::Err(v24)
+End:
+  Return(v26)
+
+//! > after
+Parameters: v0: core::integer::i128, v1: core::integer::i128, v2: core::integer::i128
+blk0 (root):
+Statements:
+End:
+  Match(match core::integer::i128_overflowing_add_impl(v0, v2) {
+    SignedIntegerResult::InRange(v3) => blk1,
+    SignedIntegerResult::Underflow(v4) => blk9,
+    SignedIntegerResult::Overflow(v5) => blk10,
+  })
+
+blk1:
+Statements:
+  (v6: core::panics::PanicResult::<(core::integer::i128,)>) <- core::integer::I128Add::add(v2, v1)
+End:
+  Match(match_enum(v6) {
+    PanicResult::Ok(v7) => blk2,
+    PanicResult::Err(v8) => blk8,
+  })
+
+blk2:
+Statements:
+  (v9: core::integer::i128) <- struct_destructure(v7)
+  (v10: core::bool) <- core::integer::I128PartialOrd::lt(v3, v9)
+End:
+  Match(match_enum(v10) {
+    bool::False(v11) => blk3,
+    bool::True(v12) => blk4,
+  })
+
+blk3:
+Statements:
+End:
+  Goto(blk6, {})
+
+blk4:
+Statements:
+  (v13: core::bool) <- core::integer::I128PartialOrd::ge(v0, v1)
+End:
+  Match(match_enum(v13) {
+    bool::False(v14) => blk5,
+    bool::True(v15) => blk7,
+  })
+
+blk5:
+Statements:
+End:
+  Goto(blk6, {})
+
+blk6:
+Statements:
+  (v16: (core::integer::i128, core::integer::i128)) <- struct_construct(v3, v9)
+  (v17: ((core::integer::i128, core::integer::i128),)) <- struct_construct(v16)
+  (v18: core::panics::PanicResult::<((core::integer::i128, core::integer::i128),)>) <- PanicResult::Ok(v17)
+End:
+  Return(v18)
+
+blk7:
+Statements:
+  (v19: core::felt252) <- 6447460
+  (v20: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_felt252(v19)
+  (v21: core::panics::PanicResult::<((core::integer::i128, core::integer::i128),)>) <- PanicResult::Err(v20)
+End:
+  Return(v21)
+
+blk8:
+Statements:
+  (v22: core::panics::PanicResult::<((core::integer::i128, core::integer::i128),)>) <- PanicResult::Err(v8)
+End:
+  Return(v22)
+
+blk9:
+Statements:
+  (v23: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<9163530612916910320006255273874725024853879>()
+End:
+  Goto(blk11, {v23 -> v24})
+
+blk10:
+Statements:
+  (v25: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<35795041456706680937524004570963876015991>()
+End:
+  Goto(blk11, {v25 -> v24})
+
+blk11:
+Statements:
+  (v26: core::panics::PanicResult::<((core::integer::i128, core::integer::i128),)>) <- PanicResult::Err(v24)
+End:
+  Return(v26)
+
+//! > lowering_diagnostics
+
+//! > ==========================================================================
+
+//! > Identical enum constructors on both edges of a join.
+
+//! > test_runner_name
+test_order
+
+//! > cairo_code
+#[target_function]
+fn yes(a: u64, b: u64) -> bool {
+    if a == b {
+        true
+    } else {
+        true
+    }
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::integer::u64, v1: core::integer::u64
+blk0 (root):
+Statements:
+End:
+  Match(match core::integer::u64_eq(v0, v1) {
+    bool::False => blk1,
+    bool::True => blk2,
+  })
+
+blk1:
+Statements:
+  (v2: ()) <- struct_construct()
+  (v3: core::bool) <- bool::True(v2)
+End:
+  Goto(blk3, {v3 -> v4})
+
+blk2:
+Statements:
+  (v5: ()) <- struct_construct()
+  (v6: core::bool) <- bool::True(v5)
+End:
+  Goto(blk3, {v6 -> v4})
+
+blk3:
+Statements:
+End:
+  Return(v4)
+
+//! > after
+Parameters: v0: core::integer::u64, v1: core::integer::u64
+blk0 (root):
+Statements:
+  (v2: ()) <- struct_construct()
+  (v3: core::bool) <- bool::True(v2)
+End:
+  Return(v3)
+
+//! > lowering_diagnostics
+
+//! > ==========================================================================
+
+//! > Swapping two fields is observable even though their types coincide.
+
+//! > test_runner_name
+test_order
+
+//! > cairo_code
+#[target_function]
+fn sorted(a: u64, b: u64) -> (u64, u64) {
+    if a < b {
+        (a, b)
+    } else {
+        (b, a)
+    }
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::integer::u64, v1: core::integer::u64
+blk0 (root):
+Statements:
+End:
+  Match(match core::integer::u64_overflowing_sub(v0, v1) {
+    Result::Ok(v2) => blk1,
+    Result::Err(v3) => blk2,
+  })
+
+blk1:
+Statements:
+End:
+  Goto(blk3, {v1 -> v4, v0 -> v5})
+
+blk2:
+Statements:
+End:
+  Goto(blk3, {v0 -> v4, v1 -> v5})
+
+blk3:
+Statements:
+  (v6: (core::integer::u64, core::integer::u64)) <- struct_construct(v4, v5)
+End:
+  Return(v6)
+
+//! > after
+Parameters: v0: core::integer::u64, v1: core::integer::u64
+blk0 (root):
+Statements:
+End:
+  Match(match core::integer::u64_overflowing_sub(v0, v1) {
+    Result::Ok(v2) => blk1,
+    Result::Err(v3) => blk2,
+  })
+
+blk1:
+Statements:
+End:
+  Goto(blk3, {v1 -> v4, v0 -> v5})
+
+blk2:
+Statements:
+End:
+  Goto(blk3, {v0 -> v4, v1 -> v5})
+
+blk3:
+Statements:
+  (v6: (core::integer::u64, core::integer::u64)) <- struct_construct(v4, v5)
+End:
+  Return(v6)
+
+//! > lowering_diagnostics
+
+//! > ==========================================================================
+
+//! > Neither result is dead when both arms return the wrapped difference.
+
+//! > test_runner_name
+test_order
+
+//! > cairo_code
+#[feature("corelib-internal-use")]
+#[target_function]
+fn live(a: u64, b: u64) -> u64 {
+    match core::integer::u64_overflowing_sub(a, b) {
+        Result::Ok(x) => x,
+        Result::Err(y) => y,
+    }
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::integer::u64, v1: core::integer::u64
+blk0 (root):
+Statements:
+End:
+  Match(match core::integer::u64_overflowing_sub(v0, v1) {
+    Result::Ok(v2) => blk1,
+    Result::Err(v3) => blk2,
+  })
+
+blk1:
+Statements:
+End:
+  Goto(blk3, {v2 -> v4})
+
+blk2:
+Statements:
+End:
+  Goto(blk3, {v3 -> v4})
+
+blk3:
+Statements:
+End:
+  Return(v4)
+
+//! > after
+Parameters: v0: core::integer::u64, v1: core::integer::u64
+blk0 (root):
+Statements:
+End:
+  Match(match core::integer::u64_overflowing_sub(v0, v1) {
+    Result::Ok(v2) => blk1,
+    Result::Err(v3) => blk2,
+  })
+
+blk1:
+Statements:
+End:
+  Goto(blk3, {v2 -> v4})
+
+blk2:
+Statements:
+End:
+  Goto(blk3, {v3 -> v4})
+
+blk3:
+Statements:
+End:
+  Return(v4)
+
+//! > lowering_diagnostics
