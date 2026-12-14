@@ -1,4 +1,6 @@
-//! A complete prefix of an immutable array succeeds iff a single multi-pop succeeds.
+//! A fixed projection on an immutable array succeeds iff a prefix through
+//! its largest index exists. Bind the requested fields by index, independently
+//! of read order, and discard the gaps as unused immutable snapshots.
 //! The old failure is reused only when *every* miss forwards to that same block
 //! without arguments or intervening work. No array owner or cursor escapes.
 use cairo_lang_defs::ids::ModuleItemId;
@@ -14,6 +16,7 @@ use cairo_lang_semantic::{
     GenericArgumentId, MatchArmSelector, Mutability, TypeId, TypeLongId, corelib,
 };
 use cairo_lang_utils::Intern;
+use cairo_lang_utils::ordered_hash_map::OrderedHashMap;
 use num_traits::ToPrimitive;
 use salsa::Database;
 
@@ -31,7 +34,7 @@ use crate::{
 };
 
 // Bound match work, aggregate width and instruction offsets independently
-// of source size. Two words would replace only a single range check.
+// of source size. Require at least three distinct reads.
 const MIN: usize = 3;
 const MAX: usize = 16;
 const MAX_WORDS: usize = 64;
@@ -102,7 +105,8 @@ struct Plan<'db> {
     start: BlockId,
     target: BlockId,
     bulk: Bulk<'db>,
-    outputs: Vec<VariableId>,
+    outputs: Vec<Option<VariableId>>,
+    elem: TypeId<'db>,
     unboxes: Vec<usize>,
 }
 
@@ -116,68 +120,114 @@ fn rejection(block: &Block<'_>) -> Option<BlockId> {
     (block.statements.is_empty() && args.is_empty()).then_some(*target)
 }
 
+struct Read {
+    index: usize,
+    value: VariableId,
+    array: VariableId,
+    success: BlockId,
+    failure: BlockId,
+}
+
+/// Index zero is normally canonicalized to a unit pop. Its remaining
+/// cursor must be dead on both paths. For a get, the index must be a
+/// private constant in the same block. Only the root may have other work.
+fn read<'db>(
+    db: &'db dyn Database,
+    lowered: &Lowered<'db>,
+    site: BlockId,
+    first: bool,
+    facts: &mut Option<(Vec<usize>, UseSites)>,
+) -> Option<Read> {
+    let block = &lowered.blocks[site];
+    let call = branch(block)?;
+    let [yes, no] = call.arms.as_slice() else { return None };
+    let (op, _) = call.function.get_extern(db)?;
+    let lib = priv_const_folding_info(db);
+    if op != lib.array_get && op != lib.array_snapshot_pop_front {
+        return None;
+    }
+    let failure = rejection(&lowered.blocks[no.block_id])?;
+    let (incoming, uses) = facts
+        .get_or_insert_with(|| (compute_predecessor_counts(lowered), UseSites::analyze(lowered)));
+    if incoming[yes.block_id.0] != 1 {
+        return None;
+    }
+    let (index, array, value) = if op == lib.array_get {
+        let [array, index] = call.inputs.as_slice() else { return None };
+        let &[value] = yes.var_ids.as_slice() else { return None };
+        // Reordering can put the initial index constant before the
+        // span is unpacked. No other root operation is moved or erased.
+        let k = block.statements.iter().rev().find_map(|stmt| match stmt {
+            Statement::Const(k) if index.var_id == k.output => Some(k),
+            _ => None,
+        })?;
+        if (!first && block.statements.len() != 1)
+            || !no.var_ids.is_empty()
+            || k.boxed
+            || lowered.variables[k.output].ty != lib.u32
+            || uses.use_count(k.output) != 1
+        {
+            return None;
+        }
+        (k.value.to_int(db)?.to_usize()?, array.var_id, value)
+    } else {
+        let [array] = call.inputs.as_slice() else { return None };
+        let &[rest, value] = yes.var_ids.as_slice() else { return None };
+        let &[same] = no.var_ids.as_slice() else { return None };
+        if (!first && !block.statements.is_empty())
+            || uses.use_count(rest) != 0
+            || uses.use_count(same) != 0
+        {
+            return None;
+        }
+        (0, array.var_id, value)
+    };
+    (index < MAX).then_some(Read { index, array, value, success: yes.block_id, failure })
+}
+
 fn plan<'db>(
     db: &'db dyn Database,
     lowered: &Lowered<'db>,
     start: BlockId,
     facts: &mut Option<(Vec<usize>, UseSites)>,
 ) -> Option<Plan<'db>> {
-    let pop = branch(&lowered.blocks[start])?;
-    let [source] = pop.inputs.as_slice() else { return None };
-    let [yes, no] = pop.arms.as_slice() else { return None };
-    let &[rest, first] = yes.var_ids.as_slice() else { return None };
-    let &[same] = no.var_ids.as_slice() else { return None };
-    let lib = priv_const_folding_info(db);
-    let (op, args) = pop.function.get_extern(db)?;
+    let first = read(db, lowered, start, true, facts)?;
+    let f = branch(&lowered.blocks[start])?.function;
+    let (op, args) = f.get_extern(db)?;
     let &[GenericArgumentId::Type(ty)] = args.as_slice() else { return None };
-    if op != lib.array_snapshot_pop_front {
-        return None;
-    }
-    let failure = rejection(&lowered.blocks[no.block_id])?;
-    let mut target = yes.block_id;
-    let (incoming, uses) = facts
-        .get_or_insert_with(|| (compute_predecessor_counts(lowered), UseSites::analyze(lowered)));
-    if uses.use_count(rest) != 0 || uses.use_count(same) != 0 || incoming[target.0] != 1 {
-        return None;
-    }
-    let mut boxes = vec![first];
-    let mut get = None;
+    let get_id = priv_const_folding_info(db).array_get;
+    let mut get = (op == get_id).then_some(f);
+    let mut target = first.success;
+    let mut boxes = vec![(first.index, first.value)];
     while boxes.len() < MAX {
-        let site = &lowered.blocks[target];
-        let [Statement::Const(k)] = site.statements.as_slice() else { break };
-        let call = branch(site)?;
-        let [array, index] = call.inputs.as_slice() else { return None };
-        let [ok, err] = call.arms.as_slice() else { return None };
-        let &[value] = ok.var_ids.as_slice() else { return None };
-        let (kind, parameters) = call.function.get_extern(db)?;
-        if kind != lib.array_get
+        let Some(next) = read(db, lowered, target, false, facts) else { break };
+        let f = branch(&lowered.blocks[target])?.function;
+        let (op, parameters) = f.get_extern(db)?;
+        if next.array != first.array
             || parameters != args
-            || array.var_id != source.var_id
-            || k.boxed
-            || index.var_id != k.output
-            || lowered.variables[k.output].ty != lib.u32
-            || k.value.to_int(db)?.to_usize()? != boxes.len()
-            || uses.use_count(k.output) != 1
-            || !err.var_ids.is_empty()
-            || rejection(&lowered.blocks[err.block_id])? != failure
-            || incoming[ok.block_id.0] != 1
+            || next.failure != first.failure
+            || boxes.iter().any(|(i, _)| *i == next.index)
         {
             return None;
         }
-        get = Some(call.function);
-        boxes.push(value);
-        target = ok.block_id;
+        if op == get_id {
+            get = Some(f);
+        }
+        boxes.push((next.index, next.value));
+        target = next.success;
     }
-    if boxes.len() < MIN || !(1..=MAX_WORDS / boxes.len()).contains(&db.type_size(ty)) {
+    let size = boxes.iter().map(|(i, _)| *i).max()? + 1;
+    if boxes.len() < MIN || !(1..=MAX_WORDS / size).contains(&db.type_size(ty)) {
         return None;
     }
+    let (_, uses) = facts.as_ref()?;
     // Every box must be opened only on the complete success path. Bind
     // the original element snapshots directly, never an owning value.
-    let mut outputs = Vec::with_capacity(boxes.len());
+    let mut outputs = vec![None; size];
     let mut unboxes = Vec::with_capacity(boxes.len());
     let body = &lowered.blocks[target].statements;
     let elem = TypeLongId::Snapshot(ty).intern(db);
-    for boxed in boxes {
+    for (i, boxed) in boxes {
         let mut locs = uses.use_locs(boxed);
         let (UseLocation::Statement((id, pos)), 1) = locs.next()? else { return None };
         if id != target || locs.next().is_some() {
@@ -187,7 +237,7 @@ fn plan<'db>(
         if unbox.input.var_id != boxed || lowered.variables[unbox.output].ty != elem {
             return None;
         }
-        outputs.push(unbox.output);
+        outputs[i] = Some(unbox.output);
         unboxes.push(pos);
     }
     unboxes.sort_unstable();
@@ -197,21 +247,30 @@ fn plan<'db>(
     {
         return None;
     }
-    let bulk = bulk(db, ty, outputs.len(), lowered.variables[source.var_id].ty, get?)?;
-    Some(Plan { start, target, bulk, outputs, unboxes })
+    let bulk = bulk(db, ty, outputs.len(), lowered.variables[first.array].ty, get?)?;
+    Some(Plan { start, target, bulk, outputs, elem, unboxes })
 }
 
 fn apply<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>, p: Plan<'db>) {
-    let BlockEnd::Match { info: MatchInfo::Extern(op) } = &mut lowered.blocks[p.start].end else {
-        unreachable!()
-    };
+    let start = &mut lowered.blocks[p.start];
+    let BlockEnd::Match { info: MatchInfo::Extern(op) } = &mut start.end else { unreachable!() };
     let location = op.location;
+    let array = lowered.variables[op.inputs[0].var_id].ty;
+    let elem = p.elem;
     let mut alloc = |ty| lowered.variables.alloc(Variable::with_default_context(db, ty, location));
     let input = |var_id| VarUsage { var_id, location };
     let boxed = alloc(p.bulk.snapshot_box);
     let snapshot = TypeLongId::Snapshot(p.bulk.group).intern(db);
     let forwarded = alloc(corelib::core_box_ty(db, snapshot));
     let group = alloc(snapshot);
+    let outputs = p.outputs.into_iter().map(|field| field.unwrap_or_else(|| alloc(elem))).collect();
+    if op.inputs.len() == 2 {
+        let index = op.inputs[1].var_id;
+        start.statements.retain(|stmt| !matches!(stmt, Statement::Const(k) if k.output == index));
+        op.inputs.truncate(1);
+        op.arms[0].var_ids.insert(0, alloc(array));
+        op.arms[1].var_ids.push(alloc(array));
+    }
     op.function = p.bulk.pop;
     op.arms[0].block_id = p.target;
     op.arms[0].var_ids[1] = boxed;
@@ -241,7 +300,7 @@ fn apply<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>, p: Plan<'db>) {
             Statement::Unbox(StatementUnbox { input: input(forwarded), output: group }),
             Statement::StructDestructure(StatementStructDestructure {
                 input: input(group),
-                outputs: p.outputs,
+                outputs,
             }),
         ],
     );
@@ -253,16 +312,21 @@ pub(crate) fn fold<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>) {
         return;
     }
     let mut facts = None;
-    let mut edits = Vec::new();
+    // Every suffix can be a candidate. Overlapping projections have
+    // the same success block, since interior blocks contain no unboxes.
+    // Keep the longest candidate per block regardless of traversal order.
+    let mut edits = OrderedHashMap::<BlockId, Plan<'db>>::default();
     for (id, _) in lowered.blocks.iter() {
-        if let Some(p) = plan(db, lowered, id, &mut facts) {
-            edits.push(p)
+        if let Some(p) = plan(db, lowered, id, &mut facts)
+            && edits.get(&p.target).is_none_or(|old| old.unboxes.len() < p.unboxes.len())
+        {
+            edits.insert(p.target, p);
         }
     }
     if edits.is_empty() {
         return;
     }
-    for p in edits {
+    for (_, p) in edits {
         apply(db, lowered, p)
     }
     reorganize_blocks(lowered);

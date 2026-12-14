@@ -65,7 +65,7 @@ pub enum OptimizationPhase<'db> {
     OptimizeMatches,
     /// Forward unique variant payloads past a join carrying unrelated state.
     ThreadEnumContinuations,
-    /// Read a contiguous fixed prefix under a shared rejection path.
+    /// Project fixed fields from one immutable prefix under a shared rejection path.
     FuseWindowReads,
     OptimizeRemappings,
     Reboxing,
