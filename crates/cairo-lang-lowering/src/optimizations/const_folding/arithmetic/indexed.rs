@@ -44,15 +44,16 @@ fn plain(c: &StatementCall<'_>) -> bool {
     !c.with_coupon && !c.is_specialization_base_call
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, salsa::SalsaValue)]
 enum Origin {
     Unknown,
     Zero,
     ZeroRange,
 }
 
-/// Generated functions are only addressable through the lowering of their
-/// source function. Require one external entry and no sibling generated units.
+/// Generated units are private to their semantic parent. Only accept
+/// disjoint loops called directly from that parent. Every call from
+/// another generated unit would need its own proof of the entry state.
 fn entry_slots<'db>(
     db: &'db dyn Database,
     f: ConcreteFunctionWithBodyId<'db>,
@@ -64,82 +65,110 @@ fn entry_slots<'db>(
     else {
         return None;
     };
-    let id = ConcreteFunctionWithBodyId::from_semantic(db, *parent);
+    let entries = direct_entries(db, ConcreteFunctionWithBodyId::from_semantic(db, *parent));
+    entries.as_ref()?.get(&f.function_id(db).ok()?)?.clone()
+}
+
+type Entries<'db> = UnorderedHashMap<FunctionId<'db>, Option<Vec<Origin>>>;
+
+/// Scan the original statements once per concrete parent. Origins are
+/// local to a single block and are recorded at the call, never after it.
+/// Reading only monomorphized bodies avoids depending on the decisions
+/// being made for the other loops in the same function.
+#[salsa::tracked(returns(ref))]
+fn direct_entries<'db>(
+    db: &'db dyn Database,
+    id: ConcreteFunctionWithBodyId<'db>,
+) -> Option<Entries<'db>> {
     let raw = db
         .priv_function_with_body_multi_lowering(id.generic(db)?.base_semantic_function(db))
         .ok()?;
-    if raw.generated_lowerings.len() != 1 {
-        return None;
+    let mut loops = Vec::with_capacity(raw.generated_lowerings.len());
+    let mut entries = Entries::default();
+    for (key, _) in raw.generated_lowerings.iter() {
+        if !matches!(key, GeneratedFunctionKey::Loop(_)) {
+            return None;
+        }
+        let body = GeneratedFunction { parent: id.base_semantic_function(db), key: *key }.body(db);
+        let target = body.function_id(db).ok()?;
+        loops.push((body, target));
+        entries.insert(target, None);
     }
-    let parent = db.lowered_body(id, LoweringStage::Monomorphized).ok()?;
-    let target = f.function_id(db).ok()?;
-    let mut found = None;
-    for (_, block) in parent.blocks.iter() {
-        for (i, stmt) in block.statements.iter().enumerate() {
-            let Statement::Call(call) = stmt else { continue };
-            if call.function != target {
-                continue;
-            }
-            if found.is_some() || !plain(call) {
-                return None;
-            }
-            let zeros = block.statements[..i]
-                .iter()
-                .filter_map(|s| {
-                    let Statement::Const(c) = s else { return None };
-                    (!c.boxed && c.value.to_int(db).is_some_and(Zero::is_zero)).then_some(c.output)
-                })
-                .collect::<UnorderedHashSet<_>>();
-            let mut starts = call
-                .inputs
-                .iter()
-                .map(|v| if zeros.contains(&v.var_id) { Origin::Zero } else { Origin::Unknown })
-                .collect::<Vec<_>>();
-            let mut ranges = UnorderedHashSet::<VariableId>::default();
-            for stmt in &block.statements[..i] {
-                let Statement::Call(c) = stmt else { continue };
-                let [result] = c.outputs.as_slice() else { continue };
-                if !plain(c) {
-                    continue;
-                }
-                match c.inputs.as_slice() {
-                    [start, end]
-                        if zeros.contains(&start.var_id)
-                            && parent.variables[start.var_id].ty == db.core_info().u32
-                            && parent.variables[end.var_id].ty == db.core_info().u32
-                            && super::implementation(
-                                db,
-                                c.function,
-                                range_module(db),
-                                "RangeOpImpl",
-                                "range",
-                            ) =>
+    if loops.len() > 1 {
+        for (f, target) in loops {
+            let sibling = db.lowered_body(f, LoweringStage::Monomorphized).ok()?;
+            for (_, block) in sibling.blocks.iter() {
+                for s in &block.statements {
+                    if let Statement::Call(c) = s
+                        && c.function != target
+                        && entries.contains_key(&c.function)
                     {
-                        ranges.insert(*result);
+                        return None;
                     }
-                    [range]
-                        if ranges.contains(&range.var_id)
-                            && super::implementation(
-                                db,
-                                c.function,
-                                range_module(db),
-                                "SierraRangeIntoIterator",
-                                "into_iter",
-                            ) =>
-                    {
-                        for (slot, arg) in call.inputs.iter().enumerate() {
-                            if arg.var_id == *result {
-                                starts[slot] = Origin::ZeroRange;
-                            }
-                        }
-                    }
-                    _ => {}
                 }
             }
-            found = Some(starts);
         }
     }
-    found
+    let parent = db.lowered_body(id, LoweringStage::Monomorphized).ok()?;
+    for (_, block) in parent.blocks.iter() {
+        let mut origins = UnorderedHashMap::<VariableId, Origin>::default();
+        let mut ranges = UnorderedHashSet::<VariableId>::default();
+        for stmt in &block.statements {
+            if let Statement::Const(c) = stmt
+                && !c.boxed
+                && c.value.to_int(db).is_some_and(Zero::is_zero)
+            {
+                origins.insert(c.output, Origin::Zero);
+            }
+            let Statement::Call(c) = stmt else { continue };
+            if let Some(entry) = entries.get_mut(&c.function) {
+                if entry.is_some() || !plain(c) {
+                    return None;
+                }
+                *entry = Some(
+                    c.inputs
+                        .iter()
+                        .map(|v| origins.get(&v.var_id).copied().unwrap_or(Origin::Unknown))
+                        .collect(),
+                );
+                continue;
+            }
+            let [result] = c.outputs.as_slice() else { continue };
+            if !plain(c) {
+                continue;
+            }
+            match c.inputs.as_slice() {
+                [start, end]
+                    if origins.get(&start.var_id) == Some(&Origin::Zero)
+                        && parent.variables[start.var_id].ty == db.core_info().u32
+                        && parent.variables[end.var_id].ty == db.core_info().u32
+                        && super::implementation(
+                            db,
+                            c.function,
+                            range_module(db),
+                            "RangeOpImpl",
+                            "range",
+                        ) =>
+                {
+                    ranges.insert(*result);
+                }
+                [range]
+                    if ranges.contains(&range.var_id)
+                        && super::implementation(
+                            db,
+                            c.function,
+                            range_module(db),
+                            "SierraRangeIntoIterator",
+                            "into_iter",
+                        ) =>
+                {
+                    origins.insert(*result, Origin::ZeroRange);
+                }
+                _ => {}
+            }
+        }
+    }
+    Some(entries)
 }
 
 fn tail<'a, 'db>(
