@@ -404,7 +404,8 @@ impl FilesGroupInput {
         }
     }
 
-    /// Bulk durability applies both to membership and each supplied buffer.
+    /// A complete snapshot preserves the inputs of continuing files. Setting
+    /// explicit durability replaces both membership and each supplied buffer.
     /// A client managing dependency snapshots can use MEDIUM and must explicitly
     /// update changed files. Individual edits demote only that file to LOW.
     pub fn set_file_overrides(
@@ -431,6 +432,15 @@ impl Setter for BulkOverrides<'_> {
 
     fn to(self, value: Self::FieldTy) -> Self::FieldTy {
         let previous = self.input.file_overrides(self.db).clone();
+        if self.durability.is_none()
+            && let Some(snapshot) = value
+        {
+            // A continuing file can keep its slot even across reordering.
+            // Explicit durability requests below must republish every slot,
+            // including those whose content has not changed.
+            self.input.refresh_file_overrides(self.db, snapshot);
+            return previous;
+        }
         let next =
             value.map(|map| slots(self.db, map, self.durability.unwrap_or(salsa::Durability::LOW)));
 
