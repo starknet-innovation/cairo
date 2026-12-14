@@ -1813,6 +1813,15 @@ impl<'db, 'mt> ConstFoldingContext<'db, 'mt> {
                 else {
                     unreachable!("Expected a single type generic argument");
                 };
+                // A coerced array would be rebuilt by every specialized
+                // recursive call. Keep larger tables as runtime arguments
+                // on this edge, including under snapshots and aggregates.
+                // The entry call may still fold a known first access.
+                // Tiny literals can cost less to rebuild than to forward
+                // and index dynamically. Preserve their specialization.
+                if coerce.is_some() && infos.len() > 4 {
+                    return None;
+                }
                 let coerces = match coerce {
                     Some(coerce) => {
                         let SpecializationArg::Array(ty, specialization_args) = coerce else {

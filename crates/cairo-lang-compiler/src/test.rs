@@ -1606,3 +1606,43 @@ fn normalize_only_existing_certified_subtotals() {
     OptimizationTarget::SIERRA.install(&mut db);
     assert_eq!(counts(&db, src), [1, 0, 1, 1]);
 }
+
+#[test]
+fn keep_array_data_out_of_recursive_specializations() {
+    let db = RootDatabase::builder().detect_corelib().build().unwrap();
+    let source = indoc! {"
+        fn search(table: Span<felt252>, key: felt252, first: u32) -> Option<u32> {
+            let mut i=first;
+            while i < table.len() {
+                if *table.at(i) == key { return Some(i); }
+                i += 1;
+            }
+            None
+        }
+        pub fn lookup()->Option<u32> {
+            search(array![11,13,17,19,23,29,31,37].span(),0,0)
+        }
+    "};
+    let id = setup_test_crate(&db, source);
+    let p = crate::compile_prepared_db_program(&db, vec![id], Default::default()).unwrap();
+
+    // Both the generic reader and its specialized recursive tail must
+    // receive a span. Building a panic packet elsewhere is unrelated.
+    let mut readers = 0;
+    for (i, f) in p.funcs.iter().enumerate() {
+        let end = p.funcs.get(i + 1).map_or(p.statements.len(), |g| g.entry_point.0);
+        let calls = &p.statements[f.entry_point.0..end];
+        let uses = |name: &str| {
+            p.libfunc_declarations.iter().any(|d| {
+                d.long_id.generic_id.0.as_str() == name && calls.iter().any(|s| {
+                    matches!(s, cairo_lang_sierra::program::Statement::Invocation(c) if c.libfunc_id == d.id)
+                })
+            })
+        };
+        if uses("array_get") {
+            assert!(!uses("array_append"));
+            readers += 1;
+        }
+    }
+    assert_eq!(readers, 2);
+}
