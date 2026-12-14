@@ -36,6 +36,7 @@ const RADIX: u128 = 1 << 64;
 #[derive(Clone, Copy)]
 enum Factor<'db> {
     Narrow(VarUsage<'db>),
+    Full(VarUsage<'db>),
     Constant(u64),
 }
 
@@ -150,8 +151,21 @@ impl<'db> Context<'db, '_> {
             }
             _ => return None,
         };
-        let (amount, factor) =
-            if let Some(c) = self.factor(y.var_id) { (x, c) } else { (y, self.factor(x.var_id)?) };
+        let (amount, factor) = if let Some(c) = self.factor(y.var_id) {
+            (x, c)
+        } else if let Some(c) = self.factor(x.var_id) {
+            (y, c)
+        } else if private.is_some()
+            && ![x, y]
+                .into_iter()
+                .any(|v| matches!(self.definition(v.var_id), Some(Statement::Const(_))))
+        {
+            // Optimize a general helper once, inside its own body. The
+            // specialized plans above still win at its narrower callers.
+            (x, Factor::Full(y))
+        } else {
+            return None;
+        };
         if matches!(factor, Factor::Constant(0 | 1)) || self.constant(amount.var_id).is_some() {
             return None;
         }
@@ -162,7 +176,11 @@ impl<'db> Context<'db, '_> {
         };
         let divisor = match self.denominator(d)? {
             // Both constant divisors D and D*2^64 must fit KnownSmallRhs.
-            Denominator::Literal(n) if (2..(1 << 58)).contains(&n) => Divisor::Fixed(n),
+            Denominator::Literal(n)
+                if !matches!(factor, Factor::Full(_)) && (2..(1 << 58)).contains(&n) =>
+            {
+                Divisor::Fixed(n)
+            }
             Denominator::Literal(_) => return None,
             // Ceiling by zero can underflow before division. Never skip
             // this check or replace it with a zero-divisor panic.
@@ -260,7 +278,9 @@ impl<'db> Emitter<'db, '_> {
             Operation::Mul => (x.lo * y.lo, x.hi * y.hi),
             Operation::Sub => return None,
         };
-        if hi.bits() > 192 {
+        // Only the final quotient reassembly can need bit 193.
+        // Every dividend remains subject to the 192-bit guard.
+        if hi.bits() > 193 {
             return None;
         }
         let term = self.term(lo, hi);
@@ -390,6 +410,11 @@ impl<'db> Emitter<'db, '_> {
         }
         let x = Term { value: plan.amount, lo: 0.into(), hi: u128::MAX.into() };
         let y = match plan.factor {
+            Factor::Full(value) => {
+                let Divisor::Runtime(input) = &plan.divisor else { return None };
+                let y = Term { value, lo: 0.into(), hi: u128::MAX.into() };
+                return self.digits(&plan, input, x, y);
+            }
             Factor::Constant(n) => self.constant(n.into(), false),
             Factor::Narrow(value) => {
                 let hi = super::super::priv_const_folding_info(db)
