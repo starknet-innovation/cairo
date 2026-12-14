@@ -3,7 +3,8 @@ use cairo_lang_utils::ordered_hash_map::OrderedHashMap;
 
 use crate::LoweringStage;
 use crate::optimizations::strategy::OptimizationPhase;
-use crate::test_runner::run_lowering_phases_test;
+use crate::test_runner::{run_lowering_phases_test, run_lowering_phases_test_with_db};
+use crate::test_utils::LoweringDatabaseForTesting;
 
 cairo_lang_test_utils::test_file_test!(
     const_folding,
@@ -108,8 +109,6 @@ fn test_parameter_ranges(
     use crate::db::init_lowering_group;
     use crate::ids::ConcreteFunctionWithBodyLongId;
     use crate::optimizations::config::Optimizations;
-    use crate::test_runner::run_lowering_phases_test_with_db;
-    use crate::test_utils::LoweringDatabaseForTesting;
 
     // Isolate layout and recursion checks from the size heuristic. Favor
     // every variant, including the one with an incompatible recursive edge.
@@ -177,8 +176,16 @@ fn test_array_reads(
     inputs: &OrderedHashMap<String, String>,
     _args: &OrderedHashMap<String, String>,
 ) -> TestRunnerResult {
+    check_array_reads(LoweringDatabaseForTesting::default(), inputs)
+}
+
+fn check_array_reads(
+    db: LoweringDatabaseForTesting,
+    inputs: &OrderedHashMap<String, String>,
+) -> TestRunnerResult {
     use OptimizationPhase::*;
-    run_lowering_phases_test(
+    run_lowering_phases_test_with_db(
+        db,
         inputs,
         LoweringStage::PreOptimizations,
         &[
@@ -215,4 +222,30 @@ fn test_array_reads(
             Validate,
         ],
     )
+}
+
+cairo_lang_test_utils::test_file_test!(
+    frames,
+    "src/optimizations/test_data",
+    { array_frames: "array_frames", },
+    test_frames
+);
+
+fn test_frames(
+    inputs: &OrderedHashMap<String, String>,
+    _args: &OrderedHashMap<String, String>,
+) -> TestRunnerResult {
+    use crate::db::init_lowering_group;
+    use crate::optimizations::config::Optimizations;
+    use crate::utils::InliningStrategy;
+
+    // The normal CLI supplies a size estimate to inline Serde. Expose the
+    // core calls deterministically without depending on Sierra generation.
+    let mut db = LoweringDatabaseForTesting::new();
+    init_lowering_group(
+        &mut db,
+        Optimizations::enabled_with_default_movable_functions(InliningStrategy::Default),
+        Some(|_, _| Ok(1)),
+    );
+    check_array_reads(db, inputs)
 }

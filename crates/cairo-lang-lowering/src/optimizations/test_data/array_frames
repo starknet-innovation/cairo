@@ -1,0 +1,1056 @@
+//! > Distinct rejection values preserve the header and prefix checks.
+
+//! > test_runner_name
+test_frames
+
+//! > cairo_code
+#[target_function]
+fn distinct(mut packet: Span<felt252>) -> Result<Span<felt252>, u8> {
+    let Some(data): Option<Span<felt252>> = Serde::deserialize(ref packet) else {
+        return Err(7);
+    };
+    if packet.is_empty() {
+        Ok(data)
+    } else {
+        Err(9)
+    }
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::array::Span::<core::felt252>
+blk0 (root):
+Statements:
+  (v1: @core::array::Array::<core::felt252>) <- struct_destructure(v0)
+End:
+  Match(match core::array::array_snapshot_pop_front::<core::felt252>(v1) {
+    Option::Some(v2, v3) => blk1,
+    Option::None(v4) => blk13,
+  })
+
+blk1:
+Statements:
+  (v5: @core::felt252) <- unbox(v3)
+  (v6: core::felt252) <- desnap(v5)
+End:
+  Match(match core::integer::u32_try_from_felt252(v6) {
+    Option::Some(v7) => blk2,
+    Option::None => blk11,
+  })
+
+blk2:
+Statements:
+  (v8: core::integer::u32) <- 0
+End:
+  Match(match core::array::array_slice::<core::felt252>(v2, v8, v7) {
+    Option::Some(v9) => blk3,
+    Option::None => blk10,
+  })
+
+blk3:
+Statements:
+  (v10: core::integer::u32) <- core::array::array_len::<core::felt252>(v2)
+End:
+  Match(match core::integer::u32_overflowing_sub(v10, v7) {
+    Result::Ok(v11) => blk4,
+    Result::Err(v12) => blk9,
+  })
+
+blk4:
+Statements:
+End:
+  Match(match core::array::array_slice::<core::felt252>(v2, v7, v11) {
+    Option::Some(v13) => blk5,
+    Option::None => blk8,
+  })
+
+blk5:
+Statements:
+  (v14: core::array::Span::<core::felt252>) <- struct_construct(v13)
+  (v15: core::array::Span::<core::felt252>) <- struct_construct(v9)
+  (v16: @core::array::Array::<core::felt252>) <- struct_destructure(v14)
+End:
+  Match(match core::array::array_snapshot_pop_front::<core::felt252>(v16) {
+    Option::Some(v17, v18) => blk6,
+    Option::None(v19) => blk7,
+  })
+
+blk6:
+Statements:
+  (v20: ()) <- struct_construct()
+  (v21: core::integer::u8) <- 9
+  (v22: core::result::Result::<core::array::Span::<core::felt252>, core::integer::u8>) <- Result::Err(v21)
+End:
+  Return(v22)
+
+blk7:
+Statements:
+  (v23: ()) <- struct_construct()
+  (v24: core::result::Result::<core::array::Span::<core::felt252>, core::integer::u8>) <- Result::Ok(v15)
+End:
+  Return(v24)
+
+blk8:
+Statements:
+End:
+  Goto(blk12, {})
+
+blk9:
+Statements:
+End:
+  Goto(blk12, {})
+
+blk10:
+Statements:
+End:
+  Goto(blk12, {})
+
+blk11:
+Statements:
+End:
+  Goto(blk12, {})
+
+blk12:
+Statements:
+  (v25: ()) <- struct_construct()
+End:
+  Goto(blk14, {})
+
+blk13:
+Statements:
+  (v26: ()) <- struct_construct()
+End:
+  Goto(blk14, {})
+
+blk14:
+Statements:
+  (v27: core::integer::u8) <- 7
+  (v28: core::result::Result::<core::array::Span::<core::felt252>, core::integer::u8>) <- Result::Err(v27)
+End:
+  Return(v28)
+
+//! > after
+Parameters: v0: core::array::Span::<core::felt252>
+blk0 (root):
+Statements:
+  (v1: @core::array::Array::<core::felt252>) <- struct_destructure(v0)
+End:
+  Match(match core::array::array_snapshot_pop_front::<core::felt252>(v1) {
+    Option::Some(v2, v3) => blk1,
+    Option::None(v4) => blk9,
+  })
+
+blk1:
+Statements:
+  (v5: @core::felt252) <- unbox(v3)
+  (v6: core::felt252) <- desnap(v5)
+End:
+  Match(match core::integer::u32_try_from_felt252(v6) {
+    Option::Some(v7) => blk2,
+    Option::None => blk7,
+  })
+
+blk2:
+Statements:
+  (v8: core::integer::u32) <- 0
+End:
+  Match(match core::array::array_slice::<core::felt252>(v2, v8, v7) {
+    Option::Some(v9) => blk3,
+    Option::None => blk6,
+  })
+
+blk3:
+Statements:
+  (v10: core::integer::u32) <- core::array::array_len::<core::felt252>(v2)
+End:
+  Match(match core::integer::u32_eq(v10, v7) {
+    bool::False => blk4,
+    bool::True => blk5,
+  })
+
+blk4:
+Statements:
+  (v11: core::integer::u8) <- 9
+  (v12: core::result::Result::<core::array::Span::<core::felt252>, core::integer::u8>) <- Result::Err(v11)
+End:
+  Return(v12)
+
+blk5:
+Statements:
+  (v13: core::array::Span::<core::felt252>) <- struct_construct(v9)
+  (v14: core::result::Result::<core::array::Span::<core::felt252>, core::integer::u8>) <- Result::Ok(v13)
+End:
+  Return(v14)
+
+blk6:
+Statements:
+End:
+  Goto(blk8, {})
+
+blk7:
+Statements:
+End:
+  Goto(blk8, {})
+
+blk8:
+Statements:
+End:
+  Goto(blk10, {})
+
+blk9:
+Statements:
+End:
+  Goto(blk10, {})
+
+blk10:
+Statements:
+  (v15: core::integer::u8) <- 7
+  (v16: core::result::Result::<core::array::Span::<core::felt252>, core::integer::u8>) <- Result::Err(v15)
+End:
+  Return(v16)
+
+//! > lowering_diagnostics
+
+//! > ==========================================================================
+
+//! > The live residual cursor requires both slices.
+
+//! > test_runner_name
+test_frames
+
+//! > cairo_code
+#[target_function]
+fn inspect(ref packet: Span<felt252>) -> Option<Span<felt252>> {
+    let data: Span<felt252> = Serde::deserialize(ref packet)?;
+    if packet.is_empty() {
+        Some(data)
+    } else {
+        None
+    }
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::array::Span::<core::felt252>
+blk0 (root):
+Statements:
+  (v1: @core::array::Array::<core::felt252>) <- struct_destructure(v0)
+End:
+  Match(match core::array::array_snapshot_pop_front::<core::felt252>(v1) {
+    Option::Some(v2, v3) => blk1,
+    Option::None(v4) => blk13,
+  })
+
+blk1:
+Statements:
+  (v5: @core::felt252) <- unbox(v3)
+  (v6: core::felt252) <- desnap(v5)
+  (v7: core::array::Span::<core::felt252>) <- struct_construct(v2)
+End:
+  Match(match core::integer::u32_try_from_felt252(v6) {
+    Option::Some(v8) => blk2,
+    Option::None => blk11,
+  })
+
+blk2:
+Statements:
+  (v9: core::integer::u32) <- 0
+End:
+  Match(match core::array::array_slice::<core::felt252>(v2, v9, v8) {
+    Option::Some(v10) => blk3,
+    Option::None => blk10,
+  })
+
+blk3:
+Statements:
+  (v11: core::integer::u32) <- core::array::array_len::<core::felt252>(v2)
+End:
+  Match(match core::integer::u32_overflowing_sub(v11, v8) {
+    Result::Ok(v12) => blk4,
+    Result::Err(v13) => blk9,
+  })
+
+blk4:
+Statements:
+End:
+  Match(match core::array::array_slice::<core::felt252>(v2, v8, v12) {
+    Option::Some(v14) => blk5,
+    Option::None => blk8,
+  })
+
+blk5:
+Statements:
+  (v15: core::array::Span::<core::felt252>) <- struct_construct(v10)
+  (v16: core::array::Span::<core::felt252>) <- struct_construct(v14)
+  (v17: core::option::Option::<core::array::Span::<core::felt252>>) <- Option::Some(v15)
+  (v18: @core::array::Array::<core::felt252>) <- struct_destructure(v16)
+End:
+  Match(match core::array::array_snapshot_pop_front::<core::felt252>(v18) {
+    Option::Some(v19, v20) => blk6,
+    Option::None(v21) => blk7,
+  })
+
+blk6:
+Statements:
+  (v22: ()) <- struct_construct()
+  (v23: ()) <- struct_construct()
+  (v24: core::option::Option::<core::array::Span::<core::felt252>>) <- Option::None(v23)
+End:
+  Return(v16, v24)
+
+blk7:
+Statements:
+  (v25: ()) <- struct_construct()
+End:
+  Return(v16, v17)
+
+blk8:
+Statements:
+End:
+  Goto(blk12, {})
+
+blk9:
+Statements:
+End:
+  Goto(blk12, {})
+
+blk10:
+Statements:
+End:
+  Goto(blk12, {})
+
+blk11:
+Statements:
+End:
+  Goto(blk12, {})
+
+blk12:
+Statements:
+  (v26: ()) <- struct_construct()
+  (v27: core::option::Option::<core::array::Span::<core::felt252>>) <- Option::None(v26)
+End:
+  Goto(blk14, {v7 -> v28, v27 -> v29})
+
+blk13:
+Statements:
+  (v30: ()) <- struct_construct()
+  (v31: core::option::Option::<core::array::Span::<core::felt252>>) <- Option::None(v30)
+  (v32: core::array::Span::<core::felt252>) <- struct_construct(v4)
+End:
+  Goto(blk14, {v32 -> v28, v31 -> v29})
+
+blk14:
+Statements:
+End:
+  Return(v28, v29)
+
+//! > after
+Parameters: v0: core::array::Span::<core::felt252>
+blk0 (root):
+Statements:
+  (v1: @core::array::Array::<core::felt252>) <- struct_destructure(v0)
+End:
+  Match(match core::array::array_snapshot_pop_front::<core::felt252>(v1) {
+    Option::Some(v2, v3) => blk1,
+    Option::None(v4) => blk13,
+  })
+
+blk1:
+Statements:
+  (v5: @core::felt252) <- unbox(v3)
+  (v6: core::felt252) <- desnap(v5)
+End:
+  Match(match core::integer::u32_try_from_felt252(v6) {
+    Option::Some(v7) => blk2,
+    Option::None => blk11,
+  })
+
+blk2:
+Statements:
+  (v8: core::integer::u32) <- 0
+End:
+  Match(match core::array::array_slice::<core::felt252>(v2, v8, v7) {
+    Option::Some(v9) => blk3,
+    Option::None => blk10,
+  })
+
+blk3:
+Statements:
+  (v10: core::integer::u32) <- core::array::array_len::<core::felt252>(v2)
+End:
+  Match(match core::integer::u32_overflowing_sub(v10, v7) {
+    Result::Ok(v11) => blk4,
+    Result::Err(v12) => blk9,
+  })
+
+blk4:
+Statements:
+End:
+  Match(match core::array::array_slice::<core::felt252>(v2, v7, v11) {
+    Option::Some(v13) => blk5,
+    Option::None => blk8,
+  })
+
+blk5:
+Statements:
+  (v14: core::array::Span::<core::felt252>) <- struct_construct(v13)
+End:
+  Match(match core::array::array_snapshot_pop_front::<core::felt252>(v13) {
+    Option::Some(v15, v16) => blk6,
+    Option::None(v17) => blk7,
+  })
+
+blk6:
+Statements:
+  (v18: ()) <- struct_construct()
+  (v19: core::option::Option::<core::array::Span::<core::felt252>>) <- Option::None(v18)
+End:
+  Return(v14, v19)
+
+blk7:
+Statements:
+  (v20: core::array::Span::<core::felt252>) <- struct_construct(v9)
+  (v21: core::option::Option::<core::array::Span::<core::felt252>>) <- Option::Some(v20)
+End:
+  Return(v14, v21)
+
+blk8:
+Statements:
+End:
+  Goto(blk12, {})
+
+blk9:
+Statements:
+End:
+  Goto(blk12, {})
+
+blk10:
+Statements:
+End:
+  Goto(blk12, {})
+
+blk11:
+Statements:
+End:
+  Goto(blk12, {})
+
+blk12:
+Statements:
+  (v22: ()) <- struct_construct()
+  (v23: core::option::Option::<core::array::Span::<core::felt252>>) <- Option::None(v22)
+End:
+  Goto(blk14, {v2 -> v24, v23 -> v25})
+
+blk13:
+Statements:
+  (v26: ()) <- struct_construct()
+  (v27: core::option::Option::<core::array::Span::<core::felt252>>) <- Option::None(v26)
+End:
+  Goto(blk14, {v4 -> v24, v27 -> v25})
+
+blk14:
+Statements:
+  (v28: core::array::Span::<core::felt252>) <- struct_construct(v24)
+End:
+  Return(v28, v25)
+
+//! > lowering_diagnostics
+
+//! > ==========================================================================
+
+//! > An exact frame with common closed rejection needs one field test.
+
+//! > test_runner_name
+test_frames
+
+//! > cairo_code
+#[target_function]
+fn exact(mut packet: Span<felt252>) -> Option<Span<felt252>> {
+    let data: Span<felt252> = Serde::deserialize(ref packet)?;
+    if packet.is_empty() {
+        Some(data)
+    } else {
+        None
+    }
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::array::Span::<core::felt252>
+blk0 (root):
+Statements:
+  (v1: @core::array::Array::<core::felt252>) <- struct_destructure(v0)
+End:
+  Match(match core::array::array_snapshot_pop_front::<core::felt252>(v1) {
+    Option::Some(v2, v3) => blk1,
+    Option::None(v4) => blk13,
+  })
+
+blk1:
+Statements:
+  (v5: @core::felt252) <- unbox(v3)
+  (v6: core::felt252) <- desnap(v5)
+End:
+  Match(match core::integer::u32_try_from_felt252(v6) {
+    Option::Some(v7) => blk2,
+    Option::None => blk11,
+  })
+
+blk2:
+Statements:
+  (v8: core::integer::u32) <- 0
+End:
+  Match(match core::array::array_slice::<core::felt252>(v2, v8, v7) {
+    Option::Some(v9) => blk3,
+    Option::None => blk10,
+  })
+
+blk3:
+Statements:
+  (v10: core::integer::u32) <- core::array::array_len::<core::felt252>(v2)
+End:
+  Match(match core::integer::u32_overflowing_sub(v10, v7) {
+    Result::Ok(v11) => blk4,
+    Result::Err(v12) => blk9,
+  })
+
+blk4:
+Statements:
+End:
+  Match(match core::array::array_slice::<core::felt252>(v2, v7, v11) {
+    Option::Some(v13) => blk5,
+    Option::None => blk8,
+  })
+
+blk5:
+Statements:
+  (v14: core::array::Span::<core::felt252>) <- struct_construct(v9)
+  (v15: core::array::Span::<core::felt252>) <- struct_construct(v13)
+  (v16: core::option::Option::<core::array::Span::<core::felt252>>) <- Option::Some(v14)
+  (v17: @core::array::Array::<core::felt252>) <- struct_destructure(v15)
+End:
+  Match(match core::array::array_snapshot_pop_front::<core::felt252>(v17) {
+    Option::Some(v18, v19) => blk6,
+    Option::None(v20) => blk7,
+  })
+
+blk6:
+Statements:
+  (v21: ()) <- struct_construct()
+  (v22: ()) <- struct_construct()
+  (v23: core::option::Option::<core::array::Span::<core::felt252>>) <- Option::None(v22)
+End:
+  Return(v23)
+
+blk7:
+Statements:
+  (v24: ()) <- struct_construct()
+End:
+  Return(v16)
+
+blk8:
+Statements:
+End:
+  Goto(blk12, {})
+
+blk9:
+Statements:
+End:
+  Goto(blk12, {})
+
+blk10:
+Statements:
+End:
+  Goto(blk12, {})
+
+blk11:
+Statements:
+End:
+  Goto(blk12, {})
+
+blk12:
+Statements:
+  (v25: ()) <- struct_construct()
+  (v26: core::option::Option::<core::array::Span::<core::felt252>>) <- Option::None(v25)
+End:
+  Goto(blk14, {v26 -> v27})
+
+blk13:
+Statements:
+  (v28: ()) <- struct_construct()
+  (v29: core::option::Option::<core::array::Span::<core::felt252>>) <- Option::None(v28)
+End:
+  Goto(blk14, {v29 -> v27})
+
+blk14:
+Statements:
+End:
+  Return(v27)
+
+//! > after
+Parameters: v0: core::array::Span::<core::felt252>
+blk0 (root):
+Statements:
+  (v1: @core::array::Array::<core::felt252>) <- struct_destructure(v0)
+End:
+  Match(match core::array::array_snapshot_pop_front::<core::felt252>(v1) {
+    Option::Some(v2, v3) => blk1,
+    Option::None(v4) => blk4,
+  })
+
+blk1:
+Statements:
+  (v7: core::integer::u32) <- core::array::array_len::<core::felt252>(v2)
+  (v8: core::felt252) <- core::integer::u32_to_felt252(v7)
+  (v5: @core::felt252) <- unbox(v3)
+  (v6: core::felt252) <- desnap(v5)
+  (v9: core::felt252) <- core::felt252_sub(v6, v8)
+End:
+  Match(match core::felt252_is_zero(v9) {
+    IsZeroResult::Zero => blk2,
+    IsZeroResult::NonZero(v10) => blk3,
+  })
+
+blk2:
+Statements:
+  (v11: core::array::Span::<core::felt252>) <- struct_construct(v2)
+  (v12: core::option::Option::<core::array::Span::<core::felt252>>) <- Option::Some(v11)
+End:
+  Return(v12)
+
+blk3:
+Statements:
+  (v13: ()) <- struct_construct()
+  (v14: core::option::Option::<core::array::Span::<core::felt252>>) <- Option::None(v13)
+End:
+  Goto(blk5, {v14 -> v15})
+
+blk4:
+Statements:
+  (v16: ()) <- struct_construct()
+  (v17: core::option::Option::<core::array::Span::<core::felt252>>) <- Option::None(v16)
+End:
+  Goto(blk5, {v17 -> v15})
+
+blk5:
+Statements:
+End:
+  Return(v15)
+
+//! > lowering_diagnostics
+
+//! > ==========================================================================
+
+//! > Unchanged linear state may accompany identical errors.
+
+//! > test_runner_name
+test_frames
+
+//! > cairo_code
+#[target_function]
+fn state(mut input: Span<felt252>, state: Array<u32>) -> (Array<u32>, Option<Span<felt252>>) {
+    let Some(data): Option<Span<felt252>> = Serde::deserialize(ref input) else {
+        return (state, None);
+    };
+    if input.is_empty() {
+        (state, Some(data))
+    } else {
+        (state, None)
+    }
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::array::Span::<core::felt252>, v1: core::array::Array::<core::integer::u32>
+blk0 (root):
+Statements:
+  (v2: @core::array::Array::<core::felt252>) <- struct_destructure(v0)
+End:
+  Match(match core::array::array_snapshot_pop_front::<core::felt252>(v2) {
+    Option::Some(v3, v4) => blk1,
+    Option::None(v5) => blk13,
+  })
+
+blk1:
+Statements:
+  (v6: @core::felt252) <- unbox(v4)
+  (v7: core::felt252) <- desnap(v6)
+End:
+  Match(match core::integer::u32_try_from_felt252(v7) {
+    Option::Some(v8) => blk2,
+    Option::None => blk11,
+  })
+
+blk2:
+Statements:
+  (v9: core::integer::u32) <- 0
+End:
+  Match(match core::array::array_slice::<core::felt252>(v3, v9, v8) {
+    Option::Some(v10) => blk3,
+    Option::None => blk10,
+  })
+
+blk3:
+Statements:
+  (v11: core::integer::u32) <- core::array::array_len::<core::felt252>(v3)
+End:
+  Match(match core::integer::u32_overflowing_sub(v11, v8) {
+    Result::Ok(v12) => blk4,
+    Result::Err(v13) => blk9,
+  })
+
+blk4:
+Statements:
+End:
+  Match(match core::array::array_slice::<core::felt252>(v3, v8, v12) {
+    Option::Some(v14) => blk5,
+    Option::None => blk8,
+  })
+
+blk5:
+Statements:
+  (v15: core::array::Span::<core::felt252>) <- struct_construct(v10)
+  (v16: core::array::Span::<core::felt252>) <- struct_construct(v14)
+  (v17: core::option::Option::<core::array::Span::<core::felt252>>) <- Option::Some(v15)
+  (v18: @core::array::Array::<core::felt252>) <- struct_destructure(v16)
+End:
+  Match(match core::array::array_snapshot_pop_front::<core::felt252>(v18) {
+    Option::Some(v19, v20) => blk6,
+    Option::None(v21) => blk7,
+  })
+
+blk6:
+Statements:
+  (v22: ()) <- struct_construct()
+  (v23: ()) <- struct_construct()
+  (v24: core::option::Option::<core::array::Span::<core::felt252>>) <- Option::None(v23)
+  (v25: (core::array::Array::<core::integer::u32>, core::option::Option::<core::array::Span::<core::felt252>>)) <- struct_construct(v1, v24)
+End:
+  Return(v25)
+
+blk7:
+Statements:
+  (v26: ()) <- struct_construct()
+  (v27: (core::array::Array::<core::integer::u32>, core::option::Option::<core::array::Span::<core::felt252>>)) <- struct_construct(v1, v17)
+End:
+  Return(v27)
+
+blk8:
+Statements:
+End:
+  Goto(blk12, {})
+
+blk9:
+Statements:
+End:
+  Goto(blk12, {})
+
+blk10:
+Statements:
+End:
+  Goto(blk12, {})
+
+blk11:
+Statements:
+End:
+  Goto(blk12, {})
+
+blk12:
+Statements:
+  (v28: ()) <- struct_construct()
+End:
+  Goto(blk14, {})
+
+blk13:
+Statements:
+  (v29: ()) <- struct_construct()
+End:
+  Goto(blk14, {})
+
+blk14:
+Statements:
+  (v30: ()) <- struct_construct()
+  (v31: core::option::Option::<core::array::Span::<core::felt252>>) <- Option::None(v30)
+  (v32: (core::array::Array::<core::integer::u32>, core::option::Option::<core::array::Span::<core::felt252>>)) <- struct_construct(v1, v31)
+End:
+  Return(v32)
+
+//! > after
+Parameters: v0: core::array::Span::<core::felt252>, v1: core::array::Array::<core::integer::u32>
+blk0 (root):
+Statements:
+  (v2: @core::array::Array::<core::felt252>) <- struct_destructure(v0)
+End:
+  Match(match core::array::array_snapshot_pop_front::<core::felt252>(v2) {
+    Option::Some(v3, v4) => blk1,
+    Option::None(v5) => blk4,
+  })
+
+blk1:
+Statements:
+  (v8: core::integer::u32) <- core::array::array_len::<core::felt252>(v3)
+  (v9: core::felt252) <- core::integer::u32_to_felt252(v8)
+  (v6: @core::felt252) <- unbox(v4)
+  (v7: core::felt252) <- desnap(v6)
+  (v10: core::felt252) <- core::felt252_sub(v7, v9)
+End:
+  Match(match core::felt252_is_zero(v10) {
+    IsZeroResult::Zero => blk2,
+    IsZeroResult::NonZero(v11) => blk3,
+  })
+
+blk2:
+Statements:
+  (v12: core::array::Span::<core::felt252>) <- struct_construct(v3)
+  (v13: core::option::Option::<core::array::Span::<core::felt252>>) <- Option::Some(v12)
+  (v14: (core::array::Array::<core::integer::u32>, core::option::Option::<core::array::Span::<core::felt252>>)) <- struct_construct(v1, v13)
+End:
+  Return(v14)
+
+blk3:
+Statements:
+End:
+  Goto(blk5, {})
+
+blk4:
+Statements:
+End:
+  Goto(blk5, {})
+
+blk5:
+Statements:
+  (v15: ()) <- struct_construct()
+  (v16: core::option::Option::<core::array::Span::<core::felt252>>) <- Option::None(v15)
+  (v17: (core::array::Array::<core::integer::u32>, core::option::Option::<core::array::Span::<core::felt252>>)) <- struct_construct(v1, v16)
+End:
+  Return(v17)
+
+//! > lowering_diagnostics
+
+//! > ==========================================================================
+
+//! > Reject distinct captures even under identical tuple and enum constructors.
+
+//! > test_runner_name
+test_frames
+
+//! > cairo_code
+#[target_function]
+fn different(
+    mut input: Span<felt252>, left: Array<u32>, right: Array<u32>,
+) -> (Array<u32>, Option<Span<felt252>>) {
+    let Some(data): Option<Span<felt252>> = Serde::deserialize(ref input) else {
+        return (left, None);
+    };
+    if input.is_empty() {
+        (left, Some(data))
+    } else {
+        (right, None)
+    }
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::array::Span::<core::felt252>, v1: core::array::Array::<core::integer::u32>, v2: core::array::Array::<core::integer::u32>
+blk0 (root):
+Statements:
+  (v3: @core::array::Array::<core::felt252>) <- struct_destructure(v0)
+End:
+  Match(match core::array::array_snapshot_pop_front::<core::felt252>(v3) {
+    Option::Some(v4, v5) => blk1,
+    Option::None(v6) => blk13,
+  })
+
+blk1:
+Statements:
+  (v7: @core::felt252) <- unbox(v5)
+  (v8: core::felt252) <- desnap(v7)
+End:
+  Match(match core::integer::u32_try_from_felt252(v8) {
+    Option::Some(v9) => blk2,
+    Option::None => blk11,
+  })
+
+blk2:
+Statements:
+  (v10: core::integer::u32) <- 0
+End:
+  Match(match core::array::array_slice::<core::felt252>(v4, v10, v9) {
+    Option::Some(v11) => blk3,
+    Option::None => blk10,
+  })
+
+blk3:
+Statements:
+  (v12: core::integer::u32) <- core::array::array_len::<core::felt252>(v4)
+End:
+  Match(match core::integer::u32_overflowing_sub(v12, v9) {
+    Result::Ok(v13) => blk4,
+    Result::Err(v14) => blk9,
+  })
+
+blk4:
+Statements:
+End:
+  Match(match core::array::array_slice::<core::felt252>(v4, v9, v13) {
+    Option::Some(v15) => blk5,
+    Option::None => blk8,
+  })
+
+blk5:
+Statements:
+  (v16: core::array::Span::<core::felt252>) <- struct_construct(v11)
+  (v17: core::array::Span::<core::felt252>) <- struct_construct(v15)
+  (v18: core::option::Option::<core::array::Span::<core::felt252>>) <- Option::Some(v16)
+  (v19: @core::array::Array::<core::felt252>) <- struct_destructure(v17)
+End:
+  Match(match core::array::array_snapshot_pop_front::<core::felt252>(v19) {
+    Option::Some(v20, v21) => blk6,
+    Option::None(v22) => blk7,
+  })
+
+blk6:
+Statements:
+  (v23: ()) <- struct_construct()
+  (v24: ()) <- struct_construct()
+  (v25: core::option::Option::<core::array::Span::<core::felt252>>) <- Option::None(v24)
+  (v26: (core::array::Array::<core::integer::u32>, core::option::Option::<core::array::Span::<core::felt252>>)) <- struct_construct(v2, v25)
+End:
+  Return(v26)
+
+blk7:
+Statements:
+  (v27: ()) <- struct_construct()
+  (v28: (core::array::Array::<core::integer::u32>, core::option::Option::<core::array::Span::<core::felt252>>)) <- struct_construct(v1, v18)
+End:
+  Return(v28)
+
+blk8:
+Statements:
+End:
+  Goto(blk12, {})
+
+blk9:
+Statements:
+End:
+  Goto(blk12, {})
+
+blk10:
+Statements:
+End:
+  Goto(blk12, {})
+
+blk11:
+Statements:
+End:
+  Goto(blk12, {})
+
+blk12:
+Statements:
+  (v29: ()) <- struct_construct()
+End:
+  Goto(blk14, {})
+
+blk13:
+Statements:
+  (v30: ()) <- struct_construct()
+End:
+  Goto(blk14, {})
+
+blk14:
+Statements:
+  (v31: ()) <- struct_construct()
+  (v32: core::option::Option::<core::array::Span::<core::felt252>>) <- Option::None(v31)
+  (v33: (core::array::Array::<core::integer::u32>, core::option::Option::<core::array::Span::<core::felt252>>)) <- struct_construct(v1, v32)
+End:
+  Return(v33)
+
+//! > after
+Parameters: v0: core::array::Span::<core::felt252>, v1: core::array::Array::<core::integer::u32>, v2: core::array::Array::<core::integer::u32>
+blk0 (root):
+Statements:
+  (v3: @core::array::Array::<core::felt252>) <- struct_destructure(v0)
+End:
+  Match(match core::array::array_snapshot_pop_front::<core::felt252>(v3) {
+    Option::Some(v4, v5) => blk1,
+    Option::None(v6) => blk9,
+  })
+
+blk1:
+Statements:
+  (v7: @core::felt252) <- unbox(v5)
+  (v8: core::felt252) <- desnap(v7)
+End:
+  Match(match core::integer::u32_try_from_felt252(v8) {
+    Option::Some(v9) => blk2,
+    Option::None => blk7,
+  })
+
+blk2:
+Statements:
+  (v10: core::integer::u32) <- 0
+End:
+  Match(match core::array::array_slice::<core::felt252>(v4, v10, v9) {
+    Option::Some(v11) => blk3,
+    Option::None => blk6,
+  })
+
+blk3:
+Statements:
+  (v12: core::integer::u32) <- core::array::array_len::<core::felt252>(v4)
+End:
+  Match(match core::integer::u32_eq(v12, v9) {
+    bool::False => blk4,
+    bool::True => blk5,
+  })
+
+blk4:
+Statements:
+  (v13: ()) <- struct_construct()
+  (v14: core::option::Option::<core::array::Span::<core::felt252>>) <- Option::None(v13)
+  (v15: (core::array::Array::<core::integer::u32>, core::option::Option::<core::array::Span::<core::felt252>>)) <- struct_construct(v2, v14)
+End:
+  Return(v15)
+
+blk5:
+Statements:
+  (v16: core::array::Span::<core::felt252>) <- struct_construct(v11)
+  (v17: core::option::Option::<core::array::Span::<core::felt252>>) <- Option::Some(v16)
+  (v18: (core::array::Array::<core::integer::u32>, core::option::Option::<core::array::Span::<core::felt252>>)) <- struct_construct(v1, v17)
+End:
+  Return(v18)
+
+blk6:
+Statements:
+End:
+  Goto(blk8, {})
+
+blk7:
+Statements:
+End:
+  Goto(blk8, {})
+
+blk8:
+Statements:
+End:
+  Goto(blk10, {})
+
+blk9:
+Statements:
+End:
+  Goto(blk10, {})
+
+blk10:
+Statements:
+  (v19: ()) <- struct_construct()
+  (v20: core::option::Option::<core::array::Span::<core::felt252>>) <- Option::None(v19)
+  (v21: (core::array::Array::<core::integer::u32>, core::option::Option::<core::array::Span::<core::felt252>>)) <- struct_construct(v1, v20)
+End:
+  Return(v21)
+
+//! > lowering_diagnostics

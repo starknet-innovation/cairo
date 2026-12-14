@@ -13,6 +13,8 @@ pub struct OptimizationTarget {
     pub cursor_pop: bool,
     /// Compare a measured slice extent against the requested split point.
     pub u32_eq: bool,
+    /// Eliminate an exact frame's redundant header and slice proofs.
+    pub exact_frame: bool,
     pub bounded_add: bool,
     pub bounded_sub: bool,
     pub bounded_mul: bool,
@@ -44,6 +46,7 @@ impl OptimizationTarget {
         multi_pop: true,
         cursor_pop: true,
         u32_eq: true,
+        exact_frame: true,
         bounded_add: true,
         bounded_sub: true,
         bounded_mul: true,
@@ -73,6 +76,9 @@ impl OptimizationTarget {
                 && allows("struct_deconstruct"),
             cursor_pop: allows("array_snapshot_pop_front") && allows("struct_construct"),
             u32_eq: allows("u32_eq"),
+            exact_frame: allows("u32_to_felt252")
+                && allows("felt252_sub")
+                && allows("felt252_is_zero"),
             bounded_add: allows("bounded_int_add"),
             bounded_sub: allows("bounded_int_sub"),
             bounded_mul: allows("bounded_int_mul"),
@@ -223,6 +229,19 @@ mod tests {
             });
             assert_eq!(target.signed64_cast, bits & 3 == 3);
             assert_eq!(target.signed128_cast, bits & 12 == 12);
+        }
+    }
+
+    #[test]
+    fn frame_requires_field_operations() {
+        for bits in 0..8 {
+            let target = OptimizationTarget::from_allowed(|name| match name {
+                "u32_to_felt252" => bits & 1 != 0,
+                "felt252_sub" => bits & 2 != 0,
+                "felt252_is_zero" => bits & 4 != 0,
+                _ => false,
+            });
+            assert_eq!(target.exact_frame, bits == 7);
         }
     }
 

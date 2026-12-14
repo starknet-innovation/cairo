@@ -1,6 +1,7 @@
 //! Remove residual checks after constant folding has forwarded a local array
 //! element. Exact lengths travel only along single-definition SSA values.
 //! A pop may disappear only if the residual array also becomes unused.
+mod frames;
 mod splits;
 
 use num_traits::ToPrimitive;
@@ -45,6 +46,9 @@ pub(crate) fn fold<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>) -> bo
         return false;
     }
     let changed = slices && splits::fold(db, lowered);
+    if changed {
+        frames::fold(db, lowered);
+    }
     let mut facts = vec![Fact::Unknown; lowered.variables.len()];
     let mut preds = None;
     let mut candidates = Vec::new();
