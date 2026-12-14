@@ -43,6 +43,7 @@ pub(crate) fn visit_remappings<'db, F: FnMut(&VarRemapping<'db>)>(
 }
 
 /// Context for the optimize remappings optimization.
+#[cfg_attr(test, derive(Clone))]
 pub(crate) struct Context {
     /// Maps a destination variable to the source variables that are remapped to it.
     pub dest_to_srcs: Vec<Vec<VariableId>>,

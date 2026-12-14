@@ -10,6 +10,10 @@ use crate::{
     Block, BlockEnd, BlockId, Lowered, Statement, VarRemapping, VariableArena, VariableId,
 };
 
+#[cfg(test)]
+#[path = "reorganize_blocks_test.rs"]
+mod test;
+
 /// Reorganizes the blocks in lowered function and removes unnecessary remappings.
 ///
 /// Removes unreachable blocks.
@@ -62,38 +66,57 @@ pub fn reorganize_blocks<'db>(lowered: &mut Lowered<'db>) {
     };
 
     let mut var_reassigner = VarReassigner::new(&lowered.variables);
+    #[cfg(test)]
+    let expected = test::reference(
+        lowered.clone(),
+        old_block_rev_order.clone(),
+        rebuilder.clone(),
+        var_reassigner.clone(),
+    );
+
     for param in lowered.parameters.iter_mut() {
         *param = var_reassigner.map_var_id(*param);
     }
 
-    for block_id in old_block_rev_order.into_iter().rev() {
-        let mut block = &lowered.blocks[block_id];
-        let mut statements = Vec::with_capacity(block.statements.len());
-        loop {
-            statements.extend(
-                block.statements.iter().map(|stmt| {
-                    var_reassigner.rebuild_statement(&rebuilder.rebuild_statement(stmt))
-                }),
-            );
-            if let BlockEnd::Goto(target_block_id, remappings) = &block.end
-                && !rebuilder.block_remapping.contains_key(target_block_id)
-            {
+    // A merged successor has exactly one incoming goto and no incoming match edge.
+    // Its statements belong to the same chain as its predecessor. If the traversal
+    // lists a surviving head twice, preserve the original ability to copy a chain.
+    let unique_heads = rebuilder.block_remapping.len() == n_visited_blocks;
+    for mut current in old_block_rev_order.into_iter().rev() {
+        let mut statements = Vec::new();
+        let end = loop {
+            let mut block = if unique_heads {
+                std::mem::take(&mut lowered.blocks[current])
+            } else {
+                lowered.blocks[current].clone()
+            };
+            rebuilder.rename_local_ids(&mut block, &mut var_reassigner);
+            if statements.is_empty() {
+                statements = block.statements;
+            } else {
+                statements.append(&mut block.statements);
+            }
+            if let BlockEnd::Goto(target, remappings) = &block.end {
+                if rebuilder.block_remapping.contains_key(target) {
+                    // Only renumber the entries that survived remapping elimination.
+                    break var_reassigner.rebuild_end(&rebuilder.rebuild_end(&block.end));
+                }
                 assert!(
                     rebuilder.rebuild_remapping(remappings).is_empty(),
                     "Remapping should be empty."
                 );
-                block = &lowered.blocks[*target_block_id];
+                current = *target;
                 continue;
             }
-            break;
-        }
-
-        let end = var_reassigner.rebuild_end(&rebuilder.rebuild_end(&block.end));
+            break block.end;
+        };
         new_blocks.alloc(Block { statements, end });
     }
 
     lowered.variables = var_reassigner.new_vars;
     lowered.blocks = new_blocks.build().unwrap();
+    #[cfg(test)]
+    test::check(lowered, &expected);
 }
 
 pub struct TopSortContext {
@@ -178,10 +201,47 @@ impl<'db, 'a> DataflowAnalyzer<'db, 'a> for TopSortContext {
     }
 }
 
+#[cfg_attr(test, derive(Clone))]
 pub struct RebuildContext {
     block_remapping: UnorderedHashMap<BlockId, BlockId>,
     remappings_ctx: remappings::Context,
 }
+impl RebuildContext {
+    /// Representative lookup and first-use numbering have disjoint state. Interleave
+    /// them in the same order as RebuilderEx, with all inputs before outputs and match
+    /// arms in source order. Neither changes locations. Gotos require separate filtering.
+    fn rename_local_ids(&mut self, block: &mut Block<'_>, vars: &mut VarReassigner<'_, '_>) {
+        let mut rename = |v: &mut VariableId| {
+            *v = vars.map_var_id(self.remappings_ctx.map_var_id(*v));
+        };
+        for statement in &mut block.statements {
+            for input in statement.inputs_mut() {
+                rename(&mut input.var_id);
+            }
+            statement.outputs_mut().iter_mut().for_each(&mut rename);
+        }
+        match &mut block.end {
+            BlockEnd::Return(values, _) => {
+                for value in values {
+                    rename(&mut value.var_id);
+                }
+            }
+            BlockEnd::Panic(value) => rename(&mut value.var_id),
+            BlockEnd::Match { info } => {
+                for input in info.inputs_mut() {
+                    rename(&mut input.var_id);
+                }
+                for arm in info.arms_mut() {
+                    arm.block_id = self.block_remapping[&arm.block_id];
+                    arm.var_ids.iter_mut().for_each(&mut rename);
+                }
+            }
+            BlockEnd::Goto(..) => {}
+            BlockEnd::NotSet => unreachable!(),
+        }
+    }
+}
+
 impl<'db> Rebuilder<'db> for RebuildContext {
     fn map_block_id(&mut self, block: BlockId) -> BlockId {
         self.block_remapping[&block]
@@ -200,6 +260,7 @@ impl<'db> Rebuilder<'db> for RebuildContext {
 ///
 /// Note that it can't be integrated into the RebuildContext above because rebuild_remapping might
 /// call `map_var_id` on variables that are going to be removed.
+#[cfg_attr(test, derive(Clone))]
 pub struct VarReassigner<'db, 'a> {
     pub old_vars: &'a VariableArena<'db>,
     pub new_vars: VariableArena<'db>,
