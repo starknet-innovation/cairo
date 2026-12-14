@@ -615,18 +615,17 @@ End:
 
 blk4:
 Statements:
-  (v8: ()) <- struct_construct()
-  (v9: (core::integer::u64,)) <- struct_construct(v1)
-  (v10: core::panics::PanicResult::<(core::integer::u64,)>) <- PanicResult::Ok(v9)
+  (v8: (core::integer::u64,)) <- struct_construct(v1)
+  (v9: core::panics::PanicResult::<(core::integer::u64,)>) <- PanicResult::Ok(v8)
 End:
-  Return(v10)
+  Return(v9)
 
 blk5:
 Statements:
-  (v11: (core::integer::u64,)) <- struct_construct(v2)
-  (v12: core::panics::PanicResult::<(core::integer::u64,)>) <- PanicResult::Ok(v11)
+  (v10: (core::integer::u64,)) <- struct_construct(v2)
+  (v11: core::panics::PanicResult::<(core::integer::u64,)>) <- PanicResult::Ok(v10)
 End:
-  Return(v12)
+  Return(v11)
 
 //! > ==========================================================================
 

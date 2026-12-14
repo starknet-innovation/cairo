@@ -2,7 +2,7 @@
 //! no remaining constant folding pass. Forward the actual payload once.
 //! Never skip intervening statements or duplicate a shared construction.
 use cairo_lang_semantic::MatchArmSelector;
-use cairo_lang_semantic::corelib::core_bool_enum;
+use cairo_lang_semantic::corelib::{core_bool_enum, unit_ty};
 use cairo_lang_semantic::helper::ModuleHelper;
 use salsa::Database;
 
@@ -63,12 +63,23 @@ pub(super) fn close<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>) {
             continue;
         }
         let mut args = VarRemapping::default();
-        args.insert(*out, value.input);
-        edits.push((
-            id,
-            BlockEnd::Goto(arm.block_id, args),
-            block.statements.len() - 1 - usize::from(invert),
-        ));
+        let mut keep = block.statements.len() - 1 - usize::from(invert);
+        // A now-dead Boolean payload can hide two identical continuations.
+        // Drop only the adjacent, single-use core unit constructor. Even a
+        // unit-valued call must stay, as it can fail or perform effects.
+        if let Some(Statement::StructConstruct(unit)) = block.statements[..keep].last()
+            && unit.inputs.is_empty()
+            && unit.output == value.input.var_id
+            && uses.use_count(unit.output) == 1
+            && uses.use_count(*out) == 0
+            && info.concrete_enum_id == core_bool_enum(db)
+            && lowered.variables[unit.output].ty == unit_ty(db)
+        {
+            keep -= 1;
+        } else {
+            args.insert(*out, value.input);
+        }
+        edits.push((id, BlockEnd::Goto(arm.block_id, args), keep));
     }
     if !edits.is_empty() {
         for (id, end, n) in edits {
