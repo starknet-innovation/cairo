@@ -9,8 +9,10 @@ use std::cell::OnceCell;
 
 use cairo_lang_semantic::corelib::{self, CorelibSemantic};
 use cairo_lang_semantic::helper::ModuleHelper;
+use cairo_lang_semantic::items::constant::ConstValue;
 use cairo_lang_semantic::items::functions::GenericFunctionId;
 use cairo_lang_semantic::{GenericArgumentId, MatchArmSelector, TypeId};
+use cairo_lang_utils::Intern;
 use cairo_lang_utils::unordered_hash_map::UnorderedHashMap;
 use cairo_lang_utils::unordered_hash_set::UnorderedHashSet;
 use num_traits::{One, Zero};
@@ -29,12 +31,14 @@ use crate::ids::{
 use crate::optimizations::validate::validate;
 use crate::reorganize_blocks::reorganize_blocks;
 use crate::{
-    BlockEnd, BlockId, Lowered, LoweringStage, MatchInfo, Statement, StatementCall, VarUsage,
-    Variable, VariableArena, VariableId,
+    BlockEnd, BlockId, Lowered, LoweringStage, MatchInfo, Statement, StatementCall, StatementConst,
+    VarUsage, Variable, VariableArena, VariableId,
 };
 
 #[path = "advance.rs"]
 pub(crate) mod advance;
+#[path = "weights.rs"]
+mod weights;
 
 fn plain(c: &StatementCall<'_>) -> bool {
     !c.with_coupon && !c.is_specialization_base_call
@@ -290,9 +294,11 @@ struct Plan<'db> {
     slot: usize,
     exit: BlockId,
     updates: Vec<Update<'db>>,
+    back: (BlockId, usize),
 }
 
 struct Update<'db> {
+    source: VariableId,
     block: BlockId,
     total: VarUsage<'db>,
     term: VarUsage<'db>,
@@ -368,7 +374,7 @@ fn plan<'db>(
             } else {
                 return None;
             };
-        if updates.len() == 16
+        if updates.len() == weights::LIMIT
             || update.arms.len() != if signed { 3 } else { 2 }
             || update
                 .arms
@@ -401,7 +407,7 @@ fn plan<'db>(
             let amount = lib.unsigned_interval(db, source_ty)?.hi;
             room.charge(0, amount.checked_mul(region.count)?)?
         };
-        updates.push(Update { block, total, term, op });
+        updates.push(Update { block, total, term, op, source: input });
         if total.var_id == param {
             break;
         }
@@ -421,7 +427,10 @@ fn plan<'db>(
             && matches!(block.statements[i], Statement::StructConstruct(_)))
         .then_some(id)
     })?;
-    Some(Plan { slot, exit, updates })
+    let DefLocation::Statement(back) = region.defs[back.outputs.first()?.index()]? else {
+        return None;
+    };
+    Some(Plan { slot, exit, updates, back })
 }
 
 /// Replace the update in place. Chain projections by moving the
@@ -434,7 +443,7 @@ fn apply<'db>(
     plan: Plan<'db>,
     exit: BlockId,
 ) -> Option<BlockId> {
-    let Plan { slot, updates, .. } = plan;
+    let Plan { slot, updates, back, .. } = plan;
     let first = updates.first()?;
     let BlockEnd::Match { info: MatchInfo::Extern(cast) } = &body.blocks[first.block].end else {
         return None;
@@ -447,26 +456,35 @@ fn apply<'db>(
     let field = core.felt252;
     out.signature.params[slot] = field;
     out.variables[total.var_id] = Variable::with_default_context(db, field, total.location);
-    for Update { block: b, total, term, op } in updates {
+    let weights = weights::select(&updates, Target::get(db))?;
+    let mut running = total;
+    for (Update { block: b, term, .. }, weight) in updates.into_iter().zip(weights) {
         let BlockEnd::Match { info: MatchInfo::Extern(cast) } = &body.blocks[b].end else {
             return None;
         };
-        let next = cast.arms[0].var_ids[0];
-        out.variables[next] = Variable::with_default_context(db, field, cast.location);
-        let name = if op == Operation::Sub { "felt252_sub" } else { "felt252_add" };
-        let update = ModuleHelper::core(db).function_id(name, vec![]).lowered(db);
-        let site = (b, cast.location);
-        let delta = wide::call(db, out, site, lift(db, ty), vec![term], field);
-        out.blocks[b].statements.push(Statement::Call(StatementCall {
-            function: update,
-            inputs: vec![total, delta],
-            outputs: vec![next],
-            location: cast.location,
-            with_coupon: false,
-            is_specialization_base_call: false,
-        }));
         out.blocks[b].end = BlockEnd::Goto(cast.arms[0].block_id, Default::default());
+        if weight == 0 {
+            continue;
+        }
+        let location = cast.location;
+        let site = (b, location);
+        let function =
+            |name: &'static str| ModuleHelper::core(db).function_id(name, vec![]).lowered(db);
+        let mut delta = wide::call(db, out, site, lift(db, ty), vec![term], field);
+        if weight.unsigned_abs() > 1 {
+            let var_id = out.variables.alloc(Variable::with_default_context(db, field, location));
+            let literal = ConstValue::Int(weight.unsigned_abs().into(), field).intern(db);
+            out.blocks[b]
+                .statements
+                .push(Statement::Const(StatementConst::new_flat(literal, var_id)));
+            let scalar = VarUsage { var_id, location };
+            delta = wide::call(db, out, site, function("felt252_mul"), vec![delta, scalar], field);
+        }
+        let op = if weight < 0 { "felt252_sub" } else { "felt252_add" };
+        running = wide::call(db, out, site, function(op), vec![running, delta], field);
     }
+    let Statement::Call(recur) = &mut out.blocks[back.0].statements[back.1] else { return None };
+    recur.inputs[slot] = running;
     let restored = out.variables.alloc(body.variables[total.var_id].clone());
     let mut success = std::mem::take(&mut out.blocks[exit]);
     for stmt in &mut success.statements {

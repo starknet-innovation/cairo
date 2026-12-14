@@ -33,7 +33,7 @@ pub struct OptimizationTarget {
     pub fold_pedersen: bool,
     /// All existing libfuncs used for an exact u128 sum in the field.
     pub field_sum: bool,
-    /// Additional operations for a checked polynomial returned as a u256.
+    /// Field multiplication for bounded polynomials and weighted reductions.
     pub field_product: bool,
     /// Both directions of the signed conversion for a private accumulator.
     pub signed64_cast: bool,
