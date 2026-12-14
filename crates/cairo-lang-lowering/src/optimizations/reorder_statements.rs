@@ -8,7 +8,7 @@ use cairo_lang_defs::ids::ExternFunctionId;
 use cairo_lang_utils::ordered_hash_map::OrderedHashMap;
 use cairo_lang_utils::unordered_hash_map::{Entry, UnorderedHashMap};
 use cairo_lang_utils::unordered_hash_set::UnorderedHashSet;
-use itertools::{Itertools, zip_eq};
+use itertools::zip_eq;
 use salsa::Database;
 
 use crate::analysis::{Analyzer, BackAnalysis, StatementLocation};
@@ -46,34 +46,109 @@ pub(super) fn with_arithmetic(
     analysis.get_root_info();
     let ctx = analysis.analyzer;
 
-    let mut changes_by_block =
-        OrderedHashMap::<BlockId, Vec<(usize, Option<Statement<'_>>)>>::default();
+    #[cfg(test)]
+    let expected = test::reference(lowered.clone(), &ctx.statement_to_move);
 
+    let mut changes_by_block = OrderedHashMap::<BlockId, Vec<Edit>>::default();
     for (src, opt_dst) in ctx.statement_to_move {
-        changes_by_block.entry(src.0).or_insert_with(Vec::new).push((src.1, None));
-
+        changes_by_block.entry(src.0).or_default().push((src.1, None));
         if let Some(dst) = opt_dst {
-            let statement = lowered[src].clone();
-            changes_by_block.entry(dst.0).or_insert_with(Vec::new).push((dst.1, Some(statement)));
+            changes_by_block.entry(dst.0).or_default().push((dst.1, Some(src)));
         }
     }
 
-    for (block_id, block_changes) in changes_by_block {
-        let statements = &mut lowered.blocks[block_id].statements;
+    // Capture payloads from the original graph before mutating any source. Both
+    // traversals of this ordered map visit blocks and insertions in the same order.
+    let mut labels = Vec::new();
+    let mut payloads = Vec::new();
+    for (&block_id, edits) in changes_by_block.iter_mut() {
+        // Stable sorting preserves analysis order for edits at the same index.
+        edits.sort_by_key(|(index, _)| Reverse(*index));
+        let len = lowered.blocks[block_id].statements.len();
+        if unchanged(block_id, len, edits, &mut labels) {
+            edits.clear();
+        } else {
+            payloads.extend(edits.iter().filter_map(|(_, src)| src.map(|s| lowered[s].clone())));
+        }
+    }
 
-        // Apply block changes in reverse order to prevent a change from invalidating the
-        // indices of the other changes.
-        for (index, opt_statement) in
-            block_changes.into_iter().sorted_by_key(|(index, _)| Reverse(*index))
-        {
-            match opt_statement {
-                Some(stmt) => statements.insert(index, stmt),
-                None => {
-                    statements.remove(index);
-                }
+    let mut payloads = payloads.into_iter();
+    let mut suffix = Vec::new();
+    for (block_id, edits) in changes_by_block {
+        if !edits.is_empty() {
+            let statements = &mut lowered.blocks[block_id].statements;
+            apply(statements, &edits, &mut suffix, |_| payloads.next().unwrap());
+        }
+    }
+    assert!(payloads.next().is_none());
+    #[cfg(test)]
+    assert_eq!(*lowered, expected);
+}
+
+/// An original insertion source, or a removal at the given index.
+type Edit = (usize, Option<StatementLocation>);
+
+/// Sweep from right to left. At every edit, leave the unchanged prefix in place
+/// and store the rest in reverse order. An insertion is then a push and a removal
+/// a pop, including when consecutive edits have the same index.
+fn sweep<T>(
+    edits: &[Edit],
+    suffix: &mut Vec<T>,
+    mut detach: impl FnMut(usize, &mut Vec<T>),
+    mut payload: impl FnMut(StatementLocation) -> T,
+) {
+    debug_assert!(suffix.is_empty());
+    for &(index, src) in edits {
+        detach(index, suffix);
+        match src {
+            Some(src) => suffix.push(payload(src)),
+            None => {
+                suffix.pop().expect("Removal must refer to an existing statement.");
             }
         }
     }
+}
+
+/// Compare original locations instead of statement values. This also catches chains
+/// of definitions moved to a common destination without changing their order.
+fn unchanged(
+    block: BlockId,
+    mut len: usize,
+    edits: &[Edit],
+    labels: &mut Vec<StatementLocation>,
+) -> bool {
+    if !edits.len().is_multiple_of(2) {
+        return false;
+    }
+    let original_len = len;
+    sweep(
+        edits,
+        labels,
+        |index, suffix| {
+            assert!(index <= len);
+            suffix.extend((index..len).rev().map(|i| (block, i)));
+            len = index;
+        },
+        |src| src,
+    );
+    labels.drain(..).eq((len..original_len).rev().map(|i| (block, i)))
+}
+
+fn apply<T>(
+    statements: &mut Vec<T>,
+    edits: &[Edit],
+    suffix: &mut Vec<T>,
+    payload: impl FnMut(StatementLocation) -> T,
+) {
+    sweep(
+        edits,
+        suffix,
+        |index, suffix| {
+            suffix.extend(statements.drain(index..).rev());
+        },
+        payload,
+    );
+    statements.extend(suffix.drain(..).rev());
 }
 
 #[derive(Clone, Default)]
