@@ -12,6 +12,8 @@ use super::{ConstFoldingContext, ConstFoldingLibfuncInfo, priv_const_folding_inf
 use crate::ids::ConcreteFunctionWithBodyId;
 use crate::optimizations::reorder_statements::reorder_statements;
 
+#[path = "relations_join.rs"]
+mod join;
 #[path = "residual.rs"]
 mod residual;
 use crate::analysis::dominator::Dominators;
@@ -145,8 +147,8 @@ fn has_signed_checks<'db>(
         })
 }
 
-/// Run after CSE on a topologically ordered graph. Do not transport
-/// identities through phis: the merged variable is a fresh atom. An
+/// Run after CSE on a topologically ordered graph. Treat a merged
+/// argument as a fresh atom unless all edges certify a witness. An
 /// individual leaf dominates all transitive uses of its derived values.
 /// A different expression with the same form requires a dominance check.
 pub(crate) fn fold<'db>(
@@ -166,6 +168,7 @@ pub(crate) fn fold<'db>(
     let mut edits = vec![];
     let mut search = residual::Search::default();
     let mut pairs = vec![];
+    let mut joins = None;
     for (id, block) in lowered.blocks.iter() {
         if through_bounds {
             for stmt in &block.statements {
@@ -226,6 +229,15 @@ pub(crate) fn fold<'db>(
                 .map(|(_, v)| *v),
             _ => None,
         };
+        let witness = witness.or_else(|| {
+            if lowered.blocks.len() > 512 {
+                return None;
+            }
+            let counts = preds.as_deref()?;
+            joins
+                .get_or_insert_with(|| join::Joins::new(lowered, counts))
+                .witness(lowered, counts, &forms, &form, *out)
+        });
         if let Some(src) = witness {
             let mut args = VarRemapping::default();
             args.insert(*out, VarUsage { var_id: src, location: info.location });

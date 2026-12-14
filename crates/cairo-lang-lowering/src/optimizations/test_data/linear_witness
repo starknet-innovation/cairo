@@ -453,3 +453,159 @@ Statements:
   (v5: core::integer::u32) <- 200
 End:
   Return(v5)
+
+//! > ==========================================================================
+
+//! > Recombine a debit and its complement across a permutation.
+
+//! > test_runner_name
+test_relations
+
+//! > cairo_code
+#[feature("corelib-internal-use")]
+#[target_function]
+fn evaluate(total: u128, a: u128, b: u128, switch: bool) -> u128 {
+    let (x, y) = if switch {
+        (total - a, a)
+    } else {
+        (b, total - b)
+    };
+    let Ok(out) = core::integer::u128_overflowing_add(x, y) else {
+        return 9;
+    };
+    out
+}
+
+//! > semantic_diagnostics
+
+//! > lowering_diagnostics
+
+//! > before
+Parameters: v0: core::integer::u128, v1: core::integer::u128, v2: core::integer::u128, v3: core::bool
+blk0 (root):
+Statements:
+End:
+  Match(match_enum(v3) {
+    bool::False(v4) => blk1,
+    bool::True(v5) => blk4,
+  })
+
+blk1:
+Statements:
+End:
+  Match(match core::integer::u128_overflowing_sub(v0, v2) {
+    Result::Ok(v6) => blk2,
+    Result::Err(v7) => blk3,
+  })
+
+blk2:
+Statements:
+End:
+  Goto(blk6, {v2 -> v8, v6 -> v9})
+
+blk3:
+Statements:
+  (v10: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<39878429859763533771555484554338820190071>()
+  (v11: core::panics::PanicResult::<(core::integer::u128,)>) <- PanicResult::Err(v10)
+End:
+  Return(v11)
+
+blk4:
+Statements:
+End:
+  Match(match core::integer::u128_overflowing_sub(v0, v1) {
+    Result::Ok(v12) => blk5,
+    Result::Err(v13) => blk9,
+  })
+
+blk5:
+Statements:
+End:
+  Goto(blk6, {v12 -> v8, v1 -> v9})
+
+blk6:
+Statements:
+End:
+  Match(match core::integer::u128_overflowing_add(v8, v9) {
+    Result::Ok(v14) => blk7,
+    Result::Err(v15) => blk8,
+  })
+
+blk7:
+Statements:
+  (v16: (core::integer::u128,)) <- struct_construct(v14)
+  (v17: core::panics::PanicResult::<(core::integer::u128,)>) <- PanicResult::Ok(v16)
+End:
+  Return(v17)
+
+blk8:
+Statements:
+  (v18: core::integer::u128) <- 9
+  (v19: (core::integer::u128,)) <- struct_construct(v18)
+  (v20: core::panics::PanicResult::<(core::integer::u128,)>) <- PanicResult::Ok(v19)
+End:
+  Return(v20)
+
+blk9:
+Statements:
+  (v21: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<39878429859763533771555484554338820190071>()
+  (v22: core::panics::PanicResult::<(core::integer::u128,)>) <- PanicResult::Err(v21)
+End:
+  Return(v22)
+
+//! > after
+Parameters: v0: core::integer::u128, v1: core::integer::u128, v2: core::integer::u128, v3: core::bool
+blk0 (root):
+Statements:
+End:
+  Match(match_enum(v3) {
+    bool::False(v4) => blk1,
+    bool::True(v5) => blk4,
+  })
+
+blk1:
+Statements:
+End:
+  Match(match core::integer::u128_overflowing_sub(v0, v2) {
+    Result::Ok(v6) => blk2,
+    Result::Err(v7) => blk3,
+  })
+
+blk2:
+Statements:
+End:
+  Goto(blk6, {})
+
+blk3:
+Statements:
+  (v8: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<39878429859763533771555484554338820190071>()
+  (v9: core::panics::PanicResult::<(core::integer::u128,)>) <- PanicResult::Err(v8)
+End:
+  Return(v9)
+
+blk4:
+Statements:
+End:
+  Match(match core::integer::u128_overflowing_sub(v0, v1) {
+    Result::Ok(v10) => blk5,
+    Result::Err(v11) => blk7,
+  })
+
+blk5:
+Statements:
+End:
+  Goto(blk6, {})
+
+blk6:
+Statements:
+  (v12: (core::integer::u128,)) <- struct_construct(v0)
+  (v13: core::panics::PanicResult::<(core::integer::u128,)>) <- PanicResult::Ok(v12)
+End:
+  Return(v13)
+
+blk7:
+Statements:
+  (v14: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<39878429859763533771555484554338820190071>()
+  (v15: core::panics::PanicResult::<(core::integer::u128,)>) <- PanicResult::Err(v14)
+End:
+  Return(v15)
