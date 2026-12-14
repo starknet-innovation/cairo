@@ -16,6 +16,9 @@ use crate::{BlockEnd, BlockId, Lowered, MatchInfo, VariableId};
 
 #[path = "order_join.rs"]
 mod join;
+#[path = "order_translate.rs"]
+mod translate;
+use translate::{Equations, Exact, Pair};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Relation {
@@ -99,6 +102,7 @@ pub(crate) fn fold<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>) {
     let lib = priv_const_folding_info(db);
     let mut facts = Orders::default();
     let mut changes = vec![];
+    let mut defs = Equations::default();
     let mut predecessors = None;
     let mut analysis = None;
     let mut joins = None;
@@ -109,14 +113,19 @@ pub(crate) fn fold<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>) {
         }
         let BlockEnd::Match { info: MatchInfo::Extern(info) } = &block.end else { continue };
         let [a, b] = info.inputs.as_slice() else { continue };
-        let [ok, err] = info.arms.as_slice() else { continue };
         let Some((f, _)) = info.function.get_extern(db) else { continue };
         let eq = lib.eq_fns.contains(&f);
         let add = lib.uadd_fns.contains(&f);
         let sub = lib.usub_fns.contains(&f);
-        if !eq && !add && !sub && !lib.diff_fns.contains(&f) {
+        let signed_add = lib.iadd_fns.contains(&f);
+        let signed_sub = lib.isub_fns.contains(&f);
+        let signed = signed_add || signed_sub;
+        if info.arms.len() != (if signed { 3 } else { 2 })
+            || !(eq || add || sub || signed || lib.diff_fns.contains(&f))
+        {
             continue;
         }
+        let (ok, err) = (&info.arms[0], &info.arms[1]);
         let (x, y) = (a.var_id, b.var_id);
         let ty = lowered.variables[x].ty;
         if [x, y].iter().any(|&v| {
@@ -124,23 +133,50 @@ pub(crate) fn fold<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>) {
             var.ty != ty || var.info.copyable.is_err() || var.info.droppable.is_err()
         }) || info.arms.iter().any(|arm| {
             arm.var_ids.len() != usize::from(!eq)
-                || ((add || sub) && lowered.variables[arm.var_ids[0]].ty != ty)
+                || ((add || sub || signed) && lowered.variables[arm.var_ids[0]].ty != ty)
         }) {
             continue;
         }
         let preds = predecessors.get_or_insert_with(|| compute_predecessor_counts(lowered));
         let unique = |arm: BlockId| arm.0 > id.0 && preds[arm.0] == 1;
+        if (add || sub || signed) && unique(ok.block_id) {
+            defs.insert(
+                ok.var_ids[0],
+                Exact { arm: ok.block_id, sub: sub || signed_sub, lhs: x, rhs: y },
+            );
+        }
+        if signed {
+            continue;
+        }
+        let mut cancelled = None;
+        let pair = Pair::get(&defs, x, y);
         let merge = *has_joins.get_or_insert_with(|| preds.iter().any(|&n| n > 1));
         if !add
-            && (x == y
+            && (pair.is_some()
+                || x == y
                 || facts.edges.contains_key(&x)
                 || facts.edges.contains_key(&y)
                 || (merge && !facts.edges.is_empty()))
         {
             let (dom, uses) = analysis
                 .get_or_insert_with(|| (Dominators::analyze(lowered), UseSites::analyze(lowered)));
+            let pair = pair.filter(|p| p.dominates(dom, id));
+            cancelled = pair.and_then(Pair::cancel);
             let xy = facts.prove(dom, id, x, y);
             let yx = if xy == Some(Strict) { None } else { facts.prove(dom, id, y, x) };
+            let (xy, yx) = if let Some(pair) = pair
+                && select(eq, xy, yx).is_none()
+            {
+                let forward = pair.prove(&mut facts, dom, id).or(xy);
+                let reverse = if select(eq, forward, yx).is_some() {
+                    yx
+                } else {
+                    pair.reverse().prove(&mut facts, dom, id).or(yx)
+                };
+                (forward, reverse)
+            } else {
+                (xy, yx)
+            };
             let selected = select(eq, xy, yx).or_else(|| {
                 if !merge || facts.edges.is_empty() {
                     return None;
@@ -170,6 +206,15 @@ pub(crate) fn fold<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>) {
                 facts.edges.entry(from).or_default().push((to, rel, arm));
             }
         };
+        if let Some((a, b)) = cancelled {
+            if eq {
+                record(a, b, Weak, err.block_id);
+                record(b, a, Weak, err.block_id);
+            } else {
+                record(b, a, Weak, ok.block_id);
+                record(a, b, Strict, err.block_id);
+            }
+        }
         if eq {
             record(x, y, Weak, err.block_id);
             record(y, x, Weak, err.block_id);
