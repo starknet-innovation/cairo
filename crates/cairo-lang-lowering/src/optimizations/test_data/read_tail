@@ -1,0 +1,2315 @@
+//! > Read a triple then advance.
+
+//! > test_runner_name
+test_windows
+
+//! > cairo_code
+#[target_function]
+fn all(s: Span<felt252>) -> (felt252, felt252, felt252, Span<felt252>) {
+    (*s.at(0), *s.at(1), *s.at(2), s.slice(3, s.len() - 3))
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::array::Span::<core::felt252>
+blk0 (root):
+Statements:
+  (v1: @core::array::Array::<core::felt252>) <- struct_destructure(v0)
+End:
+  Match(match core::array::array_snapshot_pop_front::<core::felt252>(v1) {
+    Option::Some(v2, v3) => blk1,
+    Option::None(v4) => blk10,
+  })
+
+blk1:
+Statements:
+  (v5: core::integer::u32) <- 1
+End:
+  Match(match core::array::array_get::<core::felt252>(v1, v5) {
+    Option::Some(v6) => blk2,
+    Option::None => blk9,
+  })
+
+blk2:
+Statements:
+  (v7: core::integer::u32) <- 2
+End:
+  Match(match core::array::array_get::<core::felt252>(v1, v7) {
+    Option::Some(v8) => blk3,
+    Option::None => blk8,
+  })
+
+blk3:
+Statements:
+  (v9: core::integer::u32) <- core::array::array_len::<core::felt252>(v1)
+  (v10: core::integer::u32) <- 3
+End:
+  Match(match core::integer::u32_overflowing_sub(v9, v10) {
+    Result::Ok(v11) => blk4,
+    Result::Err(v12) => blk7,
+  })
+
+blk4:
+Statements:
+End:
+  Match(match core::array::array_slice::<core::felt252>(v1, v10, v11) {
+    Option::Some(v13) => blk5,
+    Option::None => blk6,
+  })
+
+blk5:
+Statements:
+  (v14: @core::felt252) <- unbox(v3)
+  (v15: @core::felt252) <- unbox(v6)
+  (v16: @core::felt252) <- unbox(v8)
+  (v17: core::felt252) <- desnap(v14)
+  (v18: core::felt252) <- desnap(v15)
+  (v19: core::felt252) <- desnap(v16)
+  (v20: core::array::Span::<core::felt252>) <- struct_construct(v13)
+  (v21: (core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)) <- struct_construct(v17, v18, v19, v20)
+  (v22: ((core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>),)) <- struct_construct(v21)
+  (v23: core::panics::PanicResult::<((core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>),)>) <- PanicResult::Ok(v22)
+End:
+  Return(v23)
+
+blk6:
+Statements:
+End:
+  Goto(blk11, {})
+
+blk7:
+Statements:
+  (v24: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<155785504329508738615720351733824384887>()
+  (v25: core::panics::PanicResult::<((core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>),)>) <- PanicResult::Err(v24)
+End:
+  Return(v25)
+
+blk8:
+Statements:
+End:
+  Goto(blk11, {})
+
+blk9:
+Statements:
+End:
+  Goto(blk11, {})
+
+blk10:
+Statements:
+End:
+  Goto(blk11, {})
+
+blk11:
+Statements:
+  (v26: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<1637570914057682275393755530660268060279989363>()
+  (v27: core::panics::PanicResult::<((core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>),)>) <- PanicResult::Err(v26)
+End:
+  Return(v27)
+
+//! > after
+Parameters: v0: core::array::Span::<core::felt252>
+blk0 (root):
+Statements:
+  (v1: @core::array::Array::<core::felt252>) <- struct_destructure(v0)
+End:
+  Match(match core::array::array_snapshot_multi_pop_front::<[core::felt252; 3], core::array::FixedSizedArrayInfoImpl::<core::felt252, 3>>(v1) {
+    Option::Some(v2, v3) => blk1,
+    Option::None(v4) => blk4,
+  })
+
+blk1:
+Statements:
+  (v5: core::integer::u32) <- core::array::array_len::<core::felt252>(v1)
+  (v6: core::integer::u32) <- 3
+End:
+  Match(match core::integer::u32_overflowing_sub(v5, v6) {
+    Result::Ok(v7) => blk2,
+    Result::Err(v8) => blk3,
+  })
+
+blk2:
+Statements:
+  (v9: core::box::Box::<@[core::felt252; 3]>) <- core::box::box_forward_snapshot::<[core::felt252; 3]>(v3)
+  (v10: @[core::felt252; 3]) <- unbox(v9)
+  (v11: @core::felt252, v12: @core::felt252, v13: @core::felt252) <- struct_destructure(v10)
+  (v14: core::felt252) <- desnap(v11)
+  (v15: core::felt252) <- desnap(v12)
+  (v16: core::felt252) <- desnap(v13)
+  (v17: core::array::Span::<core::felt252>) <- struct_construct(v2)
+  (v18: (core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)) <- struct_construct(v14, v15, v16, v17)
+  (v19: ((core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>),)) <- struct_construct(v18)
+  (v20: core::panics::PanicResult::<((core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>),)>) <- PanicResult::Ok(v19)
+End:
+  Return(v20)
+
+blk3:
+Statements:
+  (v21: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<155785504329508738615720351733824384887>()
+  (v22: core::panics::PanicResult::<((core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>),)>) <- PanicResult::Err(v21)
+End:
+  Return(v22)
+
+blk4:
+Statements:
+  (v23: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<1637570914057682275393755530660268060279989363>()
+  (v24: core::panics::PanicResult::<((core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>),)>) <- PanicResult::Err(v23)
+End:
+  Return(v24)
+
+//! > lowering_diagnostics
+
+//! > ==========================================================================
+
+//! > Short Option input keeps its original failure.
+
+//! > test_runner_name
+test_windows
+
+//! > cairo_code
+#[target_function]
+fn opt(s: Span<felt252>) -> Option<(felt252, felt252, felt252, Span<felt252>)> {
+    Some((*s.get(0)?.unbox(), *s.get(1)?.unbox(), *s.get(2)?.unbox(), s.slice(3, s.len() - 3)))
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::array::Span::<core::felt252>
+blk0 (root):
+Statements:
+  (v1: @core::array::Array::<core::felt252>) <- struct_destructure(v0)
+End:
+  Match(match core::array::array_snapshot_pop_front::<core::felt252>(v1) {
+    Option::Some(v2, v3) => blk1,
+    Option::None(v4) => blk10,
+  })
+
+blk1:
+Statements:
+  (v5: core::integer::u32) <- 1
+End:
+  Match(match core::array::array_get::<core::felt252>(v1, v5) {
+    Option::Some(v6) => blk2,
+    Option::None => blk9,
+  })
+
+blk2:
+Statements:
+  (v7: core::integer::u32) <- 2
+End:
+  Match(match core::array::array_get::<core::felt252>(v1, v7) {
+    Option::Some(v8) => blk3,
+    Option::None => blk8,
+  })
+
+blk3:
+Statements:
+  (v9: core::integer::u32) <- core::array::array_len::<core::felt252>(v1)
+  (v10: core::integer::u32) <- 3
+End:
+  Match(match core::integer::u32_overflowing_sub(v9, v10) {
+    Result::Ok(v11) => blk4,
+    Result::Err(v12) => blk7,
+  })
+
+blk4:
+Statements:
+End:
+  Match(match core::array::array_slice::<core::felt252>(v1, v10, v11) {
+    Option::Some(v13) => blk5,
+    Option::None => blk6,
+  })
+
+blk5:
+Statements:
+  (v14: @core::felt252) <- unbox(v3)
+  (v15: core::felt252) <- desnap(v14)
+  (v16: @core::felt252) <- unbox(v6)
+  (v17: core::felt252) <- desnap(v16)
+  (v18: @core::felt252) <- unbox(v8)
+  (v19: core::felt252) <- desnap(v18)
+  (v20: core::array::Span::<core::felt252>) <- struct_construct(v13)
+  (v21: (core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)) <- struct_construct(v15, v17, v19, v20)
+  (v22: core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>) <- Option::Some(v21)
+  (v23: (core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)) <- struct_construct(v22)
+  (v24: core::panics::PanicResult::<(core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)>) <- PanicResult::Ok(v23)
+End:
+  Return(v24)
+
+blk6:
+Statements:
+  (v25: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<1637570914057682275393755530660268060279989363>()
+  (v26: core::panics::PanicResult::<(core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)>) <- PanicResult::Err(v25)
+End:
+  Return(v26)
+
+blk7:
+Statements:
+  (v27: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<155785504329508738615720351733824384887>()
+  (v28: core::panics::PanicResult::<(core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)>) <- PanicResult::Err(v27)
+End:
+  Return(v28)
+
+blk8:
+Statements:
+End:
+  Goto(blk11, {})
+
+blk9:
+Statements:
+End:
+  Goto(blk11, {})
+
+blk10:
+Statements:
+End:
+  Goto(blk11, {})
+
+blk11:
+Statements:
+  (v29: ()) <- struct_construct()
+  (v30: core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>) <- Option::None(v29)
+  (v31: (core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)) <- struct_construct(v30)
+  (v32: core::panics::PanicResult::<(core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)>) <- PanicResult::Ok(v31)
+End:
+  Return(v32)
+
+//! > after
+Parameters: v0: core::array::Span::<core::felt252>
+blk0 (root):
+Statements:
+  (v1: @core::array::Array::<core::felt252>) <- struct_destructure(v0)
+End:
+  Match(match core::array::array_snapshot_multi_pop_front::<[core::felt252; 3], core::array::FixedSizedArrayInfoImpl::<core::felt252, 3>>(v1) {
+    Option::Some(v2, v3) => blk1,
+    Option::None(v4) => blk4,
+  })
+
+blk1:
+Statements:
+  (v5: core::integer::u32) <- core::array::array_len::<core::felt252>(v1)
+  (v6: core::integer::u32) <- 3
+End:
+  Match(match core::integer::u32_overflowing_sub(v5, v6) {
+    Result::Ok(v7) => blk2,
+    Result::Err(v8) => blk3,
+  })
+
+blk2:
+Statements:
+  (v9: core::box::Box::<@[core::felt252; 3]>) <- core::box::box_forward_snapshot::<[core::felt252; 3]>(v3)
+  (v10: @[core::felt252; 3]) <- unbox(v9)
+  (v11: @core::felt252, v12: @core::felt252, v13: @core::felt252) <- struct_destructure(v10)
+  (v14: core::felt252) <- desnap(v11)
+  (v15: core::felt252) <- desnap(v12)
+  (v16: core::felt252) <- desnap(v13)
+  (v17: core::array::Span::<core::felt252>) <- struct_construct(v2)
+  (v18: (core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)) <- struct_construct(v14, v15, v16, v17)
+  (v19: core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>) <- Option::Some(v18)
+  (v20: (core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)) <- struct_construct(v19)
+  (v21: core::panics::PanicResult::<(core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)>) <- PanicResult::Ok(v20)
+End:
+  Return(v21)
+
+blk3:
+Statements:
+  (v22: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<155785504329508738615720351733824384887>()
+  (v23: core::panics::PanicResult::<(core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)>) <- PanicResult::Err(v22)
+End:
+  Return(v23)
+
+blk4:
+Statements:
+  (v24: ()) <- struct_construct()
+  (v25: core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>) <- Option::None(v24)
+  (v26: (core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)) <- struct_construct(v25)
+  (v27: core::panics::PanicResult::<(core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)>) <- PanicResult::Ok(v26)
+End:
+  Return(v27)
+
+//! > lowering_diagnostics
+
+//! > ==========================================================================
+
+//! > One selected multiword field plus a tail.
+
+//! > test_runner_name
+test_windows
+
+//! > cairo_code
+#[target_function]
+fn last(s: Span<u256>) -> (u256, Span<u256>) {
+    (*s.at(7), s.slice(8, s.len() - 8))
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::array::Span::<core::integer::u256>
+blk0 (root):
+Statements:
+  (v1: core::integer::u32) <- 7
+  (v2: @core::array::Array::<core::integer::u256>) <- struct_destructure(v0)
+End:
+  Match(match core::array::array_get::<core::integer::u256>(v2, v1) {
+    Option::Some(v3) => blk1,
+    Option::None => blk6,
+  })
+
+blk1:
+Statements:
+  (v4: core::integer::u32) <- core::array::array_len::<core::integer::u256>(v2)
+  (v5: core::integer::u32) <- 8
+End:
+  Match(match core::integer::u32_overflowing_sub(v4, v5) {
+    Result::Ok(v6) => blk2,
+    Result::Err(v7) => blk5,
+  })
+
+blk2:
+Statements:
+End:
+  Match(match core::array::array_slice::<core::integer::u256>(v2, v5, v6) {
+    Option::Some(v8) => blk3,
+    Option::None => blk4,
+  })
+
+blk3:
+Statements:
+  (v9: @core::integer::u256) <- unbox(v3)
+  (v10: core::integer::u256) <- desnap(v9)
+  (v11: core::array::Span::<core::integer::u256>) <- struct_construct(v8)
+  (v12: (core::integer::u256, core::array::Span::<core::integer::u256>)) <- struct_construct(v10, v11)
+  (v13: ((core::integer::u256, core::array::Span::<core::integer::u256>),)) <- struct_construct(v12)
+  (v14: core::panics::PanicResult::<((core::integer::u256, core::array::Span::<core::integer::u256>),)>) <- PanicResult::Ok(v13)
+End:
+  Return(v14)
+
+blk4:
+Statements:
+End:
+  Goto(blk7, {})
+
+blk5:
+Statements:
+  (v15: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<155785504329508738615720351733824384887>()
+  (v16: core::panics::PanicResult::<((core::integer::u256, core::array::Span::<core::integer::u256>),)>) <- PanicResult::Err(v15)
+End:
+  Return(v16)
+
+blk6:
+Statements:
+End:
+  Goto(blk7, {})
+
+blk7:
+Statements:
+  (v17: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<1637570914057682275393755530660268060279989363>()
+  (v18: core::panics::PanicResult::<((core::integer::u256, core::array::Span::<core::integer::u256>),)>) <- PanicResult::Err(v17)
+End:
+  Return(v18)
+
+//! > after
+Parameters: v0: core::array::Span::<core::integer::u256>
+blk0 (root):
+Statements:
+  (v1: @core::array::Array::<core::integer::u256>) <- struct_destructure(v0)
+End:
+  Match(match core::array::array_snapshot_multi_pop_front::<[core::integer::u256; 8], core::array::FixedSizedArrayInfoImpl::<core::integer::u256, 8>>(v1) {
+    Option::Some(v2, v3) => blk1,
+    Option::None(v4) => blk4,
+  })
+
+blk1:
+Statements:
+  (v5: core::integer::u32) <- core::array::array_len::<core::integer::u256>(v1)
+  (v6: core::integer::u32) <- 8
+End:
+  Match(match core::integer::u32_overflowing_sub(v5, v6) {
+    Result::Ok(v7) => blk2,
+    Result::Err(v8) => blk3,
+  })
+
+blk2:
+Statements:
+  (v9: core::box::Box::<@[core::integer::u256; 8]>) <- core::box::box_forward_snapshot::<[core::integer::u256; 8]>(v3)
+  (v10: @[core::integer::u256; 8]) <- unbox(v9)
+  (v11: @core::integer::u256, v12: @core::integer::u256, v13: @core::integer::u256, v14: @core::integer::u256, v15: @core::integer::u256, v16: @core::integer::u256, v17: @core::integer::u256, v18: @core::integer::u256) <- struct_destructure(v10)
+  (v19: core::integer::u256) <- desnap(v18)
+  (v20: core::array::Span::<core::integer::u256>) <- struct_construct(v2)
+  (v21: (core::integer::u256, core::array::Span::<core::integer::u256>)) <- struct_construct(v19, v20)
+  (v22: ((core::integer::u256, core::array::Span::<core::integer::u256>),)) <- struct_construct(v21)
+  (v23: core::panics::PanicResult::<((core::integer::u256, core::array::Span::<core::integer::u256>),)>) <- PanicResult::Ok(v22)
+End:
+  Return(v23)
+
+blk3:
+Statements:
+  (v24: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<155785504329508738615720351733824384887>()
+  (v25: core::panics::PanicResult::<((core::integer::u256, core::array::Span::<core::integer::u256>),)>) <- PanicResult::Err(v24)
+End:
+  Return(v25)
+
+blk4:
+Statements:
+  (v26: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<1637570914057682275393755530660268060279989363>()
+  (v27: core::panics::PanicResult::<((core::integer::u256, core::array::Span::<core::integer::u256>),)>) <- PanicResult::Err(v26)
+End:
+  Return(v27)
+
+//! > lowering_diagnostics
+
+//! > ==========================================================================
+
+//! > Preserve selected order when forwarding the tail.
+
+//! > test_runner_name
+test_windows
+
+//! > cairo_code
+#[target_function]
+fn mixed(s: Span<u32>) -> (u32, u32, Span<u32>) {
+    (*s.at(3), *s.at(1), s.slice(4, s.len() - 4))
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::array::Span::<core::integer::u32>
+blk0 (root):
+Statements:
+  (v1: core::integer::u32) <- 3
+  (v2: @core::array::Array::<core::integer::u32>) <- struct_destructure(v0)
+End:
+  Match(match core::array::array_get::<core::integer::u32>(v2, v1) {
+    Option::Some(v3) => blk1,
+    Option::None => blk8,
+  })
+
+blk1:
+Statements:
+  (v4: core::integer::u32) <- 1
+End:
+  Match(match core::array::array_get::<core::integer::u32>(v2, v4) {
+    Option::Some(v5) => blk2,
+    Option::None => blk7,
+  })
+
+blk2:
+Statements:
+  (v6: core::integer::u32) <- core::array::array_len::<core::integer::u32>(v2)
+  (v7: core::integer::u32) <- 4
+End:
+  Match(match core::integer::u32_overflowing_sub(v6, v7) {
+    Result::Ok(v8) => blk3,
+    Result::Err(v9) => blk6,
+  })
+
+blk3:
+Statements:
+End:
+  Match(match core::array::array_slice::<core::integer::u32>(v2, v7, v8) {
+    Option::Some(v10) => blk4,
+    Option::None => blk5,
+  })
+
+blk4:
+Statements:
+  (v11: @core::integer::u32) <- unbox(v3)
+  (v12: @core::integer::u32) <- unbox(v5)
+  (v13: core::integer::u32) <- desnap(v11)
+  (v14: core::integer::u32) <- desnap(v12)
+  (v15: core::array::Span::<core::integer::u32>) <- struct_construct(v10)
+  (v16: (core::integer::u32, core::integer::u32, core::array::Span::<core::integer::u32>)) <- struct_construct(v13, v14, v15)
+  (v17: ((core::integer::u32, core::integer::u32, core::array::Span::<core::integer::u32>),)) <- struct_construct(v16)
+  (v18: core::panics::PanicResult::<((core::integer::u32, core::integer::u32, core::array::Span::<core::integer::u32>),)>) <- PanicResult::Ok(v17)
+End:
+  Return(v18)
+
+blk5:
+Statements:
+End:
+  Goto(blk9, {})
+
+blk6:
+Statements:
+  (v19: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<155785504329508738615720351733824384887>()
+  (v20: core::panics::PanicResult::<((core::integer::u32, core::integer::u32, core::array::Span::<core::integer::u32>),)>) <- PanicResult::Err(v19)
+End:
+  Return(v20)
+
+blk7:
+Statements:
+End:
+  Goto(blk9, {})
+
+blk8:
+Statements:
+End:
+  Goto(blk9, {})
+
+blk9:
+Statements:
+  (v21: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<1637570914057682275393755530660268060279989363>()
+  (v22: core::panics::PanicResult::<((core::integer::u32, core::integer::u32, core::array::Span::<core::integer::u32>),)>) <- PanicResult::Err(v21)
+End:
+  Return(v22)
+
+//! > after
+Parameters: v0: core::array::Span::<core::integer::u32>
+blk0 (root):
+Statements:
+  (v1: @core::array::Array::<core::integer::u32>) <- struct_destructure(v0)
+End:
+  Match(match core::array::array_snapshot_multi_pop_front::<[core::integer::u32; 4], core::array::FixedSizedArrayInfoImpl::<core::integer::u32, 4>>(v1) {
+    Option::Some(v2, v3) => blk1,
+    Option::None(v4) => blk4,
+  })
+
+blk1:
+Statements:
+  (v5: core::integer::u32) <- core::array::array_len::<core::integer::u32>(v1)
+  (v6: core::integer::u32) <- 4
+End:
+  Match(match core::integer::u32_overflowing_sub(v5, v6) {
+    Result::Ok(v7) => blk2,
+    Result::Err(v8) => blk3,
+  })
+
+blk2:
+Statements:
+  (v9: core::box::Box::<@[core::integer::u32; 4]>) <- core::box::box_forward_snapshot::<[core::integer::u32; 4]>(v3)
+  (v10: @[core::integer::u32; 4]) <- unbox(v9)
+  (v11: @core::integer::u32, v12: @core::integer::u32, v13: @core::integer::u32, v14: @core::integer::u32) <- struct_destructure(v10)
+  (v15: core::integer::u32) <- desnap(v14)
+  (v16: core::integer::u32) <- desnap(v12)
+  (v17: core::array::Span::<core::integer::u32>) <- struct_construct(v2)
+  (v18: (core::integer::u32, core::integer::u32, core::array::Span::<core::integer::u32>)) <- struct_construct(v15, v16, v17)
+  (v19: ((core::integer::u32, core::integer::u32, core::array::Span::<core::integer::u32>),)) <- struct_construct(v18)
+  (v20: core::panics::PanicResult::<((core::integer::u32, core::integer::u32, core::array::Span::<core::integer::u32>),)>) <- PanicResult::Ok(v19)
+End:
+  Return(v20)
+
+blk3:
+Statements:
+  (v21: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<155785504329508738615720351733824384887>()
+  (v22: core::panics::PanicResult::<((core::integer::u32, core::integer::u32, core::array::Span::<core::integer::u32>),)>) <- PanicResult::Err(v21)
+End:
+  Return(v22)
+
+blk4:
+Statements:
+  (v23: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<1637570914057682275393755530660268060279989363>()
+  (v24: core::panics::PanicResult::<((core::integer::u32, core::integer::u32, core::array::Span::<core::integer::u32>),)>) <- PanicResult::Err(v23)
+End:
+  Return(v24)
+
+//! > lowering_diagnostics
+
+//! > ==========================================================================
+
+//! > Advance only on complete success.
+
+//! > test_runner_name
+test_windows
+
+//! > cairo_code
+#[target_function]
+fn update(ref s: Span<u64>) -> Option<(u64, u64, u64)> {
+    let a = *s.get(0)?.unbox();
+    let b = *s.get(1)?.unbox();
+    let c = *s.get(2)?.unbox();
+    s = s.slice(3, s.len() - 3);
+    Some((a, b, c))
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::array::Span::<core::integer::u64>
+blk0 (root):
+Statements:
+  (v1: @core::array::Array::<core::integer::u64>) <- struct_destructure(v0)
+End:
+  Match(match core::array::array_snapshot_pop_front::<core::integer::u64>(v1) {
+    Option::Some(v2, v3) => blk1,
+    Option::None(v4) => blk10,
+  })
+
+blk1:
+Statements:
+  (v5: core::integer::u32) <- 1
+End:
+  Match(match core::array::array_get::<core::integer::u64>(v1, v5) {
+    Option::Some(v6) => blk2,
+    Option::None => blk9,
+  })
+
+blk2:
+Statements:
+  (v7: core::integer::u32) <- 2
+End:
+  Match(match core::array::array_get::<core::integer::u64>(v1, v7) {
+    Option::Some(v8) => blk3,
+    Option::None => blk8,
+  })
+
+blk3:
+Statements:
+  (v9: core::integer::u32) <- core::array::array_len::<core::integer::u64>(v1)
+  (v10: core::integer::u32) <- 3
+End:
+  Match(match core::integer::u32_overflowing_sub(v9, v10) {
+    Result::Ok(v11) => blk4,
+    Result::Err(v12) => blk7,
+  })
+
+blk4:
+Statements:
+End:
+  Match(match core::array::array_slice::<core::integer::u64>(v1, v10, v11) {
+    Option::Some(v13) => blk5,
+    Option::None => blk6,
+  })
+
+blk5:
+Statements:
+  (v14: @core::integer::u64) <- unbox(v3)
+  (v15: core::integer::u64) <- desnap(v14)
+  (v16: @core::integer::u64) <- unbox(v6)
+  (v17: core::integer::u64) <- desnap(v16)
+  (v18: @core::integer::u64) <- unbox(v8)
+  (v19: core::integer::u64) <- desnap(v18)
+  (v20: core::array::Span::<core::integer::u64>) <- struct_construct(v13)
+  (v21: (core::integer::u64, core::integer::u64, core::integer::u64)) <- struct_construct(v15, v17, v19)
+  (v22: core::option::Option::<(core::integer::u64, core::integer::u64, core::integer::u64)>) <- Option::Some(v21)
+  (v23: (core::array::Span::<core::integer::u64>, core::option::Option::<(core::integer::u64, core::integer::u64, core::integer::u64)>)) <- struct_construct(v20, v22)
+  (v24: core::panics::PanicResult::<(core::array::Span::<core::integer::u64>, core::option::Option::<(core::integer::u64, core::integer::u64, core::integer::u64)>)>) <- PanicResult::Ok(v23)
+End:
+  Return(v24)
+
+blk6:
+Statements:
+  (v25: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<1637570914057682275393755530660268060279989363>()
+  (v26: core::panics::PanicResult::<(core::array::Span::<core::integer::u64>, core::option::Option::<(core::integer::u64, core::integer::u64, core::integer::u64)>)>) <- PanicResult::Err(v25)
+End:
+  Return(v26)
+
+blk7:
+Statements:
+  (v27: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<155785504329508738615720351733824384887>()
+  (v28: core::panics::PanicResult::<(core::array::Span::<core::integer::u64>, core::option::Option::<(core::integer::u64, core::integer::u64, core::integer::u64)>)>) <- PanicResult::Err(v27)
+End:
+  Return(v28)
+
+blk8:
+Statements:
+End:
+  Goto(blk11, {})
+
+blk9:
+Statements:
+End:
+  Goto(blk11, {})
+
+blk10:
+Statements:
+End:
+  Goto(blk11, {})
+
+blk11:
+Statements:
+  (v29: ()) <- struct_construct()
+  (v30: core::option::Option::<(core::integer::u64, core::integer::u64, core::integer::u64)>) <- Option::None(v29)
+  (v31: (core::array::Span::<core::integer::u64>, core::option::Option::<(core::integer::u64, core::integer::u64, core::integer::u64)>)) <- struct_construct(v0, v30)
+  (v32: core::panics::PanicResult::<(core::array::Span::<core::integer::u64>, core::option::Option::<(core::integer::u64, core::integer::u64, core::integer::u64)>)>) <- PanicResult::Ok(v31)
+End:
+  Return(v32)
+
+//! > after
+Parameters: v0: core::array::Span::<core::integer::u64>
+blk0 (root):
+Statements:
+  (v1: @core::array::Array::<core::integer::u64>) <- struct_destructure(v0)
+End:
+  Match(match core::array::array_snapshot_multi_pop_front::<[core::integer::u64; 3], core::array::FixedSizedArrayInfoImpl::<core::integer::u64, 3>>(v1) {
+    Option::Some(v2, v3) => blk1,
+    Option::None(v4) => blk4,
+  })
+
+blk1:
+Statements:
+  (v5: core::integer::u32) <- core::array::array_len::<core::integer::u64>(v1)
+  (v6: core::integer::u32) <- 3
+End:
+  Match(match core::integer::u32_overflowing_sub(v5, v6) {
+    Result::Ok(v7) => blk2,
+    Result::Err(v8) => blk3,
+  })
+
+blk2:
+Statements:
+  (v9: core::box::Box::<@[core::integer::u64; 3]>) <- core::box::box_forward_snapshot::<[core::integer::u64; 3]>(v3)
+  (v10: @[core::integer::u64; 3]) <- unbox(v9)
+  (v11: @core::integer::u64, v12: @core::integer::u64, v13: @core::integer::u64) <- struct_destructure(v10)
+  (v14: core::integer::u64) <- desnap(v11)
+  (v15: core::integer::u64) <- desnap(v12)
+  (v16: core::integer::u64) <- desnap(v13)
+  (v17: core::array::Span::<core::integer::u64>) <- struct_construct(v2)
+  (v18: (core::integer::u64, core::integer::u64, core::integer::u64)) <- struct_construct(v14, v15, v16)
+  (v19: core::option::Option::<(core::integer::u64, core::integer::u64, core::integer::u64)>) <- Option::Some(v18)
+  (v20: (core::array::Span::<core::integer::u64>, core::option::Option::<(core::integer::u64, core::integer::u64, core::integer::u64)>)) <- struct_construct(v17, v19)
+  (v21: core::panics::PanicResult::<(core::array::Span::<core::integer::u64>, core::option::Option::<(core::integer::u64, core::integer::u64, core::integer::u64)>)>) <- PanicResult::Ok(v20)
+End:
+  Return(v21)
+
+blk3:
+Statements:
+  (v22: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<155785504329508738615720351733824384887>()
+  (v23: core::panics::PanicResult::<(core::array::Span::<core::integer::u64>, core::option::Option::<(core::integer::u64, core::integer::u64, core::integer::u64)>)>) <- PanicResult::Err(v22)
+End:
+  Return(v23)
+
+blk4:
+Statements:
+  (v24: ()) <- struct_construct()
+  (v25: core::option::Option::<(core::integer::u64, core::integer::u64, core::integer::u64)>) <- Option::None(v24)
+  (v26: (core::array::Span::<core::integer::u64>, core::option::Option::<(core::integer::u64, core::integer::u64, core::integer::u64)>)) <- struct_construct(v0, v25)
+  (v27: core::panics::PanicResult::<(core::array::Span::<core::integer::u64>, core::option::Option::<(core::integer::u64, core::integer::u64, core::integer::u64)>)>) <- PanicResult::Ok(v26)
+End:
+  Return(v27)
+
+//! > lowering_diagnostics
+
+//! > ==========================================================================
+
+//! > A shorter cut keeps overlap.
+
+//! > test_runner_name
+test_windows
+
+//! > cairo_code
+#[target_function]
+fn cut(s: Span<felt252>) -> Option<(felt252, felt252, felt252, Span<felt252>)> {
+    Some((*s.get(0)?.unbox(), *s.get(1)?.unbox(), *s.get(2)?.unbox(), s.slice(2, s.len() - 2)))
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::array::Span::<core::felt252>
+blk0 (root):
+Statements:
+  (v1: @core::array::Array::<core::felt252>) <- struct_destructure(v0)
+End:
+  Match(match core::array::array_snapshot_pop_front::<core::felt252>(v1) {
+    Option::Some(v2, v3) => blk1,
+    Option::None(v4) => blk10,
+  })
+
+blk1:
+Statements:
+  (v5: core::integer::u32) <- 1
+End:
+  Match(match core::array::array_get::<core::felt252>(v1, v5) {
+    Option::Some(v6) => blk2,
+    Option::None => blk9,
+  })
+
+blk2:
+Statements:
+  (v7: core::integer::u32) <- 2
+End:
+  Match(match core::array::array_get::<core::felt252>(v1, v7) {
+    Option::Some(v8) => blk3,
+    Option::None => blk8,
+  })
+
+blk3:
+Statements:
+  (v9: core::integer::u32) <- core::array::array_len::<core::felt252>(v1)
+End:
+  Match(match core::integer::u32_overflowing_sub(v9, v7) {
+    Result::Ok(v10) => blk4,
+    Result::Err(v11) => blk7,
+  })
+
+blk4:
+Statements:
+End:
+  Match(match core::array::array_slice::<core::felt252>(v1, v7, v10) {
+    Option::Some(v12) => blk5,
+    Option::None => blk6,
+  })
+
+blk5:
+Statements:
+  (v13: @core::felt252) <- unbox(v3)
+  (v14: core::felt252) <- desnap(v13)
+  (v15: @core::felt252) <- unbox(v6)
+  (v16: core::felt252) <- desnap(v15)
+  (v17: @core::felt252) <- unbox(v8)
+  (v18: core::felt252) <- desnap(v17)
+  (v19: core::array::Span::<core::felt252>) <- struct_construct(v12)
+  (v20: (core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)) <- struct_construct(v14, v16, v18, v19)
+  (v21: core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>) <- Option::Some(v20)
+  (v22: (core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)) <- struct_construct(v21)
+  (v23: core::panics::PanicResult::<(core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)>) <- PanicResult::Ok(v22)
+End:
+  Return(v23)
+
+blk6:
+Statements:
+  (v24: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<1637570914057682275393755530660268060279989363>()
+  (v25: core::panics::PanicResult::<(core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)>) <- PanicResult::Err(v24)
+End:
+  Return(v25)
+
+blk7:
+Statements:
+  (v26: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<155785504329508738615720351733824384887>()
+  (v27: core::panics::PanicResult::<(core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)>) <- PanicResult::Err(v26)
+End:
+  Return(v27)
+
+blk8:
+Statements:
+End:
+  Goto(blk11, {})
+
+blk9:
+Statements:
+End:
+  Goto(blk11, {})
+
+blk10:
+Statements:
+End:
+  Goto(blk11, {})
+
+blk11:
+Statements:
+  (v28: ()) <- struct_construct()
+  (v29: core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>) <- Option::None(v28)
+  (v30: (core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)) <- struct_construct(v29)
+  (v31: core::panics::PanicResult::<(core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)>) <- PanicResult::Ok(v30)
+End:
+  Return(v31)
+
+//! > after
+Parameters: v0: core::array::Span::<core::felt252>
+blk0 (root):
+Statements:
+  (v1: @core::array::Array::<core::felt252>) <- struct_destructure(v0)
+End:
+  Match(match core::array::array_snapshot_pop_front::<core::felt252>(v1) {
+    Option::Some(v2, v3) => blk1,
+    Option::None(v4) => blk10,
+  })
+
+blk1:
+Statements:
+  (v5: core::integer::u32) <- 1
+End:
+  Match(match core::array::array_get::<core::felt252>(v1, v5) {
+    Option::Some(v6) => blk2,
+    Option::None => blk9,
+  })
+
+blk2:
+Statements:
+  (v7: core::integer::u32) <- 2
+End:
+  Match(match core::array::array_get::<core::felt252>(v1, v7) {
+    Option::Some(v8) => blk3,
+    Option::None => blk8,
+  })
+
+blk3:
+Statements:
+  (v9: core::integer::u32) <- core::array::array_len::<core::felt252>(v1)
+End:
+  Match(match core::integer::u32_overflowing_sub(v9, v7) {
+    Result::Ok(v10) => blk4,
+    Result::Err(v11) => blk7,
+  })
+
+blk4:
+Statements:
+End:
+  Match(match core::array::array_slice::<core::felt252>(v1, v7, v10) {
+    Option::Some(v12) => blk5,
+    Option::None => blk6,
+  })
+
+blk5:
+Statements:
+  (v13: @core::felt252) <- unbox(v3)
+  (v14: core::felt252) <- desnap(v13)
+  (v15: @core::felt252) <- unbox(v6)
+  (v16: core::felt252) <- desnap(v15)
+  (v17: @core::felt252) <- unbox(v8)
+  (v18: core::felt252) <- desnap(v17)
+  (v19: core::array::Span::<core::felt252>) <- struct_construct(v12)
+  (v20: (core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)) <- struct_construct(v14, v16, v18, v19)
+  (v21: core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>) <- Option::Some(v20)
+  (v22: (core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)) <- struct_construct(v21)
+  (v23: core::panics::PanicResult::<(core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)>) <- PanicResult::Ok(v22)
+End:
+  Return(v23)
+
+blk6:
+Statements:
+  (v24: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<1637570914057682275393755530660268060279989363>()
+  (v25: core::panics::PanicResult::<(core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)>) <- PanicResult::Err(v24)
+End:
+  Return(v25)
+
+blk7:
+Statements:
+  (v26: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<155785504329508738615720351733824384887>()
+  (v27: core::panics::PanicResult::<(core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)>) <- PanicResult::Err(v26)
+End:
+  Return(v27)
+
+blk8:
+Statements:
+End:
+  Goto(blk11, {})
+
+blk9:
+Statements:
+End:
+  Goto(blk11, {})
+
+blk10:
+Statements:
+End:
+  Goto(blk11, {})
+
+blk11:
+Statements:
+  (v28: ()) <- struct_construct()
+  (v29: core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>) <- Option::None(v28)
+  (v30: (core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)) <- struct_construct(v29)
+  (v31: core::panics::PanicResult::<(core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)>) <- PanicResult::Ok(v30)
+End:
+  Return(v31)
+
+//! > lowering_diagnostics
+
+//! > ==========================================================================
+
+//! > A longer cut still checks underflow.
+
+//! > test_runner_name
+test_windows
+
+//! > cairo_code
+#[target_function]
+fn cut(s: Span<felt252>) -> Option<(felt252, felt252, felt252, Span<felt252>)> {
+    Some((*s.get(0)?.unbox(), *s.get(1)?.unbox(), *s.get(2)?.unbox(), s.slice(4, s.len() - 4)))
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::array::Span::<core::felt252>
+blk0 (root):
+Statements:
+  (v1: @core::array::Array::<core::felt252>) <- struct_destructure(v0)
+End:
+  Match(match core::array::array_snapshot_pop_front::<core::felt252>(v1) {
+    Option::Some(v2, v3) => blk1,
+    Option::None(v4) => blk10,
+  })
+
+blk1:
+Statements:
+  (v5: core::integer::u32) <- 1
+End:
+  Match(match core::array::array_get::<core::felt252>(v1, v5) {
+    Option::Some(v6) => blk2,
+    Option::None => blk9,
+  })
+
+blk2:
+Statements:
+  (v7: core::integer::u32) <- 2
+End:
+  Match(match core::array::array_get::<core::felt252>(v1, v7) {
+    Option::Some(v8) => blk3,
+    Option::None => blk8,
+  })
+
+blk3:
+Statements:
+  (v9: core::integer::u32) <- core::array::array_len::<core::felt252>(v1)
+  (v10: core::integer::u32) <- 4
+End:
+  Match(match core::integer::u32_overflowing_sub(v9, v10) {
+    Result::Ok(v11) => blk4,
+    Result::Err(v12) => blk7,
+  })
+
+blk4:
+Statements:
+End:
+  Match(match core::array::array_slice::<core::felt252>(v1, v10, v11) {
+    Option::Some(v13) => blk5,
+    Option::None => blk6,
+  })
+
+blk5:
+Statements:
+  (v14: @core::felt252) <- unbox(v3)
+  (v15: core::felt252) <- desnap(v14)
+  (v16: @core::felt252) <- unbox(v6)
+  (v17: core::felt252) <- desnap(v16)
+  (v18: @core::felt252) <- unbox(v8)
+  (v19: core::felt252) <- desnap(v18)
+  (v20: core::array::Span::<core::felt252>) <- struct_construct(v13)
+  (v21: (core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)) <- struct_construct(v15, v17, v19, v20)
+  (v22: core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>) <- Option::Some(v21)
+  (v23: (core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)) <- struct_construct(v22)
+  (v24: core::panics::PanicResult::<(core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)>) <- PanicResult::Ok(v23)
+End:
+  Return(v24)
+
+blk6:
+Statements:
+  (v25: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<1637570914057682275393755530660268060279989363>()
+  (v26: core::panics::PanicResult::<(core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)>) <- PanicResult::Err(v25)
+End:
+  Return(v26)
+
+blk7:
+Statements:
+  (v27: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<155785504329508738615720351733824384887>()
+  (v28: core::panics::PanicResult::<(core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)>) <- PanicResult::Err(v27)
+End:
+  Return(v28)
+
+blk8:
+Statements:
+End:
+  Goto(blk11, {})
+
+blk9:
+Statements:
+End:
+  Goto(blk11, {})
+
+blk10:
+Statements:
+End:
+  Goto(blk11, {})
+
+blk11:
+Statements:
+  (v29: ()) <- struct_construct()
+  (v30: core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>) <- Option::None(v29)
+  (v31: (core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)) <- struct_construct(v30)
+  (v32: core::panics::PanicResult::<(core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)>) <- PanicResult::Ok(v31)
+End:
+  Return(v32)
+
+//! > after
+Parameters: v0: core::array::Span::<core::felt252>
+blk0 (root):
+Statements:
+  (v1: @core::array::Array::<core::felt252>) <- struct_destructure(v0)
+End:
+  Match(match core::array::array_snapshot_pop_front::<core::felt252>(v1) {
+    Option::Some(v2, v3) => blk1,
+    Option::None(v4) => blk10,
+  })
+
+blk1:
+Statements:
+  (v5: core::integer::u32) <- 1
+End:
+  Match(match core::array::array_get::<core::felt252>(v1, v5) {
+    Option::Some(v6) => blk2,
+    Option::None => blk9,
+  })
+
+blk2:
+Statements:
+  (v7: core::integer::u32) <- 2
+End:
+  Match(match core::array::array_get::<core::felt252>(v1, v7) {
+    Option::Some(v8) => blk3,
+    Option::None => blk8,
+  })
+
+blk3:
+Statements:
+  (v9: core::integer::u32) <- core::array::array_len::<core::felt252>(v1)
+  (v10: core::integer::u32) <- 4
+End:
+  Match(match core::integer::u32_overflowing_sub(v9, v10) {
+    Result::Ok(v11) => blk4,
+    Result::Err(v12) => blk7,
+  })
+
+blk4:
+Statements:
+End:
+  Match(match core::array::array_slice::<core::felt252>(v1, v10, v11) {
+    Option::Some(v13) => blk5,
+    Option::None => blk6,
+  })
+
+blk5:
+Statements:
+  (v14: @core::felt252) <- unbox(v3)
+  (v15: core::felt252) <- desnap(v14)
+  (v16: @core::felt252) <- unbox(v6)
+  (v17: core::felt252) <- desnap(v16)
+  (v18: @core::felt252) <- unbox(v8)
+  (v19: core::felt252) <- desnap(v18)
+  (v20: core::array::Span::<core::felt252>) <- struct_construct(v13)
+  (v21: (core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)) <- struct_construct(v15, v17, v19, v20)
+  (v22: core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>) <- Option::Some(v21)
+  (v23: (core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)) <- struct_construct(v22)
+  (v24: core::panics::PanicResult::<(core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)>) <- PanicResult::Ok(v23)
+End:
+  Return(v24)
+
+blk6:
+Statements:
+  (v25: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<1637570914057682275393755530660268060279989363>()
+  (v26: core::panics::PanicResult::<(core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)>) <- PanicResult::Err(v25)
+End:
+  Return(v26)
+
+blk7:
+Statements:
+  (v27: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<155785504329508738615720351733824384887>()
+  (v28: core::panics::PanicResult::<(core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)>) <- PanicResult::Err(v27)
+End:
+  Return(v28)
+
+blk8:
+Statements:
+End:
+  Goto(blk11, {})
+
+blk9:
+Statements:
+End:
+  Goto(blk11, {})
+
+blk10:
+Statements:
+End:
+  Goto(blk11, {})
+
+blk11:
+Statements:
+  (v29: ()) <- struct_construct()
+  (v30: core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>) <- Option::None(v29)
+  (v31: (core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)) <- struct_construct(v30)
+  (v32: core::panics::PanicResult::<(core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)>) <- PanicResult::Ok(v31)
+End:
+  Return(v32)
+
+//! > lowering_diagnostics
+
+//! > ==========================================================================
+
+//! > Starting one element later is out of bounds.
+
+//! > test_runner_name
+test_windows
+
+//! > cairo_code
+#[target_function]
+fn cut(s: Span<felt252>) -> Option<(felt252, felt252, felt252, Span<felt252>)> {
+    Some((*s.get(0)?.unbox(), *s.get(1)?.unbox(), *s.get(2)?.unbox(), s.slice(4, s.len() - 3)))
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::array::Span::<core::felt252>
+blk0 (root):
+Statements:
+  (v1: @core::array::Array::<core::felt252>) <- struct_destructure(v0)
+End:
+  Match(match core::array::array_snapshot_pop_front::<core::felt252>(v1) {
+    Option::Some(v2, v3) => blk1,
+    Option::None(v4) => blk10,
+  })
+
+blk1:
+Statements:
+  (v5: core::integer::u32) <- 1
+End:
+  Match(match core::array::array_get::<core::felt252>(v1, v5) {
+    Option::Some(v6) => blk2,
+    Option::None => blk9,
+  })
+
+blk2:
+Statements:
+  (v7: core::integer::u32) <- 2
+End:
+  Match(match core::array::array_get::<core::felt252>(v1, v7) {
+    Option::Some(v8) => blk3,
+    Option::None => blk8,
+  })
+
+blk3:
+Statements:
+  (v9: core::integer::u32) <- core::array::array_len::<core::felt252>(v1)
+  (v10: core::integer::u32) <- 3
+End:
+  Match(match core::integer::u32_overflowing_sub(v9, v10) {
+    Result::Ok(v11) => blk4,
+    Result::Err(v12) => blk7,
+  })
+
+blk4:
+Statements:
+  (v13: core::integer::u32) <- 4
+End:
+  Match(match core::array::array_slice::<core::felt252>(v1, v13, v11) {
+    Option::Some(v14) => blk5,
+    Option::None => blk6,
+  })
+
+blk5:
+Statements:
+  (v15: @core::felt252) <- unbox(v3)
+  (v16: core::felt252) <- desnap(v15)
+  (v17: @core::felt252) <- unbox(v6)
+  (v18: core::felt252) <- desnap(v17)
+  (v19: @core::felt252) <- unbox(v8)
+  (v20: core::felt252) <- desnap(v19)
+  (v21: core::array::Span::<core::felt252>) <- struct_construct(v14)
+  (v22: (core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)) <- struct_construct(v16, v18, v20, v21)
+  (v23: core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>) <- Option::Some(v22)
+  (v24: (core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)) <- struct_construct(v23)
+  (v25: core::panics::PanicResult::<(core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)>) <- PanicResult::Ok(v24)
+End:
+  Return(v25)
+
+blk6:
+Statements:
+  (v26: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<1637570914057682275393755530660268060279989363>()
+  (v27: core::panics::PanicResult::<(core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)>) <- PanicResult::Err(v26)
+End:
+  Return(v27)
+
+blk7:
+Statements:
+  (v28: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<155785504329508738615720351733824384887>()
+  (v29: core::panics::PanicResult::<(core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)>) <- PanicResult::Err(v28)
+End:
+  Return(v29)
+
+blk8:
+Statements:
+End:
+  Goto(blk11, {})
+
+blk9:
+Statements:
+End:
+  Goto(blk11, {})
+
+blk10:
+Statements:
+End:
+  Goto(blk11, {})
+
+blk11:
+Statements:
+  (v30: ()) <- struct_construct()
+  (v31: core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>) <- Option::None(v30)
+  (v32: (core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)) <- struct_construct(v31)
+  (v33: core::panics::PanicResult::<(core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)>) <- PanicResult::Ok(v32)
+End:
+  Return(v33)
+
+//! > after
+Parameters: v0: core::array::Span::<core::felt252>
+blk0 (root):
+Statements:
+  (v1: @core::array::Array::<core::felt252>) <- struct_destructure(v0)
+End:
+  Match(match core::array::array_snapshot_pop_front::<core::felt252>(v1) {
+    Option::Some(v2, v3) => blk1,
+    Option::None(v4) => blk10,
+  })
+
+blk1:
+Statements:
+  (v5: core::integer::u32) <- 1
+End:
+  Match(match core::array::array_get::<core::felt252>(v1, v5) {
+    Option::Some(v6) => blk2,
+    Option::None => blk9,
+  })
+
+blk2:
+Statements:
+  (v7: core::integer::u32) <- 2
+End:
+  Match(match core::array::array_get::<core::felt252>(v1, v7) {
+    Option::Some(v8) => blk3,
+    Option::None => blk8,
+  })
+
+blk3:
+Statements:
+  (v9: core::integer::u32) <- core::array::array_len::<core::felt252>(v1)
+  (v10: core::integer::u32) <- 3
+End:
+  Match(match core::integer::u32_overflowing_sub(v9, v10) {
+    Result::Ok(v11) => blk4,
+    Result::Err(v12) => blk7,
+  })
+
+blk4:
+Statements:
+  (v13: core::integer::u32) <- 4
+End:
+  Match(match core::array::array_slice::<core::felt252>(v1, v13, v11) {
+    Option::Some(v14) => blk5,
+    Option::None => blk6,
+  })
+
+blk5:
+Statements:
+  (v15: @core::felt252) <- unbox(v3)
+  (v16: core::felt252) <- desnap(v15)
+  (v17: @core::felt252) <- unbox(v6)
+  (v18: core::felt252) <- desnap(v17)
+  (v19: @core::felt252) <- unbox(v8)
+  (v20: core::felt252) <- desnap(v19)
+  (v21: core::array::Span::<core::felt252>) <- struct_construct(v14)
+  (v22: (core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)) <- struct_construct(v16, v18, v20, v21)
+  (v23: core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>) <- Option::Some(v22)
+  (v24: (core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)) <- struct_construct(v23)
+  (v25: core::panics::PanicResult::<(core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)>) <- PanicResult::Ok(v24)
+End:
+  Return(v25)
+
+blk6:
+Statements:
+  (v26: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<1637570914057682275393755530660268060279989363>()
+  (v27: core::panics::PanicResult::<(core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)>) <- PanicResult::Err(v26)
+End:
+  Return(v27)
+
+blk7:
+Statements:
+  (v28: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<155785504329508738615720351733824384887>()
+  (v29: core::panics::PanicResult::<(core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)>) <- PanicResult::Err(v28)
+End:
+  Return(v29)
+
+blk8:
+Statements:
+End:
+  Goto(blk11, {})
+
+blk9:
+Statements:
+End:
+  Goto(blk11, {})
+
+blk10:
+Statements:
+End:
+  Goto(blk11, {})
+
+blk11:
+Statements:
+  (v30: ()) <- struct_construct()
+  (v31: core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>) <- Option::None(v30)
+  (v32: (core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)) <- struct_construct(v31)
+  (v33: core::panics::PanicResult::<(core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)>) <- PanicResult::Ok(v32)
+End:
+  Return(v33)
+
+//! > lowering_diagnostics
+
+//! > ==========================================================================
+
+//! > Truncation leaves a hidden suffix.
+
+//! > test_runner_name
+test_windows
+
+//! > cairo_code
+#[target_function]
+fn cut(s: Span<felt252>) -> Option<(felt252, felt252, felt252, Span<felt252>)> {
+    Some((*s.get(0)?.unbox(), *s.get(1)?.unbox(), *s.get(2)?.unbox(), s.slice(3, s.len() - 4)))
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::array::Span::<core::felt252>
+blk0 (root):
+Statements:
+  (v1: @core::array::Array::<core::felt252>) <- struct_destructure(v0)
+End:
+  Match(match core::array::array_snapshot_pop_front::<core::felt252>(v1) {
+    Option::Some(v2, v3) => blk1,
+    Option::None(v4) => blk10,
+  })
+
+blk1:
+Statements:
+  (v5: core::integer::u32) <- 1
+End:
+  Match(match core::array::array_get::<core::felt252>(v1, v5) {
+    Option::Some(v6) => blk2,
+    Option::None => blk9,
+  })
+
+blk2:
+Statements:
+  (v7: core::integer::u32) <- 2
+End:
+  Match(match core::array::array_get::<core::felt252>(v1, v7) {
+    Option::Some(v8) => blk3,
+    Option::None => blk8,
+  })
+
+blk3:
+Statements:
+  (v9: core::integer::u32) <- core::array::array_len::<core::felt252>(v1)
+  (v10: core::integer::u32) <- 4
+End:
+  Match(match core::integer::u32_overflowing_sub(v9, v10) {
+    Result::Ok(v11) => blk4,
+    Result::Err(v12) => blk7,
+  })
+
+blk4:
+Statements:
+  (v13: core::integer::u32) <- 3
+End:
+  Match(match core::array::array_slice::<core::felt252>(v1, v13, v11) {
+    Option::Some(v14) => blk5,
+    Option::None => blk6,
+  })
+
+blk5:
+Statements:
+  (v15: @core::felt252) <- unbox(v3)
+  (v16: core::felt252) <- desnap(v15)
+  (v17: @core::felt252) <- unbox(v6)
+  (v18: core::felt252) <- desnap(v17)
+  (v19: @core::felt252) <- unbox(v8)
+  (v20: core::felt252) <- desnap(v19)
+  (v21: core::array::Span::<core::felt252>) <- struct_construct(v14)
+  (v22: (core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)) <- struct_construct(v16, v18, v20, v21)
+  (v23: core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>) <- Option::Some(v22)
+  (v24: (core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)) <- struct_construct(v23)
+  (v25: core::panics::PanicResult::<(core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)>) <- PanicResult::Ok(v24)
+End:
+  Return(v25)
+
+blk6:
+Statements:
+  (v26: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<1637570914057682275393755530660268060279989363>()
+  (v27: core::panics::PanicResult::<(core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)>) <- PanicResult::Err(v26)
+End:
+  Return(v27)
+
+blk7:
+Statements:
+  (v28: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<155785504329508738615720351733824384887>()
+  (v29: core::panics::PanicResult::<(core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)>) <- PanicResult::Err(v28)
+End:
+  Return(v29)
+
+blk8:
+Statements:
+End:
+  Goto(blk11, {})
+
+blk9:
+Statements:
+End:
+  Goto(blk11, {})
+
+blk10:
+Statements:
+End:
+  Goto(blk11, {})
+
+blk11:
+Statements:
+  (v30: ()) <- struct_construct()
+  (v31: core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>) <- Option::None(v30)
+  (v32: (core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)) <- struct_construct(v31)
+  (v33: core::panics::PanicResult::<(core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)>) <- PanicResult::Ok(v32)
+End:
+  Return(v33)
+
+//! > after
+Parameters: v0: core::array::Span::<core::felt252>
+blk0 (root):
+Statements:
+  (v1: @core::array::Array::<core::felt252>) <- struct_destructure(v0)
+End:
+  Match(match core::array::array_snapshot_pop_front::<core::felt252>(v1) {
+    Option::Some(v2, v3) => blk1,
+    Option::None(v4) => blk10,
+  })
+
+blk1:
+Statements:
+  (v5: core::integer::u32) <- 1
+End:
+  Match(match core::array::array_get::<core::felt252>(v1, v5) {
+    Option::Some(v6) => blk2,
+    Option::None => blk9,
+  })
+
+blk2:
+Statements:
+  (v7: core::integer::u32) <- 2
+End:
+  Match(match core::array::array_get::<core::felt252>(v1, v7) {
+    Option::Some(v8) => blk3,
+    Option::None => blk8,
+  })
+
+blk3:
+Statements:
+  (v9: core::integer::u32) <- core::array::array_len::<core::felt252>(v1)
+  (v10: core::integer::u32) <- 4
+End:
+  Match(match core::integer::u32_overflowing_sub(v9, v10) {
+    Result::Ok(v11) => blk4,
+    Result::Err(v12) => blk7,
+  })
+
+blk4:
+Statements:
+  (v13: core::integer::u32) <- 3
+End:
+  Match(match core::array::array_slice::<core::felt252>(v1, v13, v11) {
+    Option::Some(v14) => blk5,
+    Option::None => blk6,
+  })
+
+blk5:
+Statements:
+  (v15: @core::felt252) <- unbox(v3)
+  (v16: core::felt252) <- desnap(v15)
+  (v17: @core::felt252) <- unbox(v6)
+  (v18: core::felt252) <- desnap(v17)
+  (v19: @core::felt252) <- unbox(v8)
+  (v20: core::felt252) <- desnap(v19)
+  (v21: core::array::Span::<core::felt252>) <- struct_construct(v14)
+  (v22: (core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)) <- struct_construct(v16, v18, v20, v21)
+  (v23: core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>) <- Option::Some(v22)
+  (v24: (core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)) <- struct_construct(v23)
+  (v25: core::panics::PanicResult::<(core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)>) <- PanicResult::Ok(v24)
+End:
+  Return(v25)
+
+blk6:
+Statements:
+  (v26: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<1637570914057682275393755530660268060279989363>()
+  (v27: core::panics::PanicResult::<(core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)>) <- PanicResult::Err(v26)
+End:
+  Return(v27)
+
+blk7:
+Statements:
+  (v28: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<155785504329508738615720351733824384887>()
+  (v29: core::panics::PanicResult::<(core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)>) <- PanicResult::Err(v28)
+End:
+  Return(v29)
+
+blk8:
+Statements:
+End:
+  Goto(blk11, {})
+
+blk9:
+Statements:
+End:
+  Goto(blk11, {})
+
+blk10:
+Statements:
+End:
+  Goto(blk11, {})
+
+blk11:
+Statements:
+  (v30: ()) <- struct_construct()
+  (v31: core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>) <- Option::None(v30)
+  (v32: (core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)) <- struct_construct(v31)
+  (v33: core::panics::PanicResult::<(core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)>) <- PanicResult::Ok(v32)
+End:
+  Return(v33)
+
+//! > lowering_diagnostics
+
+//! > ==========================================================================
+
+//! > An independent source retains the slice.
+
+//! > test_runner_name
+test_windows
+
+//! > cairo_code
+#[target_function]
+fn mixed(
+    other: Span<felt252>, s: Span<felt252>,
+) -> Option<(felt252, felt252, felt252, Span<felt252>)> {
+    Some(
+        (
+            *s.get(0)?.unbox(),
+            *s.get(1)?.unbox(),
+            *s.get(2)?.unbox(),
+            other.slice(3, other.len() - 3),
+        ),
+    )
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::array::Span::<core::felt252>, v1: core::array::Span::<core::felt252>
+blk0 (root):
+Statements:
+  (v2: @core::array::Array::<core::felt252>) <- struct_destructure(v1)
+End:
+  Match(match core::array::array_snapshot_pop_front::<core::felt252>(v2) {
+    Option::Some(v3, v4) => blk1,
+    Option::None(v5) => blk10,
+  })
+
+blk1:
+Statements:
+  (v6: core::integer::u32) <- 1
+End:
+  Match(match core::array::array_get::<core::felt252>(v2, v6) {
+    Option::Some(v7) => blk2,
+    Option::None => blk9,
+  })
+
+blk2:
+Statements:
+  (v8: core::integer::u32) <- 2
+End:
+  Match(match core::array::array_get::<core::felt252>(v2, v8) {
+    Option::Some(v9) => blk3,
+    Option::None => blk8,
+  })
+
+blk3:
+Statements:
+  (v10: @core::array::Array::<core::felt252>) <- struct_destructure(v0)
+  (v11: core::integer::u32) <- core::array::array_len::<core::felt252>(v10)
+  (v12: core::integer::u32) <- 3
+End:
+  Match(match core::integer::u32_overflowing_sub(v11, v12) {
+    Result::Ok(v13) => blk4,
+    Result::Err(v14) => blk7,
+  })
+
+blk4:
+Statements:
+End:
+  Match(match core::array::array_slice::<core::felt252>(v10, v12, v13) {
+    Option::Some(v15) => blk5,
+    Option::None => blk6,
+  })
+
+blk5:
+Statements:
+  (v16: @core::felt252) <- unbox(v4)
+  (v17: core::felt252) <- desnap(v16)
+  (v18: @core::felt252) <- unbox(v7)
+  (v19: core::felt252) <- desnap(v18)
+  (v20: @core::felt252) <- unbox(v9)
+  (v21: core::felt252) <- desnap(v20)
+  (v22: core::array::Span::<core::felt252>) <- struct_construct(v15)
+  (v23: (core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)) <- struct_construct(v17, v19, v21, v22)
+  (v24: core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>) <- Option::Some(v23)
+  (v25: (core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)) <- struct_construct(v24)
+  (v26: core::panics::PanicResult::<(core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)>) <- PanicResult::Ok(v25)
+End:
+  Return(v26)
+
+blk6:
+Statements:
+  (v27: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<1637570914057682275393755530660268060279989363>()
+  (v28: core::panics::PanicResult::<(core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)>) <- PanicResult::Err(v27)
+End:
+  Return(v28)
+
+blk7:
+Statements:
+  (v29: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<155785504329508738615720351733824384887>()
+  (v30: core::panics::PanicResult::<(core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)>) <- PanicResult::Err(v29)
+End:
+  Return(v30)
+
+blk8:
+Statements:
+End:
+  Goto(blk11, {})
+
+blk9:
+Statements:
+End:
+  Goto(blk11, {})
+
+blk10:
+Statements:
+End:
+  Goto(blk11, {})
+
+blk11:
+Statements:
+  (v31: ()) <- struct_construct()
+  (v32: core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>) <- Option::None(v31)
+  (v33: (core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)) <- struct_construct(v32)
+  (v34: core::panics::PanicResult::<(core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)>) <- PanicResult::Ok(v33)
+End:
+  Return(v34)
+
+//! > after
+Parameters: v0: core::array::Span::<core::felt252>, v1: core::array::Span::<core::felt252>
+blk0 (root):
+Statements:
+  (v2: @core::array::Array::<core::felt252>) <- struct_destructure(v1)
+End:
+  Match(match core::array::array_snapshot_pop_front::<core::felt252>(v2) {
+    Option::Some(v3, v4) => blk1,
+    Option::None(v5) => blk10,
+  })
+
+blk1:
+Statements:
+  (v6: core::integer::u32) <- 1
+End:
+  Match(match core::array::array_get::<core::felt252>(v2, v6) {
+    Option::Some(v7) => blk2,
+    Option::None => blk9,
+  })
+
+blk2:
+Statements:
+  (v8: core::integer::u32) <- 2
+End:
+  Match(match core::array::array_get::<core::felt252>(v2, v8) {
+    Option::Some(v9) => blk3,
+    Option::None => blk8,
+  })
+
+blk3:
+Statements:
+  (v10: @core::array::Array::<core::felt252>) <- struct_destructure(v0)
+  (v11: core::integer::u32) <- core::array::array_len::<core::felt252>(v10)
+  (v12: core::integer::u32) <- 3
+End:
+  Match(match core::integer::u32_overflowing_sub(v11, v12) {
+    Result::Ok(v13) => blk4,
+    Result::Err(v14) => blk7,
+  })
+
+blk4:
+Statements:
+End:
+  Match(match core::array::array_slice::<core::felt252>(v10, v12, v13) {
+    Option::Some(v15) => blk5,
+    Option::None => blk6,
+  })
+
+blk5:
+Statements:
+  (v16: @core::felt252) <- unbox(v4)
+  (v17: core::felt252) <- desnap(v16)
+  (v18: @core::felt252) <- unbox(v7)
+  (v19: core::felt252) <- desnap(v18)
+  (v20: @core::felt252) <- unbox(v9)
+  (v21: core::felt252) <- desnap(v20)
+  (v22: core::array::Span::<core::felt252>) <- struct_construct(v15)
+  (v23: (core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)) <- struct_construct(v17, v19, v21, v22)
+  (v24: core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>) <- Option::Some(v23)
+  (v25: (core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)) <- struct_construct(v24)
+  (v26: core::panics::PanicResult::<(core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)>) <- PanicResult::Ok(v25)
+End:
+  Return(v26)
+
+blk6:
+Statements:
+  (v27: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<1637570914057682275393755530660268060279989363>()
+  (v28: core::panics::PanicResult::<(core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)>) <- PanicResult::Err(v27)
+End:
+  Return(v28)
+
+blk7:
+Statements:
+  (v29: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<155785504329508738615720351733824384887>()
+  (v30: core::panics::PanicResult::<(core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)>) <- PanicResult::Err(v29)
+End:
+  Return(v30)
+
+blk8:
+Statements:
+End:
+  Goto(blk11, {})
+
+blk9:
+Statements:
+End:
+  Goto(blk11, {})
+
+blk10:
+Statements:
+End:
+  Goto(blk11, {})
+
+blk11:
+Statements:
+  (v31: ()) <- struct_construct()
+  (v32: core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>) <- Option::None(v31)
+  (v33: (core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)) <- struct_construct(v32)
+  (v34: core::panics::PanicResult::<(core::option::Option::<(core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)>,)>) <- PanicResult::Ok(v33)
+End:
+  Return(v34)
+
+//! > lowering_diagnostics
+
+//! > ==========================================================================
+
+//! > Retain the source program when the target lacks multi-pop.
+
+//! > test_runner_name
+test_windows
+
+//! > deny
+array_snapshot_multi_pop_front
+
+//! > cairo_code
+#[target_function]
+fn all(s: Span<felt252>) -> (felt252, felt252, felt252, Span<felt252>) {
+    (*s.at(0), *s.at(1), *s.at(2), s.slice(3, s.len() - 3))
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::array::Span::<core::felt252>
+blk0 (root):
+Statements:
+  (v1: @core::array::Array::<core::felt252>) <- struct_destructure(v0)
+End:
+  Match(match core::array::array_snapshot_pop_front::<core::felt252>(v1) {
+    Option::Some(v2, v3) => blk1,
+    Option::None(v4) => blk10,
+  })
+
+blk1:
+Statements:
+  (v5: core::integer::u32) <- 1
+End:
+  Match(match core::array::array_get::<core::felt252>(v1, v5) {
+    Option::Some(v6) => blk2,
+    Option::None => blk9,
+  })
+
+blk2:
+Statements:
+  (v7: core::integer::u32) <- 2
+End:
+  Match(match core::array::array_get::<core::felt252>(v1, v7) {
+    Option::Some(v8) => blk3,
+    Option::None => blk8,
+  })
+
+blk3:
+Statements:
+  (v9: core::integer::u32) <- core::array::array_len::<core::felt252>(v1)
+  (v10: core::integer::u32) <- 3
+End:
+  Match(match core::integer::u32_overflowing_sub(v9, v10) {
+    Result::Ok(v11) => blk4,
+    Result::Err(v12) => blk7,
+  })
+
+blk4:
+Statements:
+End:
+  Match(match core::array::array_slice::<core::felt252>(v1, v10, v11) {
+    Option::Some(v13) => blk5,
+    Option::None => blk6,
+  })
+
+blk5:
+Statements:
+  (v14: @core::felt252) <- unbox(v3)
+  (v15: @core::felt252) <- unbox(v6)
+  (v16: @core::felt252) <- unbox(v8)
+  (v17: core::felt252) <- desnap(v14)
+  (v18: core::felt252) <- desnap(v15)
+  (v19: core::felt252) <- desnap(v16)
+  (v20: core::array::Span::<core::felt252>) <- struct_construct(v13)
+  (v21: (core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)) <- struct_construct(v17, v18, v19, v20)
+  (v22: ((core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>),)) <- struct_construct(v21)
+  (v23: core::panics::PanicResult::<((core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>),)>) <- PanicResult::Ok(v22)
+End:
+  Return(v23)
+
+blk6:
+Statements:
+End:
+  Goto(blk11, {})
+
+blk7:
+Statements:
+  (v24: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<155785504329508738615720351733824384887>()
+  (v25: core::panics::PanicResult::<((core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>),)>) <- PanicResult::Err(v24)
+End:
+  Return(v25)
+
+blk8:
+Statements:
+End:
+  Goto(blk11, {})
+
+blk9:
+Statements:
+End:
+  Goto(blk11, {})
+
+blk10:
+Statements:
+End:
+  Goto(blk11, {})
+
+blk11:
+Statements:
+  (v26: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<1637570914057682275393755530660268060279989363>()
+  (v27: core::panics::PanicResult::<((core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>),)>) <- PanicResult::Err(v26)
+End:
+  Return(v27)
+
+//! > after
+Parameters: v0: core::array::Span::<core::felt252>
+blk0 (root):
+Statements:
+  (v1: @core::array::Array::<core::felt252>) <- struct_destructure(v0)
+End:
+  Match(match core::array::array_snapshot_pop_front::<core::felt252>(v1) {
+    Option::Some(v2, v3) => blk1,
+    Option::None(v4) => blk10,
+  })
+
+blk1:
+Statements:
+  (v5: core::integer::u32) <- 1
+End:
+  Match(match core::array::array_get::<core::felt252>(v1, v5) {
+    Option::Some(v6) => blk2,
+    Option::None => blk9,
+  })
+
+blk2:
+Statements:
+  (v7: core::integer::u32) <- 2
+End:
+  Match(match core::array::array_get::<core::felt252>(v1, v7) {
+    Option::Some(v8) => blk3,
+    Option::None => blk8,
+  })
+
+blk3:
+Statements:
+  (v9: core::integer::u32) <- core::array::array_len::<core::felt252>(v1)
+  (v10: core::integer::u32) <- 3
+End:
+  Match(match core::integer::u32_overflowing_sub(v9, v10) {
+    Result::Ok(v11) => blk4,
+    Result::Err(v12) => blk7,
+  })
+
+blk4:
+Statements:
+End:
+  Match(match core::array::array_slice::<core::felt252>(v1, v10, v11) {
+    Option::Some(v13) => blk5,
+    Option::None => blk6,
+  })
+
+blk5:
+Statements:
+  (v14: @core::felt252) <- unbox(v3)
+  (v15: @core::felt252) <- unbox(v6)
+  (v16: @core::felt252) <- unbox(v8)
+  (v17: core::felt252) <- desnap(v14)
+  (v18: core::felt252) <- desnap(v15)
+  (v19: core::felt252) <- desnap(v16)
+  (v20: core::array::Span::<core::felt252>) <- struct_construct(v13)
+  (v21: (core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)) <- struct_construct(v17, v18, v19, v20)
+  (v22: ((core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>),)) <- struct_construct(v21)
+  (v23: core::panics::PanicResult::<((core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>),)>) <- PanicResult::Ok(v22)
+End:
+  Return(v23)
+
+blk6:
+Statements:
+End:
+  Goto(blk11, {})
+
+blk7:
+Statements:
+  (v24: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<155785504329508738615720351733824384887>()
+  (v25: core::panics::PanicResult::<((core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>),)>) <- PanicResult::Err(v24)
+End:
+  Return(v25)
+
+blk8:
+Statements:
+End:
+  Goto(blk11, {})
+
+blk9:
+Statements:
+End:
+  Goto(blk11, {})
+
+blk10:
+Statements:
+End:
+  Goto(blk11, {})
+
+blk11:
+Statements:
+  (v26: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<1637570914057682275393755530660268060279989363>()
+  (v27: core::panics::PanicResult::<((core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>),)>) <- PanicResult::Err(v26)
+End:
+  Return(v27)
+
+//! > lowering_diagnostics
+
+//! > ==========================================================================
+
+//! > Retain the source program without box forwarding.
+
+//! > test_runner_name
+test_windows
+
+//! > deny
+box_forward_snapshot
+
+//! > cairo_code
+#[target_function]
+fn all(s: Span<felt252>) -> (felt252, felt252, felt252, Span<felt252>) {
+    (*s.at(0), *s.at(1), *s.at(2), s.slice(3, s.len() - 3))
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::array::Span::<core::felt252>
+blk0 (root):
+Statements:
+  (v1: @core::array::Array::<core::felt252>) <- struct_destructure(v0)
+End:
+  Match(match core::array::array_snapshot_pop_front::<core::felt252>(v1) {
+    Option::Some(v2, v3) => blk1,
+    Option::None(v4) => blk10,
+  })
+
+blk1:
+Statements:
+  (v5: core::integer::u32) <- 1
+End:
+  Match(match core::array::array_get::<core::felt252>(v1, v5) {
+    Option::Some(v6) => blk2,
+    Option::None => blk9,
+  })
+
+blk2:
+Statements:
+  (v7: core::integer::u32) <- 2
+End:
+  Match(match core::array::array_get::<core::felt252>(v1, v7) {
+    Option::Some(v8) => blk3,
+    Option::None => blk8,
+  })
+
+blk3:
+Statements:
+  (v9: core::integer::u32) <- core::array::array_len::<core::felt252>(v1)
+  (v10: core::integer::u32) <- 3
+End:
+  Match(match core::integer::u32_overflowing_sub(v9, v10) {
+    Result::Ok(v11) => blk4,
+    Result::Err(v12) => blk7,
+  })
+
+blk4:
+Statements:
+End:
+  Match(match core::array::array_slice::<core::felt252>(v1, v10, v11) {
+    Option::Some(v13) => blk5,
+    Option::None => blk6,
+  })
+
+blk5:
+Statements:
+  (v14: @core::felt252) <- unbox(v3)
+  (v15: @core::felt252) <- unbox(v6)
+  (v16: @core::felt252) <- unbox(v8)
+  (v17: core::felt252) <- desnap(v14)
+  (v18: core::felt252) <- desnap(v15)
+  (v19: core::felt252) <- desnap(v16)
+  (v20: core::array::Span::<core::felt252>) <- struct_construct(v13)
+  (v21: (core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)) <- struct_construct(v17, v18, v19, v20)
+  (v22: ((core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>),)) <- struct_construct(v21)
+  (v23: core::panics::PanicResult::<((core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>),)>) <- PanicResult::Ok(v22)
+End:
+  Return(v23)
+
+blk6:
+Statements:
+End:
+  Goto(blk11, {})
+
+blk7:
+Statements:
+  (v24: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<155785504329508738615720351733824384887>()
+  (v25: core::panics::PanicResult::<((core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>),)>) <- PanicResult::Err(v24)
+End:
+  Return(v25)
+
+blk8:
+Statements:
+End:
+  Goto(blk11, {})
+
+blk9:
+Statements:
+End:
+  Goto(blk11, {})
+
+blk10:
+Statements:
+End:
+  Goto(blk11, {})
+
+blk11:
+Statements:
+  (v26: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<1637570914057682275393755530660268060279989363>()
+  (v27: core::panics::PanicResult::<((core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>),)>) <- PanicResult::Err(v26)
+End:
+  Return(v27)
+
+//! > after
+Parameters: v0: core::array::Span::<core::felt252>
+blk0 (root):
+Statements:
+  (v1: @core::array::Array::<core::felt252>) <- struct_destructure(v0)
+End:
+  Match(match core::array::array_snapshot_pop_front::<core::felt252>(v1) {
+    Option::Some(v2, v3) => blk1,
+    Option::None(v4) => blk10,
+  })
+
+blk1:
+Statements:
+  (v5: core::integer::u32) <- 1
+End:
+  Match(match core::array::array_get::<core::felt252>(v1, v5) {
+    Option::Some(v6) => blk2,
+    Option::None => blk9,
+  })
+
+blk2:
+Statements:
+  (v7: core::integer::u32) <- 2
+End:
+  Match(match core::array::array_get::<core::felt252>(v1, v7) {
+    Option::Some(v8) => blk3,
+    Option::None => blk8,
+  })
+
+blk3:
+Statements:
+  (v9: core::integer::u32) <- core::array::array_len::<core::felt252>(v1)
+  (v10: core::integer::u32) <- 3
+End:
+  Match(match core::integer::u32_overflowing_sub(v9, v10) {
+    Result::Ok(v11) => blk4,
+    Result::Err(v12) => blk7,
+  })
+
+blk4:
+Statements:
+End:
+  Match(match core::array::array_slice::<core::felt252>(v1, v10, v11) {
+    Option::Some(v13) => blk5,
+    Option::None => blk6,
+  })
+
+blk5:
+Statements:
+  (v14: @core::felt252) <- unbox(v3)
+  (v15: @core::felt252) <- unbox(v6)
+  (v16: @core::felt252) <- unbox(v8)
+  (v17: core::felt252) <- desnap(v14)
+  (v18: core::felt252) <- desnap(v15)
+  (v19: core::felt252) <- desnap(v16)
+  (v20: core::array::Span::<core::felt252>) <- struct_construct(v13)
+  (v21: (core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>)) <- struct_construct(v17, v18, v19, v20)
+  (v22: ((core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>),)) <- struct_construct(v21)
+  (v23: core::panics::PanicResult::<((core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>),)>) <- PanicResult::Ok(v22)
+End:
+  Return(v23)
+
+blk6:
+Statements:
+End:
+  Goto(blk11, {})
+
+blk7:
+Statements:
+  (v24: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<155785504329508738615720351733824384887>()
+  (v25: core::panics::PanicResult::<((core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>),)>) <- PanicResult::Err(v24)
+End:
+  Return(v25)
+
+blk8:
+Statements:
+End:
+  Goto(blk11, {})
+
+blk9:
+Statements:
+End:
+  Goto(blk11, {})
+
+blk10:
+Statements:
+End:
+  Goto(blk11, {})
+
+blk11:
+Statements:
+  (v26: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<1637570914057682275393755530660268060279989363>()
+  (v27: core::panics::PanicResult::<((core::felt252, core::felt252, core::felt252, core::array::Span::<core::felt252>),)>) <- PanicResult::Err(v26)
+End:
+  Return(v27)
+
+//! > lowering_diagnostics

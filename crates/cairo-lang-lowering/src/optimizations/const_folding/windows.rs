@@ -30,11 +30,11 @@ use crate::optimizations::OptimizationTarget;
 use crate::reorganize_blocks::reorganize_blocks;
 use crate::{
     Block, BlockEnd, BlockId, Lowered, MatchExternInfo, MatchInfo, Statement, StatementCall,
-    StatementStructDestructure, StatementUnbox, VarUsage, Variable, VariableId,
+    StatementStructDestructure, StatementUnbox, VarRemapping, VarUsage, Variable, VariableId,
 };
 
 // Bound match work, aggregate width and instruction offsets independently
-// of source size. Require at least three distinct reads.
+// of source size. Require three distinct reads unless also forwarding a tail.
 const MIN: usize = 3;
 const MAX: usize = 16;
 const MAX_WORDS: usize = 64;
@@ -108,6 +108,7 @@ struct Plan<'db> {
     outputs: Vec<Option<VariableId>>,
     elem: TypeId<'db>,
     unboxes: Vec<usize>,
+    tail: Option<Tail>,
 }
 
 fn branch<'a, 'db>(b: &'a Block<'db>) -> Option<&'a MatchExternInfo<'db>> {
@@ -185,6 +186,74 @@ fn read<'db>(
     (index < MAX).then_some(Read { index, array, value, success: yes.block_id, failure })
 }
 
+struct Tail {
+    slice: BlockId,
+    resume: BlockId,
+    output: VariableId,
+}
+
+/// Match source.slice(size, source.len() - size) on the successful
+/// projection path. Do not remove the original checked subtraction.
+/// The length of an arbitrary snapshot need not fit in 32 bits, and
+/// its overflow branch and hint behavior must stay intact. On success,
+/// the difference and size sum to the original length, so the slice
+/// cannot fail and is exactly the residual cursor of the multi-pop.
+fn tail<'db>(
+    db: &'db dyn Database,
+    lowered: &Lowered<'db>,
+    target: BlockId,
+    source: VariableId,
+    size: usize,
+    incoming: &[usize],
+) -> Option<Tail> {
+    let lib = priv_const_folding_info(db);
+    let test = &lowered.blocks[target];
+    let [Statement::Call(len), Statement::Const(k)] = test.statements.as_slice() else {
+        return None;
+    };
+    let guard = branch(test)?;
+    let [n, cut] = guard.inputs.as_slice() else { return None };
+    let [ok, _] = guard.arms.as_slice() else { return None };
+    let &[diff] = ok.var_ids.as_slice() else { return None };
+    let [measured] = len.inputs.as_slice() else { return None };
+    let (op, args) = len.function.get_extern(db)?;
+    if op != lib.array_len
+        || measured.var_id != source
+        || len.outputs.as_slice() != [n.var_id]
+        || lowered.variables[n.var_id].ty != lib.u32
+        || len.with_coupon
+        || len.is_specialization_base_call
+        || k.boxed
+        || k.output != cut.var_id
+        || lowered.variables[k.output].ty != lib.u32
+        || k.value.to_int(db)?.to_usize()? != size
+        || !lib.usub_fns.contains(&guard.function.get_extern(db)?.0)
+        || lowered.variables[diff].ty != lib.u32
+        || incoming[ok.block_id.0] != 1
+    {
+        return None;
+    }
+    let block = &lowered.blocks[ok.block_id];
+    let slice = branch(block)?;
+    let [array, start, count] = slice.inputs.as_slice() else { return None };
+    let [yes, no] = slice.arms.as_slice() else { return None };
+    let &[output] = yes.var_ids.as_slice() else { return None };
+    let (op, types) = slice.function.get_extern(db)?;
+    if op != lib.array_slice
+        || types != args
+        || !block.statements.is_empty()
+        || array.var_id != source
+        || start.var_id != k.output
+        || count.var_id != diff
+        || lowered.variables[output].ty != lowered.variables[source].ty
+        || !no.var_ids.is_empty()
+        || incoming[yes.block_id.0] != 1
+    {
+        return None;
+    }
+    Some(Tail { slice: ok.block_id, resume: yes.block_id, output })
+}
+
 fn plan<'db>(
     db: &'db dyn Database,
     lowered: &Lowered<'db>,
@@ -217,20 +286,25 @@ fn plan<'db>(
         target = next.success;
     }
     let size = boxes.iter().map(|(i, _)| *i).max()? + 1;
-    if boxes.len() < MIN || !(1..=MAX_WORDS / size).contains(&db.type_size(ty)) {
+    if get.is_none() || !(1..=MAX_WORDS / size).contains(&db.type_size(ty)) {
         return None;
     }
-    let (_, uses) = facts.as_ref()?;
+    let (incoming, uses) = facts.as_ref()?;
+    let tail = tail(db, lowered, target, first.array, size, incoming);
+    if boxes.len() < MIN && tail.is_none() {
+        return None;
+    }
+    let resume = tail.as_ref().map_or(target, |t| t.resume);
     // Every box must be opened only on the complete success path. Bind
     // the original element snapshots directly, never an owning value.
     let mut outputs = vec![None; size];
     let mut unboxes = Vec::with_capacity(boxes.len());
-    let body = &lowered.blocks[target].statements;
+    let body = &lowered.blocks[resume].statements;
     let elem = TypeLongId::Snapshot(ty).intern(db);
     for (i, boxed) in boxes {
         let mut locs = uses.use_locs(boxed);
         let (UseLocation::Statement((id, pos)), 1) = locs.next()? else { return None };
-        if id != target || locs.next().is_some() {
+        if id != resume || locs.next().is_some() {
             return None;
         }
         let Statement::Unbox(unbox) = &body[pos] else { return None };
@@ -248,7 +322,7 @@ fn plan<'db>(
         return None;
     }
     let bulk = bulk(db, ty, outputs.len(), lowered.variables[first.array].ty, get?)?;
-    Some(Plan { start, target, bulk, outputs, elem, unboxes })
+    Some(Plan { start, target, bulk, outputs, elem, unboxes, tail })
 }
 
 fn apply<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>, p: Plan<'db>) {
@@ -278,7 +352,17 @@ fn apply<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>, p: Plan<'db>) {
         MatchArmSelector::VariantId(corelib::option_some_variant(db, p.bulk.snapshot_box));
     op.arms[1].arm_selector =
         MatchArmSelector::VariantId(corelib::option_none_variant(db, p.bulk.snapshot_box));
-    let body = &mut lowered.blocks[p.target].statements;
+    let resume = if let Some(tail) = p.tail {
+        let rest = input(op.arms[0].var_ids[0]);
+        lowered.blocks[tail.slice].end = BlockEnd::Goto(
+            tail.resume,
+            VarRemapping { remapping: FromIterator::from_iter([(tail.output, rest)]) },
+        );
+        tail.resume
+    } else {
+        p.target
+    };
+    let body = &mut lowered.blocks[resume].statements;
     let mut erase = p.unboxes.into_iter().peekable();
     let mut i = 0;
     body.retain(|_| {
