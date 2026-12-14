@@ -26,6 +26,8 @@ use crate::{
 
 #[path = "ratio_inline.rs"]
 mod inline;
+#[path = "mixed_product.rs"]
+mod mixed;
 #[path = "ratio_runtime.rs"]
 mod runtime;
 #[path = "ratio_shape.rs"]
@@ -243,9 +245,13 @@ impl<'db> Emitter<'db, '_> {
     }
 
     fn constant(&mut self, n: u128, nonzero: bool) -> Term<'db> {
+        self.big_constant(n.into(), nonzero)
+    }
+
+    fn big_constant(&mut self, n: BigInt, nonzero: bool) -> Term<'db> {
         let db = self.db;
-        let ty = bounded_int_ty(db, n.into(), n.into());
-        let mut c = ConstValue::Int(n.into(), ty).intern(db);
+        let ty = bounded_int_ty(db, n.clone(), n.clone());
+        let mut c = ConstValue::Int(n.clone(), ty).intern(db);
         let ty = if nonzero {
             c = ConstValue::NonZero(c).intern(db);
             core_nonzero_ty(db, ty)
@@ -256,7 +262,16 @@ impl<'db> Emitter<'db, '_> {
         self.lowered.blocks[self.block]
             .statements
             .push(Statement::Const(StatementConst::new_flat(c, value.var_id)));
-        Term { value, lo: n.into(), hi: n.into() }
+        Term { value, lo: n.clone(), hi: n }
+    }
+
+    fn extend(&mut self, term: Term<'db>, ty: TypeId<'db>) -> VarUsage<'db> {
+        let db = self.db;
+        let args = [self.ty(term.value), ty].map(GenericArgumentId::Type).to_vec();
+        let upcast = db.core_info().upcast_fn.concretize(db, args).lowered(db);
+        let result = self.fresh(ty);
+        self.call(upcast, vec![term.value], vec![result.var_id]);
+        result
     }
 
     fn ty(&self, value: VarUsage<'db>) -> TypeId<'db> {
@@ -285,9 +300,9 @@ impl<'db> Emitter<'db, '_> {
             Operation::Mul => (x.lo * y.lo, x.hi * y.hi),
             Operation::Sub => return None,
         };
-        // Only the final quotient reassembly can need bit 193.
-        // Every dividend remains subject to the 192-bit guard.
-        if hi.bits() > 193 {
+        // The middle column of a mixed-radix product may use
+        // 194 bits. Even its largest endpoint is below the field prime.
+        if hi.bits() > 194 {
             return None;
         }
         let term = self.term(lo, hi);
@@ -331,7 +346,20 @@ impl<'db> Emitter<'db, '_> {
         }
         let q = self.term(x.lo / max, x.hi / min.max(1));
         let r = self.term(0.into(), (max - 1).into());
-        let args = [self.ty(x.value), rhs].map(GenericArgumentId::Type).to_vec();
+        self.div_rem(x.value, rhs, nz, q, r)
+    }
+
+    /// Emit the checked quotient and remainder using the precise
+    /// result intervals independently derived by Sierra.
+    fn div_rem(
+        &mut self,
+        x: VarUsage<'db>,
+        rhs: TypeId<'db>,
+        nz: VarUsage<'db>,
+        q: Term<'db>,
+        r: Term<'db>,
+    ) -> Option<(Term<'db>, Term<'db>)> {
+        let args = [self.ty(x), rhs].map(GenericArgumentId::Type).to_vec();
         let function = bounded_function(
             self.db,
             "DivRemHelper",
@@ -339,7 +367,7 @@ impl<'db> Emitter<'db, '_> {
             args,
             &[("DivT", self.ty(q.value)), ("RemT", self.ty(r.value))],
         )?;
-        self.call(function, vec![x.value, nz], vec![q.value.var_id, r.value.var_id]);
+        self.call(function, vec![x, nz], vec![q.value.var_id, r.value.var_id]);
         Some((q, r))
     }
 
@@ -492,6 +520,10 @@ pub(crate) fn fold<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>) {
         || !target.upcast
         || target.max_materializations > 2
     {
+        return;
+    }
+    if let Some(replacement) = mixed::product(db, lowered) {
+        *lowered = replacement;
         return;
     }
     let core = db.core_info();
