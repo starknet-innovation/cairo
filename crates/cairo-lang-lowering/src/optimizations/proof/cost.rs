@@ -13,6 +13,8 @@ pub struct OptimizationTarget {
     pub box_snapshot: bool,
     /// Advance an immutable array snapshot and reassemble its span.
     pub cursor_pop: bool,
+    /// Remove the last element from an immutable snapshot.
+    pub cursor_pop_back: bool,
     /// Compare a measured slice extent against the requested split point.
     pub u32_eq: bool,
     /// Eliminate an exact frame's redundant header and slice proofs.
@@ -50,6 +52,7 @@ impl OptimizationTarget {
         multi_pop: true,
         box_snapshot: true,
         cursor_pop: true,
+        cursor_pop_back: true,
         u32_eq: true,
         exact_frame: true,
         bounded_add: true,
@@ -81,6 +84,7 @@ impl OptimizationTarget {
                 && allows("unbox")
                 && allows("struct_deconstruct"),
             box_snapshot: allows("box_forward_snapshot"),
+            cursor_pop_back: allows("array_snapshot_pop_back"),
             cursor_pop: allows("array_snapshot_pop_front") && allows("struct_construct"),
             u32_eq: allows("u32_eq"),
             exact_frame: allows("u32_to_felt252")
@@ -272,14 +276,16 @@ mod tests {
 
     #[test]
     fn cursor_conversion_requires_both_operations() {
-        for bits in 0..8 {
+        for bits in 0..16 {
             let target = OptimizationTarget::from_allowed(|name| match name {
                 "u32_eq" => bits & 4 != 0,
                 "array_snapshot_pop_front" => bits & 1 != 0,
+                "array_snapshot_pop_back" => bits & 8 != 0,
                 "struct_construct" => bits & 2 != 0,
                 _ => false,
             });
             assert_eq!(target.cursor_pop, bits & 3 == 3);
+            assert_eq!(target.cursor_pop_back, bits & 8 != 0);
             assert_eq!(target.u32_eq, bits & 4 != 0);
         }
     }

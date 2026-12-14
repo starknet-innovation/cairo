@@ -14,6 +14,7 @@ pub(super) mod order;
 mod parameters;
 pub(super) mod relations;
 mod slices;
+pub(super) mod tail_slices;
 pub(super) mod windows;
 
 #[cfg(test)]

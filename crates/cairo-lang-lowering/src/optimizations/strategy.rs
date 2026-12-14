@@ -67,6 +67,8 @@ pub enum OptimizationPhase<'db> {
     ThreadEnumContinuations,
     /// Project fixed fields from one immutable prefix under a shared rejection path.
     FuseWindowReads,
+    /// Remove one item at either end using a checked snapshot pop.
+    FoldUnitSlices,
     OptimizeRemappings,
     Reboxing,
     ReorderStatements,
@@ -184,6 +186,9 @@ impl<'db> ApplyOptimization<'db> for OptimizationPhase<'db> {
             }
             OptimizationPhase::EarlyUnsafePanic => early_unsafe_panic(db, lowered),
             OptimizationPhase::DedupBlocks => dedup_blocks(lowered),
+            OptimizationPhase::FoldUnitSlices => {
+                super::const_folding::tail_slices::fold(db, lowered)
+            }
             OptimizationPhase::FuseWindowReads => super::const_folding::windows::fold(db, lowered),
             OptimizationPhase::ThreadEnumContinuations => {
                 super::enum_continuation::fold(db, lowered)
@@ -354,6 +359,7 @@ pub fn final_optimization_strategy<'db>(db: &'db dyn Database) -> OptimizationSt
                 // the baseline phases. Erase it only at this point.
                 OptimizationPhase::PruneArithmetic,
                 OptimizationPhase::FuseWindowReads,
+                OptimizationPhase::FoldUnitSlices,
                 OptimizationPhase::GasRedeposit,
                 OptimizationPhase::EarlyUnsafePanic,
                 // Apply `TrimUnreachable` here to remove unreachable `redeposit_gas` and
