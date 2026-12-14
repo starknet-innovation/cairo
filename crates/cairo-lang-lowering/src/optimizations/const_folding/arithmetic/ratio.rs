@@ -24,6 +24,8 @@ use crate::{
     VarUsage, Variable, VariableId,
 };
 
+#[path = "ratio_runtime.rs"]
+mod runtime;
 #[path = "ratio_shape.rs"]
 mod shape;
 
@@ -35,12 +37,17 @@ enum Factor<'db> {
     Constant(u64),
 }
 
+enum Divisor<'db> {
+    Fixed(u64),
+    Runtime(runtime::Input<'db>),
+}
+
 struct Plan<'db> {
     block: BlockId,
     location: LocationId<'db>,
     amount: VarUsage<'db>,
     factor: Factor<'db>,
-    divisor: u64,
+    divisor: Divisor<'db>,
     rounded: bool,
     next: BlockId,
     output: VariableId,
@@ -114,11 +121,6 @@ impl<'db> Context<'db, '_> {
         {
             return None;
         }
-        let Factor::Constant(divisor) = self.factor(call.inputs[2].var_id)? else { return None };
-        // Both constant divisors D and D*2^64 must fit KnownSmallRhs.
-        if !(2..(1 << 58)).contains(&divisor) {
-            return None;
-        }
         let x = call.inputs[0];
         let y = call.inputs[1];
         let (amount, factor) =
@@ -127,6 +129,21 @@ impl<'db> Context<'db, '_> {
             return None;
         }
         let rounded = shape::rounding(db, call.function)?;
+        let d = call.inputs[2];
+        let divisor = match self.factor(d.var_id) {
+            // Both constant divisors D and D*2^64 must fit KnownSmallRhs.
+            Some(Factor::Constant(n)) if (2..(1 << 58)).contains(&n) => Divisor::Fixed(n),
+            Some(Factor::Constant(_)) => return None,
+            // Ceiling by zero can underflow before division. Never skip
+            // this check or replace it with a zero-divisor panic.
+            _ if rounded
+                || matches!(self.definition(d.var_id), Some(Statement::Const(_)))
+                || self.factor(amount.var_id).is_some() =>
+            {
+                return None;
+            }
+            _ => Divisor::Runtime(self.runtime(b, call.function, d)?),
+        };
         Some(Plan {
             block: b,
             location: call.location,
@@ -142,6 +159,7 @@ impl<'db> Context<'db, '_> {
 
 /// Each typed operation records its precise inclusive unsigned endpoints.
 /// The emitted Sierra signature checks the endpoints independently.
+#[derive(Clone)]
 struct Term<'db> {
     value: VarUsage<'db>,
     lo: BigInt,
@@ -229,8 +247,29 @@ impl<'db> Emitter<'db, '_> {
         }
         let rhs = bounded_int_ty(self.db, d.into(), d.into());
         let nz = self.constant(d, true);
-        let q = self.term(x.lo / d, x.hi / d);
-        let r = self.term(0.into(), (d - 1).into());
+        self.quotient(x, rhs, nz.value, d, d)
+    }
+
+    /// Inclusive mathematical bounds must match the Sierra signature.
+    /// For a nonzero argument in [0, max], the minimum is one.
+    fn quotient(
+        &mut self,
+        x: Term<'db>,
+        rhs: TypeId<'db>,
+        nz: VarUsage<'db>,
+        min: u128,
+        max: u128,
+    ) -> Option<(Term<'db>, Term<'db>)> {
+        if max == 0
+            || min > max
+            || x.hi.bits() > 192
+            || (&x.hi / min.max(1)).bits() > 128
+            || self.ty(nz) != core_nonzero_ty(self.db, rhs)
+        {
+            return None;
+        }
+        let q = self.term(x.lo / max, x.hi / min.max(1));
+        let r = self.term(0.into(), (max - 1).into());
         let args = [self.ty(x.value), rhs].map(GenericArgumentId::Type).to_vec();
         let function = bounded_function(
             self.db,
@@ -239,7 +278,7 @@ impl<'db> Emitter<'db, '_> {
             args,
             &[("DivT", self.ty(q.value)), ("RemT", self.ty(r.value))],
         )?;
-        self.call(function, vec![x.value, nz.value], vec![q.value.var_id, r.value.var_id]);
+        self.call(function, vec![x.value, nz], vec![q.value.var_id, r.value.var_id]);
         Some((q, r))
     }
 
@@ -319,7 +358,10 @@ impl<'db> Emitter<'db, '_> {
                 Term { value, lo: 0.into(), hi: hi.into() }
             }
         };
-        let d = u128::from(plan.divisor);
+        let d = match &plan.divisor {
+            Divisor::Fixed(n) => u128::from(*n),
+            Divisor::Runtime(input) => return self.weighted(&plan, input, x, y),
+        };
         let mut p = self.binary(Operation::Mul, x, y)?;
         if plan.rounded {
             // x*y+d < 2^192, d>=2. Neither original check can fail.

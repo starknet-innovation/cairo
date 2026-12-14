@@ -31,6 +31,7 @@ mod envelope;
 pub(crate) mod indexed;
 #[path = "wide_region.rs"]
 mod wide;
+pub(super) use wide::split as word_split;
 #[path = "word_regions.rs"]
 pub(crate) mod words;
 

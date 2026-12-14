@@ -47,7 +47,7 @@ cairo_lang_test_utils::test_file_test!(
 cairo_lang_test_utils::test_file_test!(
     ratios,
     "src/optimizations/test_data",
-    { scaled_ratios: "scaled_ratios" },
+    { scaled_ratios: "scaled_ratios", weighted_quotients: "weighted_quotients" },
     test_multiword
 );
 
