@@ -70,37 +70,24 @@ test_profiling
 
 //! > expected_profiling_info
 Weight by sierra statement:
-  statement 4: 2 (pedersen([0], [1], [2]) -> ([3], [4]))
-  statement 8: 2 (pedersen([3], [4], [5]) -> ([6], [7]))
-  statement 12: 2 (pedersen([6], [7], [8]) -> ([9], [10]))
-  statement 2: 1 (store_temp<felt252>([1]) -> ([1]))
-  statement 3: 1 (store_temp<felt252>([2]) -> ([2]))
-  statement 6: 1 (store_temp<felt252>([4]) -> ([4]))
-  statement 7: 1 (store_temp<felt252>([5]) -> ([5]))
-  statement 10: 1 (store_temp<felt252>([7]) -> ([7]))
-  statement 11: 1 (store_temp<felt252>([8]) -> ([8]))
-  statement 13: 1 (store_temp<Pedersen>([9]) -> ([9]))
-  statement 14: 1 (store_temp<felt252>([10]) -> ([10]))
-  statement 15: 1 (return([9], [10]))
+  statement 1: 1 (store_temp<felt252>([0]) -> ([0]))
+  statement 2: 1 (return([0]))
 Weight by concrete libfunc:
-  libfunc store_temp<felt252>: 7
-  libfunc pedersen: 6
-  libfunc store_temp<Pedersen>: 1
+  libfunc store_temp<felt252>: 1
   return: 1
 Weight by generic libfunc:
-  libfunc store_temp: 8
-  libfunc pedersen: 6
+  libfunc store_temp: 1
   return: 1
 Weight by user function (inc. generated):
-  function test::test_pedersen: 15
+  function test::test_pedersen: 2
 Weight by original user function (exc. generated):
-  function test::test_pedersen: 15
+  function test::test_pedersen: 2
 Weight by Cairo function:
-  function lib.cairo::test_pedersen: 15
+  function lib.cairo::test_pedersen: 2
 Weight by Sierra stack trace:
-  test::test_pedersen: 15
+  test::test_pedersen: 2
 Weight by Cairo stack trace:
-  test::test_pedersen: 15
+  test::test_pedersen: 2
 
 //! > ==========================================================================
 
