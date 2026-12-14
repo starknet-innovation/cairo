@@ -164,8 +164,13 @@ impl OptimizationTarget {
     /// success and no increase in either worst-case local resource.
     /// Early failure can still take longer after moving the check.
     pub(crate) fn prefers_field_sum(self, count: usize) -> bool {
+        self.prefers_balance(count, count)
+    }
+
+    /// Price the chosen representation against the original checked chain.
+    pub(crate) fn prefers_balance(self, count: usize, operations: usize) -> bool {
         let n = count as u128;
-        let additions = n * u128::from(self.max_materializations);
+        let additions = operations as u128 * u128::from(self.max_materializations);
         self.field_sum && n >= 3 && additions + 2 <= 3 * n && additions + 11 <= 3 * n + 2
     }
 

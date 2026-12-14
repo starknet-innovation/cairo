@@ -18,6 +18,9 @@ use crate::analysis::def_site::DefSites;
 use crate::ids::{FunctionId, LocationId, SemanticFunctionIdEx};
 use crate::{BlockId, Lowered, MatchExternInfo, Statement, StatementCall, VarUsage, Variable};
 
+#[path = "balance.rs"]
+mod balance;
+
 /// Every leaf lies in [0, 2^128). Count a shared sub-expression again
 /// on every edge, so every lifted node is below 2^250 < PRIME.
 pub(super) const MAX_LEAVES: u128 = 1 << 122;
@@ -229,9 +232,11 @@ pub(super) fn fuse<'db>(
         && target.prefers_field_sum(nodes.len());
     let typed = Subtotal::plan(db, lowered, nodes, op, defs, limit)
         .filter(|plan| plan.count == nodes.len() || !field || op == Operation::Sub);
+    let plan =
+        if unsigned && typed.is_none() { balance::Plan::select(nodes, op, target) } else { None };
     let chosen = if let Some(plan) = &typed {
         &nodes[..plan.count]
-    } else if field {
+    } else if field || plan.is_some() {
         nodes
     } else {
         return None;
@@ -241,7 +246,7 @@ pub(super) fn fuse<'db>(
     if let Some(plan) = typed {
         plan.emit(db, lowered, block, &mut end);
     } else {
-        field_balance(db, lowered, chosen, op, &mut end);
+        field_balance(db, lowered, chosen, op, plan, &mut end);
     }
     connect(lowered, chosen, end, covered);
     Some(())
@@ -252,6 +257,7 @@ fn field_balance<'db>(
     lowered: &mut Lowered<'db>,
     nodes: &[Node<'db>],
     op: Operation,
+    plan: Option<balance::Plan<'db>>,
     end: &mut MatchExternInfo<'db>,
 ) {
     let core = ModuleHelper::core(db);
@@ -264,21 +270,26 @@ fn field_balance<'db>(
     };
     let combine = core.function_id(name, vec![]).lowered(db);
     let field = db.core_info().felt252;
-    let mut values = Vec::with_capacity(nodes.len());
-    for node in nodes {
-        let site = (node.block, node.location);
-        let inputs = [0, 1].map(|i| {
-            if let Some(j) = node.deps[i] {
-                values[j]
-            } else {
-                call(db, lowered, site, lift, vec![node.inputs[i]], field)
-            }
-        });
-        values.push(call(db, lowered, site, combine, inputs.to_vec(), field));
-    }
+    let result = if let Some(plan) = plan {
+        plan.emit(db, lowered, (nodes.last().unwrap().block, end.location), lift, combine)
+    } else {
+        let mut values = Vec::with_capacity(nodes.len());
+        for node in nodes {
+            let site = (node.block, node.location);
+            let inputs = [0, 1].map(|i| {
+                if let Some(j) = node.deps[i] {
+                    values[j]
+                } else {
+                    call(db, lowered, site, lift, vec![node.inputs[i]], field)
+                }
+            });
+            values.push(call(db, lowered, site, combine, inputs.to_vec(), field));
+        }
+        values[nodes.len() - 1]
+    };
     let (function, selectors) = split(db);
     end.function = function;
-    end.inputs = vec![values[nodes.len() - 1]];
+    end.inputs = vec![result];
     for (arm, selector) in end.arms.iter_mut().zip(selectors) {
         arm.arm_selector = selector;
     }

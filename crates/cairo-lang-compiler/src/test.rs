@@ -1675,3 +1675,25 @@ fn full_width_debit_checks_the_terminal_difference() {
     OptimizationTarget::SIERRA.install(&mut db);
     assert_eq!(shape(&db, chain), [true, true, false]);
 }
+
+#[test]
+fn compress_only_profitable_repetitions_with_an_exact_product() {
+    use cairo_lang_lowering::optimizations::OptimizationTarget;
+    let mut db = RootDatabase::builder().detect_corelib().build().unwrap();
+    let shape = |db: &RootDatabase, expr: &str| {
+        let source = format!("pub fn balance(a:u128,b:u128)->u128 {{ {expr} }}");
+        let id = setup_test_crate(db, &source);
+        let p = crate::compile_prepared_db_program(db, vec![id], Default::default()).unwrap();
+        ["felt252_mul", "u128s_from_felt252"].map(|name| {
+            p.libfunc_declarations.iter().any(|d| d.long_id.generic_id.0.as_str() == name)
+        })
+    };
+    let debit = "a-b-b-b-b-b";
+    assert_eq!(shape(&db, debit), [true, true]);
+    assert_eq!(shape(&db, "a-b-b-b-b"), [false, false]);
+    assert_eq!(shape(&db, "a+b+b+b+b+b"), [true, true]);
+    for id in ["felt252_mul", "const_as_immediate", "u128s_from_felt252"] {
+        OptimizationTarget::from_allowed(|name| name != id).install(&mut db);
+        assert_eq!(shape(&db, debit), [false, false]);
+    }
+}
