@@ -1235,3 +1235,980 @@ End:
   Return(v8)
 
 //! > lowering_diagnostics
+
+//! > ==========================================================================
+
+//! > Interleaved checked conversions retain a live intermediate.
+
+//! > test_runner_name
+test_cast_chains
+
+//! > cairo_code
+#[target_function]
+fn convert(a: u128, b: u128) -> Option<(u8, u32, u64)> {
+    let first: u64 = a.try_into()?;
+    let second: u64 = b.try_into()?;
+    let x: u8 = first.try_into()?;
+    let y: u32 = second.try_into()?;
+    Some((x, y, first))
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::integer::u128, v1: core::integer::u128
+blk0 (root):
+Statements:
+End:
+  Match(match core::internal::bounded_int::downcast::<core::integer::u128, core::integer::u64>(v0) {
+    Option::Some(v2) => blk1,
+    Option::None => blk8,
+  })
+
+blk1:
+Statements:
+End:
+  Match(match core::internal::bounded_int::downcast::<core::integer::u128, core::integer::u64>(v1) {
+    Option::Some(v3) => blk2,
+    Option::None => blk7,
+  })
+
+blk2:
+Statements:
+End:
+  Match(match core::internal::bounded_int::downcast::<core::integer::u64, core::integer::u8>(v2) {
+    Option::Some(v4) => blk3,
+    Option::None => blk6,
+  })
+
+blk3:
+Statements:
+End:
+  Match(match core::internal::bounded_int::downcast::<core::integer::u64, core::integer::u32>(v3) {
+    Option::Some(v5) => blk4,
+    Option::None => blk5,
+  })
+
+blk4:
+Statements:
+  (v6: (core::integer::u8, core::integer::u32, core::integer::u64)) <- struct_construct(v4, v5, v2)
+  (v7: core::option::Option::<(core::integer::u8, core::integer::u32, core::integer::u64)>) <- Option::Some(v6)
+End:
+  Return(v7)
+
+blk5:
+Statements:
+End:
+  Goto(blk9, {})
+
+blk6:
+Statements:
+End:
+  Goto(blk9, {})
+
+blk7:
+Statements:
+End:
+  Goto(blk9, {})
+
+blk8:
+Statements:
+End:
+  Goto(blk9, {})
+
+blk9:
+Statements:
+  (v8: ()) <- struct_construct()
+  (v9: core::option::Option::<(core::integer::u8, core::integer::u32, core::integer::u64)>) <- Option::None(v8)
+End:
+  Return(v9)
+
+//! > after
+Parameters: v0: core::integer::u128, v1: core::integer::u128
+blk0 (root):
+Statements:
+End:
+  Match(match core::internal::bounded_int::downcast::<core::integer::u128, core::integer::u8>(v0) {
+    Option::Some(v2) => blk1,
+    Option::None => blk4,
+  })
+
+blk1:
+Statements:
+End:
+  Match(match core::internal::bounded_int::downcast::<core::integer::u128, core::integer::u32>(v1) {
+    Option::Some(v3) => blk2,
+    Option::None => blk3,
+  })
+
+blk2:
+Statements:
+  (v4: core::integer::u64) <- core::internal::bounded_int::upcast::<core::integer::u8, core::integer::u64>(v2)
+  (v5: (core::integer::u8, core::integer::u32, core::integer::u64)) <- struct_construct(v2, v3, v4)
+  (v6: core::option::Option::<(core::integer::u8, core::integer::u32, core::integer::u64)>) <- Option::Some(v5)
+End:
+  Return(v6)
+
+blk3:
+Statements:
+End:
+  Goto(blk5, {})
+
+blk4:
+Statements:
+End:
+  Goto(blk5, {})
+
+blk5:
+Statements:
+  (v7: ()) <- struct_construct()
+  (v8: core::option::Option::<(core::integer::u8, core::integer::u32, core::integer::u64)>) <- Option::None(v7)
+End:
+  Return(v8)
+
+//! > lowering_diagnostics
+
+//! > ==========================================================================
+
+//! > Skip the live chain without the upcast capability.
+
+//! > test_runner_name
+test_cast_chains
+
+//! > deny
+upcast
+
+//! > cairo_code
+#[target_function]
+fn convert(a: u128, b: u128) -> Option<(u8, u32, u64)> {
+    let first: u64 = a.try_into()?;
+    let second: u64 = b.try_into()?;
+    let x: u8 = first.try_into()?;
+    let y: u32 = second.try_into()?;
+    Some((x, y, first))
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::integer::u128, v1: core::integer::u128
+blk0 (root):
+Statements:
+End:
+  Match(match core::internal::bounded_int::downcast::<core::integer::u128, core::integer::u64>(v0) {
+    Option::Some(v2) => blk1,
+    Option::None => blk8,
+  })
+
+blk1:
+Statements:
+End:
+  Match(match core::internal::bounded_int::downcast::<core::integer::u128, core::integer::u64>(v1) {
+    Option::Some(v3) => blk2,
+    Option::None => blk7,
+  })
+
+blk2:
+Statements:
+End:
+  Match(match core::internal::bounded_int::downcast::<core::integer::u64, core::integer::u8>(v2) {
+    Option::Some(v4) => blk3,
+    Option::None => blk6,
+  })
+
+blk3:
+Statements:
+End:
+  Match(match core::internal::bounded_int::downcast::<core::integer::u64, core::integer::u32>(v3) {
+    Option::Some(v5) => blk4,
+    Option::None => blk5,
+  })
+
+blk4:
+Statements:
+  (v6: (core::integer::u8, core::integer::u32, core::integer::u64)) <- struct_construct(v4, v5, v2)
+  (v7: core::option::Option::<(core::integer::u8, core::integer::u32, core::integer::u64)>) <- Option::Some(v6)
+End:
+  Return(v7)
+
+blk5:
+Statements:
+End:
+  Goto(blk9, {})
+
+blk6:
+Statements:
+End:
+  Goto(blk9, {})
+
+blk7:
+Statements:
+End:
+  Goto(blk9, {})
+
+blk8:
+Statements:
+End:
+  Goto(blk9, {})
+
+blk9:
+Statements:
+  (v8: ()) <- struct_construct()
+  (v9: core::option::Option::<(core::integer::u8, core::integer::u32, core::integer::u64)>) <- Option::None(v8)
+End:
+  Return(v9)
+
+//! > after
+Parameters: v0: core::integer::u128, v1: core::integer::u128
+blk0 (root):
+Statements:
+End:
+  Match(match core::internal::bounded_int::downcast::<core::integer::u128, core::integer::u64>(v0) {
+    Option::Some(v2) => blk1,
+    Option::None => blk6,
+  })
+
+blk1:
+Statements:
+End:
+  Match(match core::internal::bounded_int::downcast::<core::integer::u128, core::integer::u32>(v1) {
+    Option::Some(v3) => blk2,
+    Option::None => blk5,
+  })
+
+blk2:
+Statements:
+End:
+  Match(match core::internal::bounded_int::downcast::<core::integer::u64, core::integer::u8>(v2) {
+    Option::Some(v4) => blk3,
+    Option::None => blk4,
+  })
+
+blk3:
+Statements:
+  (v5: (core::integer::u8, core::integer::u32, core::integer::u64)) <- struct_construct(v4, v3, v2)
+  (v6: core::option::Option::<(core::integer::u8, core::integer::u32, core::integer::u64)>) <- Option::Some(v5)
+End:
+  Return(v6)
+
+blk4:
+Statements:
+End:
+  Goto(blk7, {})
+
+blk5:
+Statements:
+End:
+  Goto(blk7, {})
+
+blk6:
+Statements:
+End:
+  Goto(blk7, {})
+
+blk7:
+Statements:
+  (v7: ()) <- struct_construct()
+  (v8: core::option::Option::<(core::integer::u8, core::integer::u32, core::integer::u64)>) <- Option::None(v7)
+End:
+  Return(v8)
+
+//! > lowering_diagnostics
+
+//! > ==========================================================================
+
+//! > A successful pop can be skipped only on a shared failure.
+
+//! > test_runner_name
+test_cast_chains
+
+//! > cairo_code
+#[target_function]
+fn record(mut raw: Span<felt252>) -> Option<(u8, u16)> {
+    let (a, b): (u64, u64) = Serde::deserialize(ref raw)?;
+    let x: u8 = a.try_into()?;
+    let y: u16 = b.try_into()?;
+    Some((x, y))
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::array::Span::<core::felt252>
+blk0 (root):
+Statements:
+  (v1: @core::array::Array::<core::felt252>) <- struct_destructure(v0)
+End:
+  Match(match core::array::array_snapshot_pop_front::<core::felt252>(v1) {
+    Option::Some(v2, v3) => blk1,
+    Option::None(v4) => blk12,
+  })
+
+blk1:
+Statements:
+  (v5: @core::felt252) <- unbox(v3)
+  (v6: core::felt252) <- desnap(v5)
+End:
+  Match(match core::integer::u64_try_from_felt252(v6) {
+    Option::Some(v7) => blk2,
+    Option::None => blk11,
+  })
+
+blk2:
+Statements:
+End:
+  Match(match core::array::array_snapshot_pop_front::<core::felt252>(v2) {
+    Option::Some(v8, v9) => blk3,
+    Option::None(v10) => blk10,
+  })
+
+blk3:
+Statements:
+  (v11: @core::felt252) <- unbox(v9)
+  (v12: core::felt252) <- desnap(v11)
+End:
+  Match(match core::integer::u64_try_from_felt252(v12) {
+    Option::Some(v13) => blk4,
+    Option::None => blk9,
+  })
+
+blk4:
+Statements:
+End:
+  Match(match core::internal::bounded_int::downcast::<core::integer::u64, core::integer::u8>(v7) {
+    Option::Some(v14) => blk5,
+    Option::None => blk8,
+  })
+
+blk5:
+Statements:
+End:
+  Match(match core::internal::bounded_int::downcast::<core::integer::u64, core::integer::u16>(v13) {
+    Option::Some(v15) => blk6,
+    Option::None => blk7,
+  })
+
+blk6:
+Statements:
+  (v16: (core::integer::u8, core::integer::u16)) <- struct_construct(v14, v15)
+  (v17: core::option::Option::<(core::integer::u8, core::integer::u16)>) <- Option::Some(v16)
+End:
+  Return(v17)
+
+blk7:
+Statements:
+End:
+  Goto(blk13, {})
+
+blk8:
+Statements:
+End:
+  Goto(blk13, {})
+
+blk9:
+Statements:
+End:
+  Goto(blk13, {})
+
+blk10:
+Statements:
+End:
+  Goto(blk13, {})
+
+blk11:
+Statements:
+End:
+  Goto(blk13, {})
+
+blk12:
+Statements:
+End:
+  Goto(blk13, {})
+
+blk13:
+Statements:
+  (v18: ()) <- struct_construct()
+  (v19: core::option::Option::<(core::integer::u8, core::integer::u16)>) <- Option::None(v18)
+End:
+  Return(v19)
+
+//! > after
+Parameters: v0: core::array::Span::<core::felt252>
+blk0 (root):
+Statements:
+  (v1: @core::array::Array::<core::felt252>) <- struct_destructure(v0)
+End:
+  Match(match core::array::array_snapshot_pop_front::<core::felt252>(v1) {
+    Option::Some(v2, v3) => blk1,
+    Option::None(v4) => blk8,
+  })
+
+blk1:
+Statements:
+  (v5: @core::felt252) <- unbox(v3)
+  (v6: core::felt252) <- desnap(v5)
+End:
+  Match(match core::internal::bounded_int::downcast::<core::felt252, core::integer::u8>(v6) {
+    Option::Some(v7) => blk2,
+    Option::None => blk7,
+  })
+
+blk2:
+Statements:
+End:
+  Match(match core::array::array_snapshot_pop_front::<core::felt252>(v2) {
+    Option::Some(v8, v9) => blk3,
+    Option::None(v10) => blk6,
+  })
+
+blk3:
+Statements:
+  (v11: @core::felt252) <- unbox(v9)
+  (v12: core::felt252) <- desnap(v11)
+End:
+  Match(match core::internal::bounded_int::downcast::<core::felt252, core::integer::u16>(v12) {
+    Option::Some(v13) => blk4,
+    Option::None => blk5,
+  })
+
+blk4:
+Statements:
+  (v14: (core::integer::u8, core::integer::u16)) <- struct_construct(v7, v13)
+  (v15: core::option::Option::<(core::integer::u8, core::integer::u16)>) <- Option::Some(v14)
+End:
+  Return(v15)
+
+blk5:
+Statements:
+End:
+  Goto(blk9, {})
+
+blk6:
+Statements:
+End:
+  Goto(blk9, {})
+
+blk7:
+Statements:
+End:
+  Goto(blk9, {})
+
+blk8:
+Statements:
+End:
+  Goto(blk9, {})
+
+blk9:
+Statements:
+  (v16: ()) <- struct_construct()
+  (v17: core::option::Option::<(core::integer::u8, core::integer::u16)>) <- Option::None(v16)
+End:
+  Return(v17)
+
+//! > lowering_diagnostics
+
+//! > ==========================================================================
+
+//! > Preserve an externally visible cursor on parse failure.
+
+//! > test_runner_name
+test_cast_chains
+
+//! > cairo_code
+#[target_function]
+fn cursor(ref raw: Span<felt252>) -> Option<(u8, u16)> {
+    let (a, b): (u64, u64) = Serde::deserialize(ref raw)?;
+    let x: u8 = a.try_into()?;
+    let y: u16 = b.try_into()?;
+    Some((x, y))
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::array::Span::<core::felt252>
+blk0 (root):
+Statements:
+  (v1: @core::array::Array::<core::felt252>) <- struct_destructure(v0)
+End:
+  Match(match core::array::array_snapshot_pop_front::<core::felt252>(v1) {
+    Option::Some(v2, v3) => blk1,
+    Option::None(v4) => blk13,
+  })
+
+blk1:
+Statements:
+  (v5: @core::felt252) <- unbox(v3)
+  (v6: core::felt252) <- desnap(v5)
+End:
+  Match(match core::integer::u64_try_from_felt252(v6) {
+    Option::Some(v7) => blk2,
+    Option::None => blk12,
+  })
+
+blk2:
+Statements:
+End:
+  Match(match core::array::array_snapshot_pop_front::<core::felt252>(v2) {
+    Option::Some(v8, v9) => blk3,
+    Option::None(v10) => blk11,
+  })
+
+blk3:
+Statements:
+  (v11: @core::felt252) <- unbox(v9)
+  (v12: core::felt252) <- desnap(v11)
+End:
+  Match(match core::integer::u64_try_from_felt252(v12) {
+    Option::Some(v13) => blk4,
+    Option::None => blk10,
+  })
+
+blk4:
+Statements:
+  (v14: core::array::Span::<core::felt252>) <- struct_construct(v8)
+End:
+  Match(match core::internal::bounded_int::downcast::<core::integer::u64, core::integer::u8>(v7) {
+    Option::Some(v15) => blk5,
+    Option::None => blk8,
+  })
+
+blk5:
+Statements:
+End:
+  Match(match core::internal::bounded_int::downcast::<core::integer::u64, core::integer::u16>(v13) {
+    Option::Some(v16) => blk6,
+    Option::None => blk7,
+  })
+
+blk6:
+Statements:
+  (v17: (core::integer::u8, core::integer::u16)) <- struct_construct(v15, v16)
+  (v18: core::option::Option::<(core::integer::u8, core::integer::u16)>) <- Option::Some(v17)
+End:
+  Return(v14, v18)
+
+blk7:
+Statements:
+End:
+  Goto(blk9, {})
+
+blk8:
+Statements:
+End:
+  Goto(blk9, {})
+
+blk9:
+Statements:
+  (v19: ()) <- struct_construct()
+  (v20: core::option::Option::<(core::integer::u8, core::integer::u16)>) <- Option::None(v19)
+End:
+  Return(v14, v20)
+
+blk10:
+Statements:
+End:
+  Goto(blk14, {v8 -> v21})
+
+blk11:
+Statements:
+End:
+  Goto(blk14, {v10 -> v21})
+
+blk12:
+Statements:
+End:
+  Goto(blk14, {v2 -> v21})
+
+blk13:
+Statements:
+End:
+  Goto(blk14, {v4 -> v21})
+
+blk14:
+Statements:
+  (v22: ()) <- struct_construct()
+  (v23: core::option::Option::<(core::integer::u8, core::integer::u16)>) <- Option::None(v22)
+  (v24: core::array::Span::<core::felt252>) <- struct_construct(v21)
+End:
+  Return(v24, v23)
+
+//! > after
+Parameters: v0: core::array::Span::<core::felt252>
+blk0 (root):
+Statements:
+  (v1: @core::array::Array::<core::felt252>) <- struct_destructure(v0)
+End:
+  Match(match core::array::array_snapshot_pop_front::<core::felt252>(v1) {
+    Option::Some(v2, v3) => blk1,
+    Option::None(v4) => blk13,
+  })
+
+blk1:
+Statements:
+  (v5: @core::felt252) <- unbox(v3)
+  (v6: core::felt252) <- desnap(v5)
+End:
+  Match(match core::integer::u64_try_from_felt252(v6) {
+    Option::Some(v7) => blk2,
+    Option::None => blk12,
+  })
+
+blk2:
+Statements:
+End:
+  Match(match core::array::array_snapshot_pop_front::<core::felt252>(v2) {
+    Option::Some(v8, v9) => blk3,
+    Option::None(v10) => blk11,
+  })
+
+blk3:
+Statements:
+  (v11: @core::felt252) <- unbox(v9)
+  (v12: core::felt252) <- desnap(v11)
+End:
+  Match(match core::integer::u64_try_from_felt252(v12) {
+    Option::Some(v13) => blk4,
+    Option::None => blk10,
+  })
+
+blk4:
+Statements:
+  (v14: core::array::Span::<core::felt252>) <- struct_construct(v8)
+End:
+  Match(match core::internal::bounded_int::downcast::<core::integer::u64, core::integer::u8>(v7) {
+    Option::Some(v15) => blk5,
+    Option::None => blk8,
+  })
+
+blk5:
+Statements:
+End:
+  Match(match core::internal::bounded_int::downcast::<core::integer::u64, core::integer::u16>(v13) {
+    Option::Some(v16) => blk6,
+    Option::None => blk7,
+  })
+
+blk6:
+Statements:
+  (v17: (core::integer::u8, core::integer::u16)) <- struct_construct(v15, v16)
+  (v18: core::option::Option::<(core::integer::u8, core::integer::u16)>) <- Option::Some(v17)
+End:
+  Return(v14, v18)
+
+blk7:
+Statements:
+End:
+  Goto(blk9, {})
+
+blk8:
+Statements:
+End:
+  Goto(blk9, {})
+
+blk9:
+Statements:
+  (v19: ()) <- struct_construct()
+  (v20: core::option::Option::<(core::integer::u8, core::integer::u16)>) <- Option::None(v19)
+End:
+  Return(v14, v20)
+
+blk10:
+Statements:
+End:
+  Goto(blk14, {v8 -> v21})
+
+blk11:
+Statements:
+End:
+  Goto(blk14, {v10 -> v21})
+
+blk12:
+Statements:
+End:
+  Goto(blk14, {v2 -> v21})
+
+blk13:
+Statements:
+End:
+  Goto(blk14, {v4 -> v21})
+
+blk14:
+Statements:
+  (v22: ()) <- struct_construct()
+  (v23: core::option::Option::<(core::integer::u8, core::integer::u16)>) <- Option::None(v22)
+  (v24: core::array::Span::<core::felt252>) <- struct_construct(v21)
+End:
+  Return(v24, v23)
+
+//! > lowering_diagnostics
+
+//! > ==========================================================================
+
+//! > Keep the original first failure when errors differ.
+
+//! > test_runner_name
+test_cast_chains
+
+//! > cairo_code
+#[target_function]
+fn classify(a: u128, b: u128) -> Result<u8, felt252> {
+    let Some::<u64>(first) = a.try_into() else {
+        return Err('first');
+    };
+    let Some::<u64>(_) = b.try_into() else {
+        return Err('second');
+    };
+    let Some::<u8>(x) = first.try_into() else {
+        return Err('first');
+    };
+    Ok(x)
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::integer::u128, v1: core::integer::u128
+blk0 (root):
+Statements:
+End:
+  Match(match core::internal::bounded_int::downcast::<core::integer::u128, core::integer::u64>(v0) {
+    Option::Some(v2) => blk1,
+    Option::None => blk6,
+  })
+
+blk1:
+Statements:
+End:
+  Match(match core::internal::bounded_int::downcast::<core::integer::u128, core::integer::u64>(v1) {
+    Option::Some(v3) => blk2,
+    Option::None => blk5,
+  })
+
+blk2:
+Statements:
+End:
+  Match(match core::internal::bounded_int::downcast::<core::integer::u64, core::integer::u8>(v2) {
+    Option::Some(v4) => blk3,
+    Option::None => blk4,
+  })
+
+blk3:
+Statements:
+  (v5: core::result::Result::<core::integer::u8, core::felt252>) <- Result::Ok(v4)
+End:
+  Return(v5)
+
+blk4:
+Statements:
+End:
+  Goto(blk7, {})
+
+blk5:
+Statements:
+  (v6: core::felt252) <- 126879297138276
+  (v7: core::result::Result::<core::integer::u8, core::felt252>) <- Result::Err(v6)
+End:
+  Return(v7)
+
+blk6:
+Statements:
+End:
+  Goto(blk7, {})
+
+blk7:
+Statements:
+  (v8: core::felt252) <- 439855772532
+  (v9: core::result::Result::<core::integer::u8, core::felt252>) <- Result::Err(v8)
+End:
+  Return(v9)
+
+//! > after
+Parameters: v0: core::integer::u128, v1: core::integer::u128
+blk0 (root):
+Statements:
+End:
+  Match(match core::internal::bounded_int::downcast::<core::integer::u128, core::integer::u64>(v0) {
+    Option::Some(v2) => blk1,
+    Option::None => blk6,
+  })
+
+blk1:
+Statements:
+End:
+  Match(match core::internal::bounded_int::downcast::<core::integer::u128, core::integer::u64>(v1) {
+    Option::Some(v3) => blk2,
+    Option::None => blk5,
+  })
+
+blk2:
+Statements:
+End:
+  Match(match core::internal::bounded_int::downcast::<core::integer::u64, core::integer::u8>(v2) {
+    Option::Some(v4) => blk3,
+    Option::None => blk4,
+  })
+
+blk3:
+Statements:
+  (v5: core::result::Result::<core::integer::u8, core::felt252>) <- Result::Ok(v4)
+End:
+  Return(v5)
+
+blk4:
+Statements:
+End:
+  Goto(blk7, {})
+
+blk5:
+Statements:
+  (v6: core::felt252) <- 126879297138276
+  (v7: core::result::Result::<core::integer::u8, core::felt252>) <- Result::Err(v6)
+End:
+  Return(v7)
+
+blk6:
+Statements:
+End:
+  Goto(blk7, {})
+
+blk7:
+Statements:
+  (v8: core::felt252) <- 439855772532
+  (v9: core::result::Result::<core::integer::u8, core::felt252>) <- Result::Err(v8)
+End:
+  Return(v9)
+
+//! > lowering_diagnostics
+
+//! > ==========================================================================
+
+//! > Crossing an unrelated mutation would lose an effect.
+
+//! > test_runner_name
+test_cast_chains
+
+//! > cairo_code
+#[target_function]
+fn ledger(a: u128, b: u128, ref log: Array<u128>) -> Option<(u8, u64)> {
+    let first: u64 = a.try_into()?;
+    log.append(b);
+    let second: u64 = b.try_into()?;
+    Some((first.try_into()?, second))
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::integer::u128, v1: core::integer::u128, v2: core::array::Array::<core::integer::u128>
+blk0 (root):
+Statements:
+End:
+  Match(match core::internal::bounded_int::downcast::<core::integer::u128, core::integer::u64>(v0) {
+    Option::Some(v3) => blk1,
+    Option::None => blk6,
+  })
+
+blk1:
+Statements:
+  (v4: core::array::Array::<core::integer::u128>) <- core::array::array_append::<core::integer::u128>(v2, v1)
+End:
+  Match(match core::internal::bounded_int::downcast::<core::integer::u128, core::integer::u64>(v1) {
+    Option::Some(v5) => blk2,
+    Option::None => blk5,
+  })
+
+blk2:
+Statements:
+End:
+  Match(match core::internal::bounded_int::downcast::<core::integer::u64, core::integer::u8>(v3) {
+    Option::Some(v6) => blk3,
+    Option::None => blk4,
+  })
+
+blk3:
+Statements:
+  (v7: (core::integer::u8, core::integer::u64)) <- struct_construct(v6, v5)
+  (v8: core::option::Option::<(core::integer::u8, core::integer::u64)>) <- Option::Some(v7)
+End:
+  Return(v4, v8)
+
+blk4:
+Statements:
+End:
+  Goto(blk7, {v4 -> v9})
+
+blk5:
+Statements:
+End:
+  Goto(blk7, {v4 -> v9})
+
+blk6:
+Statements:
+End:
+  Goto(blk7, {v2 -> v9})
+
+blk7:
+Statements:
+  (v10: ()) <- struct_construct()
+  (v11: core::option::Option::<(core::integer::u8, core::integer::u64)>) <- Option::None(v10)
+End:
+  Return(v9, v11)
+
+//! > after
+Parameters: v0: core::integer::u128, v1: core::integer::u128, v2: core::array::Array::<core::integer::u128>
+blk0 (root):
+Statements:
+End:
+  Match(match core::internal::bounded_int::downcast::<core::integer::u128, core::integer::u64>(v0) {
+    Option::Some(v3) => blk1,
+    Option::None => blk6,
+  })
+
+blk1:
+Statements:
+  (v4: core::array::Array::<core::integer::u128>) <- core::array::array_append::<core::integer::u128>(v2, v1)
+End:
+  Match(match core::internal::bounded_int::downcast::<core::integer::u128, core::integer::u64>(v1) {
+    Option::Some(v5) => blk2,
+    Option::None => blk5,
+  })
+
+blk2:
+Statements:
+End:
+  Match(match core::internal::bounded_int::downcast::<core::integer::u64, core::integer::u8>(v3) {
+    Option::Some(v6) => blk3,
+    Option::None => blk4,
+  })
+
+blk3:
+Statements:
+  (v7: (core::integer::u8, core::integer::u64)) <- struct_construct(v6, v5)
+  (v8: core::option::Option::<(core::integer::u8, core::integer::u64)>) <- Option::Some(v7)
+End:
+  Return(v4, v8)
+
+blk4:
+Statements:
+End:
+  Goto(blk7, {v4 -> v9})
+
+blk5:
+Statements:
+End:
+  Goto(blk7, {v4 -> v9})
+
+blk6:
+Statements:
+End:
+  Goto(blk7, {v2 -> v9})
+
+blk7:
+Statements:
+  (v10: ()) <- struct_construct()
+  (v11: core::option::Option::<(core::integer::u8, core::integer::u64)>) <- Option::None(v10)
+End:
+  Return(v9, v11)
+
+//! > lowering_diagnostics

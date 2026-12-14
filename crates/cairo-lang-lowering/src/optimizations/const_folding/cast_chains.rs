@@ -2,6 +2,9 @@
 //! destination intervals strictly decrease and all failures resume at
 //! the same continuation, the final check implies each previous one.
 //! Reconstruct surviving intermediate witnesses only by exact upcasts.
+//! An independent check or immutable pop with the very same miss
+//! continuation may intervene. Test the final predicate at the first
+//! site, preserving all intervening work on its original success edges.
 use cairo_lang_semantic::GenericArgumentId;
 use cairo_lang_semantic::corelib::CorelibSemantic;
 use cairo_lang_semantic::items::functions::GenericFunctionId;
@@ -92,9 +95,80 @@ fn check<'a, 'db>(
 
 struct Plan<'db> {
     start: BlockId,
-    length: usize,
+    resume: BlockId,
+    removed: Vec<(BlockId, BlockId)>,
     direct: MatchExternInfo<'db>,
     restore: Vec<Statement<'db>>,
+}
+
+/// Follow a bounded success corridor. Stop at the first dependent check.
+/// Cross only total operations whose failure is indistinguishable and
+/// whose successful inputs and outputs will remain in their original order.
+/// The bound applies per dependency, so overlapping matches always share
+/// their complete suffix even for chains near the scan limit.
+fn following<'a, 'db>(
+    db: &'db dyn Database,
+    lowered: &'a Lowered<'db>,
+    last: &Check<'a, 'db>,
+    facts: &mut Option<Facts>,
+    target: OptimizationTarget,
+) -> Option<(BlockId, Check<'a, 'db>)> {
+    let mut site = last.resume;
+    let mut boxed = None;
+    for _ in 0..16 {
+        let block = &lowered.blocks[site];
+        let input = match (boxed.take(), block.statements.as_slice()) {
+            (None, []) => None,
+            (Some(v), [Statement::Unbox(b), Statement::Desnap(d)])
+                if b.input.var_id == v && d.input.var_id == b.output =>
+            {
+                Some(d.output)
+            }
+            _ => return None,
+        };
+        let BlockEnd::Match { info: MatchInfo::Extern(info) } = &block.end else { return None };
+        let facts = facts.get_or_insert_with(|| Facts {
+            incoming: compute_predecessor_counts(lowered),
+            uses: UseSites::analyze(lowered),
+            dom: None,
+        });
+        if facts.incoming[site.0] != 1 {
+            return None;
+        }
+        if let Some(next) = check(db, lowered, site) {
+            if next.failure != last.failure || input.is_some_and(|v| v != next.input.var_id) {
+                return None;
+            }
+            if next.input.var_id == last.value {
+                return input.is_none().then_some((site, next));
+            }
+            site = next.resume;
+            continue;
+        }
+        // Serde forms pairs of immutable pops and casts of the unboxed
+        // field. Their failure must not reveal an advanced cursor.
+        let lib = priv_const_folding_info(db);
+        let [ok, err] = info.arms.as_slice() else { return None };
+        let &[_, item] = ok.var_ids.as_slice() else { return None };
+        let [empty] = err.var_ids.as_slice() else { return None };
+        let miss = &lowered.blocks[err.block_id];
+        let BlockEnd::Goto(goal, args) = &miss.end else { return None };
+        let (op, types) = info.function.get_extern(db)?;
+        if input.is_some()
+            || !((target.cursor_pop && op == lib.array_snapshot_pop_front)
+                || (target.cursor_pop_back && op == lib.array_snapshot_pop_back))
+            || types.as_slice() != [GenericArgumentId::Type(lib.felt252)]
+            || !miss.statements.is_empty()
+            || !args.is_empty()
+            || *goal != last.failure
+            || facts.uses.use_count(*empty) != 0
+        {
+            return None;
+        }
+        boxed = Some(item);
+        site = ok.block_id;
+    }
+    None
 }
 
 fn plan<'db>(
@@ -106,28 +180,25 @@ fn plan<'db>(
 ) -> Option<Plan<'db>> {
     let mut last = check(db, lowered, start)?;
     let source = last.input;
+    let resume = last.resume;
+    let split = !last.call.arms[1].var_ids.is_empty();
     let mut prior = vec![];
-    // Only strictly decreasing ranges of primitive integers can enter.
-    // There are at most ten distinct intervals in any candidate.
-    while lowered.blocks[last.resume].statements.is_empty() {
-        let Some(next) = check(db, lowered, last.resume) else { break };
-        if next.input.var_id != last.value || next.failure != last.failure {
-            break;
-        }
-        let facts = facts.get_or_insert_with(|| Facts {
-            incoming: compute_predecessor_counts(lowered),
-            uses: UseSites::analyze(lowered),
-            dom: None,
-        });
-        if facts.incoming[last.resume.0] != 1
-            || last.call.arms[1].var_ids.iter().any(|v| facts.uses.use_count(*v) != 0)
-        {
+    let mut removed = vec![];
+    // Every dependent conversion strictly decreases the integer interval.
+    while let Some((site, next)) = following(db, lowered, &last, facts, target) {
+        let uses = &facts.as_ref()?.uses;
+        if last.call.arms[1].var_ids.iter().any(|v| uses.use_count(*v) != 0) {
             return None;
         }
-        prior.push((last.value, last.resume));
+        prior.push((last.value, site));
+        removed.push((site, next.resume));
         last = next;
     }
-    if prior.is_empty() {
+    // The u128 split already uses one range check on a narrow value.
+    // When a single later cast is separated from it, the direct field
+    // check saves no successful range checks and can increase branch
+    // alignment cost on a sequence of independent fields.
+    if prior.is_empty() || (split && prior.len() == 1 && removed[0].0 != resume) {
         return None;
     }
     let facts = facts.as_mut()?;
@@ -166,7 +237,7 @@ fn plan<'db>(
             location,
         }));
     }
-    Some(Plan { start, length: prior.len() + 1, direct, restore })
+    Some(Plan { start, resume, removed, direct, restore })
 }
 
 pub(crate) fn fold<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>) {
@@ -175,13 +246,13 @@ pub(crate) fn fold<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>) {
         return;
     }
     let mut facts = None;
-    // Adjacent suffixes may match independently. Only the longest plan
+    // Interleaved suffixes may match independently. Only the longest plan
     // for a common final check can change that success continuation.
     let mut edits = OrderedHashMap::<BlockId, Plan<'db>>::default();
     for (id, _) in lowered.blocks.iter() {
         if let Some(p) = plan(db, lowered, id, &mut facts, target) {
             let resume = p.direct.arms[0].block_id;
-            if edits.get(&resume).is_none_or(|old| p.length > old.length) {
+            if edits.get(&resume).is_none_or(|old| p.removed.len() > old.removed.len()) {
                 edits.insert(resume, p);
             }
         }
@@ -189,7 +260,13 @@ pub(crate) fn fold<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>) {
     if edits.is_empty() {
         return;
     }
-    for (resume, p) in edits {
+    for (resume, mut p) in edits {
+        // The successful payload now dominates the original complete
+        // success block. Keep its names and restore all wider uses there.
+        p.direct.arms[0].block_id = p.resume;
+        for (site, success) in p.removed {
+            lowered.blocks[site].end = BlockEnd::Goto(success, Default::default());
+        }
         lowered.blocks[p.start].end = BlockEnd::Match { info: MatchInfo::Extern(p.direct) };
         lowered.blocks[resume].statements.splice(0..0, p.restore);
     }
