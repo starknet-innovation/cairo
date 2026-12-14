@@ -145,7 +145,9 @@ fn forwarded<'db>(
 }
 
 /// All synthesized words must use the installed low-then-high layout.
-fn word_layout(db: &dyn Database) -> Option<()> {
+pub(in crate::optimizations::const_folding::arithmetic) fn word_layout(
+    db: &dyn Database,
+) -> Option<()> {
     let info = db.core_info();
     let TypeLongId::Concrete(ConcreteTypeId::Struct(word)) = info.u256.long(db) else {
         return None;
