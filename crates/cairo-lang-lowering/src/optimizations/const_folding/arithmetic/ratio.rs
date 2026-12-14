@@ -1,0 +1,400 @@
+//! Plan a full wide-product, quotient and fallible narrowing together.
+//! All inputs of a chosen site are available at the original call.
+//! No partial caller operation is moved, including conversion arguments.
+use cairo_lang_semantic::corelib::{self, CorelibSemantic, bounded_int_ty, core_nonzero_ty};
+use cairo_lang_semantic::items::constant::ConstValue;
+use cairo_lang_semantic::{GenericArgumentId, MatchArmSelector, TypeId};
+use cairo_lang_utils::Intern;
+use num_bigint::BigInt;
+use num_traits::ToPrimitive;
+use salsa::Database;
+
+use super::{Operation, Target, bounded_function, names};
+use crate::analysis::DefLocation;
+use crate::analysis::def_site::{DefSiteAnalysis, DefSites};
+use crate::analysis::forward::compute_predecessor_counts;
+use crate::analysis::use_sites::UseSites;
+use crate::db::LoweringGroup;
+use crate::ids::{FunctionId, LocationId, SemanticFunctionIdEx};
+use crate::optimizations::validate::validate;
+use crate::reorganize_blocks::reorganize_blocks;
+use crate::{
+    Block, BlockEnd, BlockId, Lowered, MatchArm, MatchExternInfo, MatchInfo, Statement,
+    StatementCall, StatementConst, StatementEnumConstruct, StatementStructConstruct, VarRemapping,
+    VarUsage, Variable, VariableId,
+};
+
+#[path = "ratio_shape.rs"]
+mod shape;
+
+const RADIX: u128 = 1 << 64;
+
+#[derive(Clone, Copy)]
+enum Factor<'db> {
+    Narrow(VarUsage<'db>),
+    Constant(u64),
+}
+
+struct Plan<'db> {
+    block: BlockId,
+    location: LocationId<'db>,
+    amount: VarUsage<'db>,
+    factor: Factor<'db>,
+    divisor: u64,
+    rounded: bool,
+    next: BlockId,
+    output: VariableId,
+}
+
+fn candidate<'a, 'db>(
+    lowered: &'a Lowered<'db>,
+    b: BlockId,
+    limb: TypeId<'db>,
+) -> Option<&'a StatementCall<'db>> {
+    let Statement::Call(call) = lowered.blocks[b].statements.last()? else { return None };
+    (call.inputs.len() == 3
+        && call.outputs.len() == 1
+        && !call.with_coupon
+        && !call.is_specialization_base_call
+        && call.inputs.iter().all(|v| lowered.variables[v.var_id].ty == limb))
+    .then_some(call)
+}
+
+struct Context<'db, 'a> {
+    db: &'db dyn Database,
+    lowered: &'a Lowered<'db>,
+    defs: DefSites,
+    uses: UseSites,
+    preds: Vec<usize>,
+}
+
+impl<'db> Context<'db, '_> {
+    fn definition(&self, value: VariableId) -> Option<&Statement<'db>> {
+        let DefLocation::Statement((b, i)) = self.defs[value.index()]? else { return None };
+        Some(&self.lowered.blocks[b].statements[i])
+    }
+
+    fn constant(&self, value: VariableId) -> Option<u64> {
+        let Statement::Const(c) = self.definition(value)? else { return None };
+        if c.boxed {
+            return None;
+        }
+        c.value.to_int(self.db)?.to_u64()
+    }
+
+    fn factor(&self, value: VariableId) -> Option<Factor<'db>> {
+        if let Some(n) = self.constant(value) {
+            return Some(Factor::Constant(n));
+        }
+        let Statement::Call(call) = self.definition(value)? else { return None };
+        let [arg] = call.inputs.as_slice() else { return None };
+        let info = self.db.core_info();
+        let ty = self.lowered.variables[arg.var_id].ty;
+        if ![info.u8, info.u16, info.u32, info.u64].contains(&ty)
+            || call.outputs.as_slice() != [value]
+            || call.with_coupon
+            || call.is_specialization_base_call
+        {
+            return None;
+        }
+        shape::widen(self.db, call.function, ty)?;
+        Some(self.constant(arg.var_id).map(Factor::Constant).unwrap_or(Factor::Narrow(*arg)))
+    }
+
+    fn plan(&self, b: BlockId) -> Option<Plan<'db>> {
+        let db = self.db;
+        let limb = db.core_info().u128;
+        let call = candidate(self.lowered, b, limb)?;
+        let option = corelib::core_option_ty(db, limb);
+        let (next, tuple, output) =
+            shape::projection(db, self.lowered, b, call.outputs[0], option)?;
+        if self.preds[next.0] != 1
+            || self.uses.use_count(tuple) != 1
+            || self.uses.use_count(call.outputs[0]) != 1
+        {
+            return None;
+        }
+        let Factor::Constant(divisor) = self.factor(call.inputs[2].var_id)? else { return None };
+        // Both constant divisors D and D*2^64 must fit KnownSmallRhs.
+        if !(2..(1 << 58)).contains(&divisor) {
+            return None;
+        }
+        let x = call.inputs[0];
+        let y = call.inputs[1];
+        let (amount, factor) =
+            if let Some(c) = self.factor(y.var_id) { (x, c) } else { (y, self.factor(x.var_id)?) };
+        if matches!(factor, Factor::Constant(0 | 1)) || self.constant(amount.var_id).is_some() {
+            return None;
+        }
+        let rounded = shape::rounding(db, call.function)?;
+        Some(Plan {
+            block: b,
+            location: call.location,
+            amount,
+            factor,
+            divisor,
+            rounded,
+            next,
+            output,
+        })
+    }
+}
+
+/// Each typed operation records its precise inclusive unsigned endpoints.
+/// The emitted Sierra signature checks the endpoints independently.
+struct Term<'db> {
+    value: VarUsage<'db>,
+    lo: BigInt,
+    hi: BigInt,
+}
+
+struct Emitter<'db, 'a> {
+    db: &'db dyn Database,
+    lowered: &'a mut Lowered<'db>,
+    location: LocationId<'db>,
+    block: BlockId,
+}
+
+impl<'db> Emitter<'db, '_> {
+    fn fresh(&mut self, ty: TypeId<'db>) -> VarUsage<'db> {
+        let location = self.location;
+        let var_id =
+            self.lowered.variables.alloc(Variable::with_default_context(self.db, ty, location));
+        VarUsage { var_id, location }
+    }
+
+    fn term(&mut self, lo: BigInt, hi: BigInt) -> Term<'db> {
+        let ty = bounded_int_ty(self.db, lo.clone(), hi.clone());
+        Term { value: self.fresh(ty), lo, hi }
+    }
+
+    fn constant(&mut self, n: u128, nonzero: bool) -> Term<'db> {
+        let db = self.db;
+        let ty = bounded_int_ty(db, n.into(), n.into());
+        let mut c = ConstValue::Int(n.into(), ty).intern(db);
+        let ty = if nonzero {
+            c = ConstValue::NonZero(c).intern(db);
+            core_nonzero_ty(db, ty)
+        } else {
+            ty
+        };
+        let value = self.fresh(ty);
+        self.lowered.blocks[self.block]
+            .statements
+            .push(Statement::Const(StatementConst::new_flat(c, value.var_id)));
+        Term { value, lo: n.into(), hi: n.into() }
+    }
+
+    fn ty(&self, value: VarUsage<'db>) -> TypeId<'db> {
+        self.lowered.variables[value.var_id].ty
+    }
+
+    fn call(
+        &mut self,
+        function: FunctionId<'db>,
+        inputs: Vec<VarUsage<'db>>,
+        outputs: Vec<VariableId>,
+    ) {
+        self.lowered.blocks[self.block].statements.push(Statement::Call(StatementCall {
+            function,
+            inputs,
+            outputs,
+            location: self.location,
+            with_coupon: false,
+            is_specialization_base_call: false,
+        }));
+    }
+
+    fn binary(&mut self, op: Operation, x: Term<'db>, y: Term<'db>) -> Option<Term<'db>> {
+        let (lo, hi) = match op {
+            Operation::Add => (x.lo + y.lo, x.hi + y.hi),
+            Operation::Mul => (x.lo * y.lo, x.hi * y.hi),
+            Operation::Sub => return None,
+        };
+        if hi.bits() > 192 {
+            return None;
+        }
+        let term = self.term(lo, hi);
+        let args = [self.ty(x.value), self.ty(y.value)].map(GenericArgumentId::Type).to_vec();
+        let (helper, name) = names(op);
+        let function =
+            bounded_function(self.db, helper, name, args, &[("Result", self.ty(term.value))])?;
+        self.call(function, vec![x.value, y.value], vec![term.value.var_id]);
+        Some(term)
+    }
+
+    fn divide(&mut self, x: Term<'db>, d: u128) -> Option<(Term<'db>, Term<'db>)> {
+        if d <= 1 || d >= 1 << 122 || (&x.hi / d).bits() > 128 {
+            return None;
+        }
+        let rhs = bounded_int_ty(self.db, d.into(), d.into());
+        let nz = self.constant(d, true);
+        let q = self.term(x.lo / d, x.hi / d);
+        let r = self.term(0.into(), (d - 1).into());
+        let args = [self.ty(x.value), rhs].map(GenericArgumentId::Type).to_vec();
+        let function = bounded_function(
+            self.db,
+            "DivRemHelper",
+            "bounded_int_div_rem",
+            args,
+            &[("DivT", self.ty(q.value)), ("RemT", self.ty(r.value))],
+        )?;
+        self.call(function, vec![x.value, nz.value], vec![q.value.var_id, r.value.var_id]);
+        Some((q, r))
+    }
+
+    fn new_block(&mut self) -> BlockId {
+        let id = BlockId(self.lowered.blocks.len());
+        self.lowered.blocks.push(Block::default());
+        id
+    }
+
+    /// The high quotient fits in 128 bits. A one-sided downcast
+    /// distinguishes exactly the original TryInto success interval.
+    fn restrict(&mut self, high: Term<'db>) -> (Term<'db>, BlockId) {
+        let db = self.db;
+        let ty = db.core_info().u64;
+        let args = [self.ty(high.value), ty].map(GenericArgumentId::Type).to_vec();
+        let function = db.core_info().downcast_fn.concretize(db, args).lowered(db);
+        let (ok, err) = (self.new_block(), self.new_block());
+        let value = self.fresh(ty);
+        let arms = vec![
+            MatchArm {
+                arm_selector: MatchArmSelector::VariantId(corelib::option_some_variant(db, ty)),
+                block_id: ok,
+                var_ids: vec![value.var_id],
+            },
+            MatchArm {
+                arm_selector: MatchArmSelector::VariantId(corelib::option_none_variant(db, ty)),
+                block_id: err,
+                var_ids: vec![],
+            },
+        ];
+        self.lowered.blocks[self.block].end = BlockEnd::Match {
+            info: MatchInfo::Extern(MatchExternInfo {
+                function,
+                inputs: vec![high.value],
+                arms,
+                location: self.location,
+            }),
+        };
+        self.block = ok;
+        (Term { value, lo: 0.into(), hi: u64::MAX.into() }, err)
+    }
+
+    fn finish(&mut self, value: Option<VarUsage<'db>>, plan: &Plan<'db>) {
+        let db = self.db;
+        let limb = db.core_info().u128;
+        let (variant, input) = match value {
+            Some(input) => (corelib::option_some_variant(db, limb), input),
+            None => {
+                let none = corelib::option_none_variant(db, limb);
+                let unit = self.fresh(none.ty);
+                self.lowered.blocks[self.block].statements.push(Statement::StructConstruct(
+                    StatementStructConstruct { inputs: vec![], output: unit.var_id },
+                ));
+                (none, unit)
+            }
+        };
+        let output = self.fresh(corelib::core_option_ty(db, limb));
+        self.lowered.blocks[self.block].statements.push(Statement::EnumConstruct(
+            StatementEnumConstruct { variant, input, output: output.var_id },
+        ));
+        let mut remap = VarRemapping::default();
+        remap.insert(plan.output, output);
+        self.lowered.blocks[self.block].end = BlockEnd::Goto(plan.next, remap);
+    }
+
+    fn emit(&mut self, plan: Plan<'db>) -> Option<()> {
+        let db = self.db;
+        self.lowered.blocks[plan.block].statements.pop();
+        self.lowered.blocks[plan.next].statements.remove(0);
+        let x = Term { value: plan.amount, lo: 0.into(), hi: u128::MAX.into() };
+        let y = match plan.factor {
+            Factor::Constant(n) => self.constant(n.into(), false),
+            Factor::Narrow(value) => {
+                let hi = super::super::priv_const_folding_info(db)
+                    .unsigned_interval(db, self.ty(value))?
+                    .hi;
+                Term { value, lo: 0.into(), hi: hi.into() }
+            }
+        };
+        let d = u128::from(plan.divisor);
+        let mut p = self.binary(Operation::Mul, x, y)?;
+        if plan.rounded {
+            // x*y+d < 2^192, d>=2. Neither original check can fail.
+            let correction = self.constant(d - 1, false);
+            p = self.binary(Operation::Add, p, correction)?;
+        }
+        // For K=2^64 and p = h*D*K + r, floor(p/D) = h*K + floor(r/D).
+        // The low quotient is always below K. The complete quotient
+        // fits u128 iff h fits u64. Reject overflow before the second split.
+        let (q, fail) = if (&p.hi / d).bits() <= 128 {
+            (self.divide(p, d)?.0, None)
+        } else {
+            if !Target::get(db).downcast {
+                return None;
+            }
+            let (high, r) = self.divide(p, d * RADIX)?;
+            let (high, fail) = self.restrict(high);
+            let low = self.divide(r, d)?.0;
+            let weight = self.constant(RADIX, false);
+            let weighted = self.binary(Operation::Mul, high, weight)?;
+            (self.binary(Operation::Add, weighted, low)?, Some(fail))
+        };
+        if q.hi.bits() > 128 {
+            return None;
+        }
+        let limb = db.core_info().u128;
+        let args = [self.ty(q.value), limb].map(GenericArgumentId::Type).to_vec();
+        let function = db.core_info().upcast_fn.concretize(db, args).lowered(db);
+        let result = self.fresh(limb);
+        self.call(function, vec![q.value], vec![result.var_id]);
+        self.finish(Some(result), &plan);
+        if let Some(block) = fail {
+            self.block = block;
+            self.finish(None, &plan);
+        }
+        Some(())
+    }
+}
+
+pub(crate) fn fold<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>) {
+    let target = Target::get(db);
+    if db.optimizations().skip_const_folding()
+        || !target.bounded_mul
+        || !target.bounded_add
+        || !target.bounded_div_rem
+        || !target.const_as_immediate
+        || !target.upcast
+        || target.max_materializations > 2
+    {
+        return;
+    }
+    let ty = db.core_info().u128;
+    if !lowered.blocks.iter().any(|(b, _)| candidate(lowered, b, ty).is_some()) {
+        return;
+    }
+    let ctx = Context {
+        db,
+        lowered,
+        defs: DefSiteAnalysis::analyze(lowered),
+        uses: UseSites::analyze(lowered),
+        preds: compute_predecessor_counts(lowered),
+    };
+    let mut proposed = None;
+    for (b, _) in lowered.blocks.iter() {
+        let Some(plan) = ctx.plan(b) else { continue };
+        let copy = proposed.get_or_insert_with(|| lowered.clone());
+        let mut emitter = Emitter { db, lowered: copy, block: b, location: plan.location };
+        if emitter.emit(plan).is_none() {
+            return;
+        }
+    }
+    if let Some(mut copy) = proposed {
+        reorganize_blocks(&mut copy);
+        if validate(&copy).is_ok() {
+            *lowered = copy;
+        }
+    }
+}

@@ -1,0 +1,227 @@
+//! > Exact quotient with an externally visible narrowing failure.
+
+//! > test_runner_name
+test_multiword
+
+//! > cairo_code
+use core::num::traits::WideMul;
+fn fraction(x: u128, y: u128, d: u128) -> Option<u128> {
+    (x.wide_mul(y) / d.into()).try_into()
+}
+#[target_function]
+fn rate(x: u128, y: u16) -> Option<u128> {
+    fraction(x, y.into(), 10000)
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::integer::u128, v1: core::integer::u16
+blk0 (root):
+Statements:
+  (v2: core::integer::u128) <- core::integer::UpcastableInto::<core::integer::u16, core::integer::u128, core::integer::UpcastableU16U128>::into(v1)
+  (v3: core::integer::u128) <- 10000
+  (v4: core::panics::PanicResult::<(core::option::Option::<core::integer::u128>,)>) <- test::fraction(v0, v2, v3)
+End:
+  Match(match_enum(v4) {
+    PanicResult::Ok(v5) => blk1,
+    PanicResult::Err(v6) => blk2,
+  })
+
+blk1:
+Statements:
+  (v7: core::option::Option::<core::integer::u128>) <- struct_destructure(v5)
+  (v8: (core::option::Option::<core::integer::u128>,)) <- struct_construct(v7)
+  (v9: core::panics::PanicResult::<(core::option::Option::<core::integer::u128>,)>) <- PanicResult::Ok(v8)
+End:
+  Return(v9)
+
+blk2:
+Statements:
+  (v10: core::panics::PanicResult::<(core::option::Option::<core::integer::u128>,)>) <- PanicResult::Err(v6)
+End:
+  Return(v10)
+
+//! > after
+Parameters: v0: core::integer::u128, v1: core::integer::u16
+blk0 (root):
+Statements:
+  (v2: core::integer::u128) <- core::integer::UpcastableInto::<core::integer::u16, core::integer::u128, core::integer::UpcastableU16U128>::into(v1)
+  (v3: core::integer::u128) <- 10000
+  (v4: core::internal::bounded_int::BoundedInt::<0, 22300404916163702203072254898040929737703425>) <- core::internal::bounded_int::bounded_int_mul::<core::integer::u128, core::integer::u16, Generated core::internal::bounded_int::MulHelper::<core::integer::u128, core::integer::u16>>(v0, v1)
+  (v5: core::zeroable::NonZero::<core::internal::bounded_int::BoundedInt::<184467440737095516160000, 184467440737095516160000>>) <- NonZero(184467440737095516160000)
+  (v6: core::internal::bounded_int::BoundedInt::<0, 120890737287055546515>, v7: core::internal::bounded_int::BoundedInt::<0, 184467440737095516159999>) <- core::internal::bounded_int::bounded_int_div_rem::<core::internal::bounded_int::BoundedInt::<0, 22300404916163702203072254898040929737703425>, core::internal::bounded_int::BoundedInt::<184467440737095516160000, 184467440737095516160000>, Generated core::internal::bounded_int::DivRemHelper::<core::internal::bounded_int::BoundedInt::<0, 22300404916163702203072254898040929737703425>, core::internal::bounded_int::BoundedInt::<184467440737095516160000, 184467440737095516160000>>>(v4, v5)
+End:
+  Match(match core::internal::bounded_int::downcast::<core::internal::bounded_int::BoundedInt::<0, 120890737287055546515>, core::integer::u64>(v6) {
+    Option::Some(v8) => blk1,
+    Option::None => blk2,
+  })
+
+blk1:
+Statements:
+  (v9: core::zeroable::NonZero::<core::internal::bounded_int::BoundedInt::<10000, 10000>>) <- NonZero(10000)
+  (v10: core::internal::bounded_int::BoundedInt::<0, 18446744073709551615>, v11: core::internal::bounded_int::BoundedInt::<0, 9999>) <- core::internal::bounded_int::bounded_int_div_rem::<core::internal::bounded_int::BoundedInt::<0, 184467440737095516159999>, core::internal::bounded_int::BoundedInt::<10000, 10000>, Generated core::internal::bounded_int::DivRemHelper::<core::internal::bounded_int::BoundedInt::<0, 184467440737095516159999>, core::internal::bounded_int::BoundedInt::<10000, 10000>>>(v7, v9)
+  (v12: core::internal::bounded_int::BoundedInt::<18446744073709551616, 18446744073709551616>) <- 18446744073709551616
+  (v13: core::internal::bounded_int::BoundedInt::<0, 340282366920938463444927863358058659840>) <- core::internal::bounded_int::bounded_int_mul::<core::integer::u64, core::internal::bounded_int::BoundedInt::<18446744073709551616, 18446744073709551616>, Generated core::internal::bounded_int::MulHelper::<core::integer::u64, core::internal::bounded_int::BoundedInt::<18446744073709551616, 18446744073709551616>>>(v8, v12)
+  (v14: core::internal::bounded_int::BoundedInt::<0, 340282366920938463463374607431768211455>) <- core::internal::bounded_int::bounded_int_add::<core::internal::bounded_int::BoundedInt::<0, 340282366920938463444927863358058659840>, core::internal::bounded_int::BoundedInt::<0, 18446744073709551615>, Generated core::internal::bounded_int::AddHelper::<core::internal::bounded_int::BoundedInt::<0, 340282366920938463444927863358058659840>, core::internal::bounded_int::BoundedInt::<0, 18446744073709551615>>>(v13, v10)
+  (v15: core::integer::u128) <- core::internal::bounded_int::upcast::<core::internal::bounded_int::BoundedInt::<0, 340282366920938463463374607431768211455>, core::integer::u128>(v14)
+  (v16: core::option::Option::<core::integer::u128>) <- Option::Some(v15)
+End:
+  Goto(blk3, {v16 -> v17})
+
+blk2:
+Statements:
+  (v18: ()) <- struct_construct()
+  (v19: core::option::Option::<core::integer::u128>) <- Option::None(v18)
+End:
+  Goto(blk3, {v19 -> v17})
+
+blk3:
+Statements:
+  (v20: (core::option::Option::<core::integer::u128>,)) <- struct_construct(v17)
+  (v21: core::panics::PanicResult::<(core::option::Option::<core::integer::u128>,)>) <- PanicResult::Ok(v20)
+End:
+  Return(v21)
+
+//! > lowering_diagnostics
+
+//! > ==========================================================================
+
+//! > The maximum factor is at most the denominator.
+
+//! > test_runner_name
+test_multiword
+
+//! > cairo_code
+use core::num::traits::WideMul;
+fn fraction(x: u128, y: u128, d: u128) -> Option<u128> {
+    (x.wide_mul(y) / d.into()).try_into()
+}
+#[target_function]
+fn rate(x: u128) -> Option<u128> {
+    fraction(x, 25, 100)
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::integer::u128
+blk0 (root):
+Statements:
+  (v1: core::integer::u128) <- 25
+  (v2: core::integer::u128) <- 100
+  (v3: core::panics::PanicResult::<(core::option::Option::<core::integer::u128>,)>) <- test::fraction(v0, v1, v2)
+End:
+  Match(match_enum(v3) {
+    PanicResult::Ok(v4) => blk1,
+    PanicResult::Err(v5) => blk2,
+  })
+
+blk1:
+Statements:
+  (v6: core::option::Option::<core::integer::u128>) <- struct_destructure(v4)
+  (v7: (core::option::Option::<core::integer::u128>,)) <- struct_construct(v6)
+  (v8: core::panics::PanicResult::<(core::option::Option::<core::integer::u128>,)>) <- PanicResult::Ok(v7)
+End:
+  Return(v8)
+
+blk2:
+Statements:
+  (v9: core::panics::PanicResult::<(core::option::Option::<core::integer::u128>,)>) <- PanicResult::Err(v5)
+End:
+  Return(v9)
+
+//! > after
+Parameters: v0: core::integer::u128
+blk0 (root):
+Statements:
+  (v1: core::integer::u128) <- 25
+  (v2: core::integer::u128) <- 100
+  (v3: core::internal::bounded_int::BoundedInt::<25, 25>) <- 25
+  (v4: core::internal::bounded_int::BoundedInt::<0, 8507059173023461586584365185794205286375>) <- core::internal::bounded_int::bounded_int_mul::<core::integer::u128, core::internal::bounded_int::BoundedInt::<25, 25>, Generated core::internal::bounded_int::MulHelper::<core::integer::u128, core::internal::bounded_int::BoundedInt::<25, 25>>>(v0, v3)
+  (v5: core::zeroable::NonZero::<core::internal::bounded_int::BoundedInt::<100, 100>>) <- NonZero(100)
+  (v6: core::internal::bounded_int::BoundedInt::<0, 85070591730234615865843651857942052863>, v7: core::internal::bounded_int::BoundedInt::<0, 99>) <- core::internal::bounded_int::bounded_int_div_rem::<core::internal::bounded_int::BoundedInt::<0, 8507059173023461586584365185794205286375>, core::internal::bounded_int::BoundedInt::<100, 100>, Generated core::internal::bounded_int::DivRemHelper::<core::internal::bounded_int::BoundedInt::<0, 8507059173023461586584365185794205286375>, core::internal::bounded_int::BoundedInt::<100, 100>>>(v4, v5)
+  (v8: core::integer::u128) <- core::internal::bounded_int::upcast::<core::internal::bounded_int::BoundedInt::<0, 85070591730234615865843651857942052863>, core::integer::u128>(v6)
+  (v9: core::option::Option::<core::integer::u128>) <- Option::Some(v8)
+  (v10: (core::option::Option::<core::integer::u128>,)) <- struct_construct(v9)
+  (v11: core::panics::PanicResult::<(core::option::Option::<core::integer::u128>,)>) <- PanicResult::Ok(v10)
+End:
+  Return(v11)
+
+//! > lowering_diagnostics
+
+//! > ==========================================================================
+
+//! > An intervening assertion prevents specialization.
+
+//! > test_runner_name
+test_multiword
+
+//! > cairo_code
+use core::num::traits::WideMul;
+fn fraction(x: u128, y: u128, d: u128) -> Option<u128> {
+    assert(y < 10, 'large');
+    (x.wide_mul(y) / d.into()).try_into()
+}
+#[target_function]
+fn rate(x: u128, y: u16) -> Option<u128> {
+    fraction(x, y.into(), 10000)
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::integer::u128, v1: core::integer::u16
+blk0 (root):
+Statements:
+  (v2: core::integer::u128) <- core::integer::UpcastableInto::<core::integer::u16, core::integer::u128, core::integer::UpcastableU16U128>::into(v1)
+  (v3: core::integer::u128) <- 10000
+  (v4: core::panics::PanicResult::<(core::option::Option::<core::integer::u128>,)>) <- test::fraction(v0, v2, v3)
+End:
+  Match(match_enum(v4) {
+    PanicResult::Ok(v5) => blk1,
+    PanicResult::Err(v6) => blk2,
+  })
+
+blk1:
+Statements:
+  (v7: core::option::Option::<core::integer::u128>) <- struct_destructure(v5)
+  (v8: (core::option::Option::<core::integer::u128>,)) <- struct_construct(v7)
+  (v9: core::panics::PanicResult::<(core::option::Option::<core::integer::u128>,)>) <- PanicResult::Ok(v8)
+End:
+  Return(v9)
+
+blk2:
+Statements:
+  (v10: core::panics::PanicResult::<(core::option::Option::<core::integer::u128>,)>) <- PanicResult::Err(v6)
+End:
+  Return(v10)
+
+//! > after
+Parameters: v0: core::integer::u128, v1: core::integer::u16
+blk0 (root):
+Statements:
+  (v2: core::integer::u128) <- core::integer::UpcastableInto::<core::integer::u16, core::integer::u128, core::integer::UpcastableU16U128>::into(v1)
+  (v3: core::integer::u128) <- 10000
+  (v4: core::panics::PanicResult::<(core::option::Option::<core::integer::u128>,)>) <- test::fraction(v0, v2, v3)
+End:
+  Match(match_enum(v4) {
+    PanicResult::Ok(v5) => blk1,
+    PanicResult::Err(v6) => blk2,
+  })
+
+blk1:
+Statements:
+  (v7: core::option::Option::<core::integer::u128>) <- struct_destructure(v5)
+  (v8: (core::option::Option::<core::integer::u128>,)) <- struct_construct(v7)
+  (v9: core::panics::PanicResult::<(core::option::Option::<core::integer::u128>,)>) <- PanicResult::Ok(v8)
+End:
+  Return(v9)
+
+blk2:
+Statements:
+  (v10: core::panics::PanicResult::<(core::option::Option::<core::integer::u128>,)>) <- PanicResult::Err(v6)
+End:
+  Return(v10)
+
+//! > lowering_diagnostics
