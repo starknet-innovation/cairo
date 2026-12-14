@@ -35,6 +35,8 @@ use crate::{
     StatementStructDestructure, VarRemapping, VarUsage, Variable, VariableId,
 };
 
+#[path = "limb_products.rs"]
+pub(in crate::optimizations::const_folding) mod limbs;
 #[path = "narrow_debits.rs"]
 mod narrow;
 #[path = "word_products.rs"]

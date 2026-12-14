@@ -8,13 +8,14 @@ use num_traits::Zero;
 use salsa::Database;
 
 use super::division::Guards;
+use super::fusion::words::limbs::Splits;
 use super::{ConstFoldingContext, Operation, Target};
 use crate::analysis::use_sites::UseSites;
 use crate::ids::{FunctionId, SemanticFunctionIdEx};
 use crate::{BlockId, Lowered, Statement, StatementCall, VariableId};
 
 #[salsa::tracked(returns(copy))]
-fn operations<'db>(db: &'db dyn Database) -> [FunctionId<'db>; 3] {
+pub(super) fn operations<'db>(db: &'db dyn Database) -> [FunctionId<'db>; 3] {
     let integer = ModuleHelper::core(db).submodule("integer");
     ["u128_guarantee_mul", "u256_safe_divmod", "u128_mul_guarantee_verify"]
         .map(|name| integer.function_id(name, vec![]).lowered(db))
@@ -22,6 +23,7 @@ fn operations<'db>(db: &'db dyn Database) -> [FunctionId<'db>; 3] {
 
 pub(in crate::optimizations::const_folding) struct Pairs<'db> {
     pub(in crate::optimizations::const_folding) guards: Guards<'db>,
+    pub(in crate::optimizations::const_folding) splits: Splits,
     product: FunctionId<'db>,
     division: FunctionId<'db>,
     verify: FunctionId<'db>,
@@ -65,7 +67,15 @@ impl<'db> Pairs<'db> {
                 }
             }
         }
-        Some(Self { product, division, verify, guards, consumers, removed: Default::default() })
+        Some(Self {
+            product,
+            division,
+            verify,
+            guards,
+            splits: Default::default(),
+            consumers,
+            removed: Default::default(),
+        })
     }
 
     pub(in crate::optimizations::const_folding) fn complete(&self) -> bool {
@@ -99,7 +109,13 @@ impl<'db> Pairs<'db> {
         let code = if c.function == self.division {
             ctx.narrow_division(c, &mut self.guards)?
         } else {
-            Self::product(ctx, c)?
+            let Some(code) = Self::product(ctx, c) else {
+                // A full field split needs new blocks. Keep the original
+                // pair intact until all local folding edits have landed.
+                self.splits.consider(ctx, block, c);
+                return None;
+            };
+            code
         };
         self.removed.insert(token, (block, index));
         Some(code)

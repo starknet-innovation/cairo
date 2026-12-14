@@ -241,9 +241,10 @@ fn fold_once<'db>(
             pairs.guards.observe(&ctx, block_id, &block.end);
         }
     }
-    if let Some(pairs) = guarantees {
+    let splits = guarantees.map(|pairs| {
         pairs.guards.apply(db, &mut lowered.blocks);
-    }
+        pairs.splits
+    });
     // Delay fixed hashes until after the specialization decisions. Propagating
     // unique storage paths to callees can otherwise clone an entire call tree.
     // Specializing the inputs can make a different hash constant for every
@@ -268,11 +269,20 @@ fn fold_once<'db>(
     {
         joins::fold(db, lowered, &widened_from, &var_info);
     }
-    expose_slice
+    if expose_slice
         && lengths.has_local()
         && cursor::local::expose_if(db, function_id, lowered, |_, input| {
             lengths.reader_extent(var_info.get(&input)?)
         })
+    {
+        // Exposure can change block identities. Recompute pending products
+        // from the updated graph in the bounded follow-up pass.
+        return true;
+    }
+    if let Some(splits) = splits {
+        splits.apply(db, lowered);
+    }
+    false
 }
 
 pub struct ConstFoldingContext<'db, 'mt> {

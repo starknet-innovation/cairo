@@ -12,6 +12,7 @@ cairo_lang_test_utils::test_file_test!(
     {
         const_folding: "const_folding",
         elide_guarantee: "elide_guarantee",
+        limb_products: "limb_products",
     },
     test_const_folding
 );
