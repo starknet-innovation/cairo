@@ -7,6 +7,7 @@ pub(super) mod casts;
 pub(super) mod cursor;
 pub(super) mod deferred;
 mod divisor;
+pub(super) mod guarded_pops;
 pub(super) mod guards;
 pub(super) mod indexing;
 mod joins;

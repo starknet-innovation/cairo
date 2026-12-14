@@ -69,6 +69,8 @@ pub enum OptimizationPhase<'db> {
     FuseWindowReads,
     /// Remove one item at either end using a checked snapshot pop.
     FoldUnitSlices,
+    /// Fuse a discarded emptiness probe and a subsequent pop of the same input.
+    FoldGuardedPops,
     OptimizeRemappings,
     Reboxing,
     ReorderStatements,
@@ -186,6 +188,9 @@ impl<'db> ApplyOptimization<'db> for OptimizationPhase<'db> {
             }
             OptimizationPhase::EarlyUnsafePanic => early_unsafe_panic(db, lowered),
             OptimizationPhase::DedupBlocks => dedup_blocks(lowered),
+            OptimizationPhase::FoldGuardedPops => {
+                super::const_folding::guarded_pops::fold(db, lowered)
+            }
             OptimizationPhase::FoldUnitSlices => {
                 super::const_folding::tail_slices::fold(db, lowered)
             }
@@ -360,6 +365,7 @@ pub fn final_optimization_strategy<'db>(db: &'db dyn Database) -> OptimizationSt
                 OptimizationPhase::PruneArithmetic,
                 OptimizationPhase::FuseWindowReads,
                 OptimizationPhase::FoldUnitSlices,
+                OptimizationPhase::FoldGuardedPops,
                 OptimizationPhase::GasRedeposit,
                 OptimizationPhase::EarlyUnsafePanic,
                 // Apply `TrimUnreachable` here to remove unreachable `redeposit_gas` and

@@ -169,7 +169,7 @@ fn test_cast_witnesses(
 cairo_lang_test_utils::test_file_test!(
     windows,
     "src/optimizations/test_data",
-    { window_cases: "window_cases", unit_slices: "unit_slices", read_tail: "read_tail", },
+    { window_cases: "window_cases", unit_slices: "unit_slices", read_tail: "read_tail", guarded_pops: "guarded_pops", },
     test_windows
 );
 
@@ -194,7 +194,7 @@ fn test_windows(
         inputs,
         LoweringStage::PostBaseline,
         &[TrimUnusedParams, PackLanes, ReorderStatements],
-        &[FuseWindowReads, FoldUnitSlices, Validate],
+        &[FuseWindowReads, FoldUnitSlices, FoldGuardedPops, Validate],
     )
 }
 
