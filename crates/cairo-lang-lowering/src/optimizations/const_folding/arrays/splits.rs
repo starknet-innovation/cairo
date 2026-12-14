@@ -2,16 +2,22 @@
 //! [0, n) and [n, len) additionally proves len >= n on the first hit.
 //! Elide only unused projections. The original failing edge owns the
 //! panic or cursor update, independently of any later failures.
+use cairo_lang_semantic::helper::ModuleHelper;
+use cairo_lang_semantic::{MatchArmSelector, corelib};
 use num_traits::Zero;
 use salsa::Database;
 
 use super::priv_const_folding_info;
 use crate::analysis::forward::compute_predecessor_counts;
 use crate::analysis::use_sites::UseSites;
+use crate::ids::SemanticFunctionIdEx;
+use crate::optimizations::OptimizationTarget;
 use crate::optimizations::var_renamer::VarRenamer;
 use crate::reorganize_blocks::reorganize_blocks;
 use crate::utils::RebuilderEx;
-use crate::{Block, BlockEnd, BlockId, Lowered, MatchExternInfo, MatchInfo, Statement, VariableId};
+use crate::{
+    Block, BlockEnd, BlockId, Lowered, MatchArm, MatchExternInfo, MatchInfo, Statement, VariableId,
+};
 
 fn branch<'a, 'db>(block: &'a Block<'db>) -> Option<&'a MatchExternInfo<'db>> {
     let BlockEnd::Match { info: MatchInfo::Extern(info) } = &block.end else { return None };
@@ -29,8 +35,48 @@ fn measure<'db>(db: &'db dyn Database, stmt: &Statement<'db>) -> Option<(Variabl
 }
 
 enum Edit {
+    Test { measure: BlockId, full: BlockId, partial: BlockId },
     Prefix { measure: BlockId, resume: BlockId, front: VariableId, width: VariableId },
     Suffix { prefix: BlockId, measure: BlockId, failure: BlockId },
+}
+
+/// An unused snapshot pop distinguishes exactly an empty from a nonempty
+/// suffix. Do not bypass any observer, including the residual empty view.
+fn emptiness<'db>(
+    db: &'db dyn Database,
+    lowered: &Lowered<'db>,
+    id: BlockId,
+    back: VariableId,
+    incoming: &[usize],
+    uses: &UseSites,
+) -> Option<(BlockId, BlockId)> {
+    let block = &lowered.blocks[id];
+    let test = branch(block)?;
+    let [input] = test.inputs.as_slice() else { return None };
+    let [hit, miss] = test.arms.as_slice() else { return None };
+    let lib = priv_const_folding_info(db);
+    let (op, _) = test.function.get_extern(db)?;
+    if input.var_id != back
+        || !block.statements.is_empty()
+        || (op != lib.array_snapshot_pop_front && op != lib.array_snapshot_pop_back)
+        || hit.var_ids.len() != 2
+        || miss.var_ids.len() != 1
+        || uses.use_count(back) != 1
+        || !OptimizationTarget::get(db).u32_eq
+    {
+        return None;
+    }
+    for arm in &test.arms {
+        if incoming[arm.block_id.0] != 1
+            || arm
+                .var_ids
+                .iter()
+                .any(|&v| uses.use_count(v) != 0 || lowered.variables[v].info.droppable.is_err())
+        {
+            return None;
+        }
+    }
+    Some((miss.block_id, hit.block_id))
 }
 
 fn project<'db>(
@@ -92,6 +138,14 @@ fn project<'db>(
             width: n.var_id,
         });
     }
+    // The hit guarantees len - n is defined. It is zero precisely
+    // when len == n. Keep the first check and its original miss edge.
+    if uses.use_count(remaining) == 1
+        && let Some((full, partial)) =
+            emptiness(db, lowered, success.block_id, back, incoming, uses)
+    {
+        return Some(Edit::Test { measure: hit.block_id, full, partial });
+    }
     // The length subtraction underflows iff a zero-based prefix fails.
     // No equality of the two failure continuations is required. Reuse
     // the original prefix failure continuation in either case.
@@ -127,6 +181,29 @@ pub(super) fn fold<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>) -> bo
     let mut rename = VarRenamer::default();
     for edit in edits {
         match edit {
+            Edit::Test { measure, full, partial } => {
+                let BlockEnd::Match { info: MatchInfo::Extern(sub) } =
+                    &mut lowered.blocks[measure].end
+                else {
+                    unreachable!()
+                };
+                sub.function = ModuleHelper::core(db)
+                    .submodule("integer")
+                    .function_id("u32_eq", vec![])
+                    .lowered(db);
+                sub.arms = vec![
+                    MatchArm {
+                        arm_selector: MatchArmSelector::VariantId(corelib::false_variant(db)),
+                        block_id: partial,
+                        var_ids: vec![],
+                    },
+                    MatchArm {
+                        arm_selector: MatchArmSelector::VariantId(corelib::true_variant(db)),
+                        block_id: full,
+                        var_ids: vec![],
+                    },
+                ];
+            }
             Edit::Prefix { measure: test, resume, front, width } => {
                 let block = &mut lowered.blocks[test];
                 block.statements.clear();
