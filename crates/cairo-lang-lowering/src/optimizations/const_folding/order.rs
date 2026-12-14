@@ -14,6 +14,9 @@ use crate::optimizations::validate::validate;
 use crate::reorganize_blocks::reorganize_blocks;
 use crate::{BlockEnd, BlockId, Lowered, MatchInfo, VariableId};
 
+#[path = "order_join.rs"]
+mod join;
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Relation {
     Weak,
@@ -102,6 +105,8 @@ pub(crate) fn fold<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>) {
     let mut changes = vec![];
     let mut predecessors = None;
     let mut analysis = None;
+    let mut joins = None;
+    let mut has_joins = None;
     for (id, block) in lowered.blocks.iter() {
         if facts.work >= 4096 {
             break;
@@ -129,10 +134,23 @@ pub(crate) fn fold<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>) {
         }
         let preds = predecessors.get_or_insert_with(|| compute_predecessor_counts(lowered));
         let unique = |arm: BlockId| arm.0 > id.0 && preds[arm.0] == 1;
-        if !add && (x == y || facts.edges.contains_key(&x) || facts.edges.contains_key(&y)) {
+        let merge = *has_joins.get_or_insert_with(|| preds.iter().any(|&n| n > 1));
+        if !add
+            && (x == y
+                || facts.edges.contains_key(&x)
+                || facts.edges.contains_key(&y)
+                || (merge && !facts.edges.is_empty()))
+        {
             let (dom, uses) = analysis
                 .get_or_insert_with(|| (Dominators::analyze(lowered), UseSites::analyze(lowered)));
-            if let Some(i) = facts.arm(dom, id, x, y, eq) {
+            let selected = facts.arm(dom, id, x, y, eq).or_else(|| {
+                if !merge || facts.edges.is_empty() {
+                    return None;
+                }
+                let joins = joins.get_or_insert_with(|| join::Joins::new(lowered, preds));
+                join::Query { lowered, orders: &mut facts, dom, joins }.arm(id, x, y, eq)
+            });
+            if let Some(i) = selected {
                 let arm = &info.arms[i];
                 // Never synthesize the value of a live difference, even
                 // when its sign is already known.
