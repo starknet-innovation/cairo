@@ -376,3 +376,27 @@ fn default_bulk_updates_keep_identity_and_return_the_original_order() {
     assert!(set(&mut db, &two).is_none());
     assert!(group.file_overrides(&db).as_ref().unwrap().iter().eq(two.iter()));
 }
+
+#[test]
+fn both_user_and_core_sources_remain_editable() {
+    use salsa::Setter;
+
+    use super::{OverrideMap, files_group_input, init_dev_corelib};
+    use crate::ids::FileInput;
+
+    let mut db = FilesDatabaseForTesting::default();
+    init_dev_corelib(&mut db, "lib/core".into());
+    let group = files_group_input(&db);
+    let core = FileInput::OnDisk("lib/core/lib.cairo".into());
+    let local = FileInput::OnDisk("lib/core_app/lib.cairo".into());
+    let mut snapshot: OverrideMap =
+        [(core.clone(), "core".into()), (local.clone(), "app".into())].into_iter().collect();
+    for (key, text) in [(&local, "app"), (&local, "changed"), (&core, "new"), (&local, "undo")] {
+        snapshot.insert(key.clone(), text.into());
+        group.set_file_overrides(&mut db).to(Some(snapshot.clone()));
+        for (name, want) in snapshot.iter() {
+            let id = name.clone().into_file_long_id(&db).intern(&db);
+            assert_eq!(db.file_content(id), Some(want.as_ref()));
+        }
+    }
+}
