@@ -158,7 +158,7 @@ impl OptimizationTarget {
             && n * u128::from(self.max_materializations) + cast <= n * checked
     }
 
-    /// A checked u128 addition costs 3 steps on success, 5 on failure,
+    /// A checked u128 addition or subtraction costs 3 steps on success, 5 on failure,
     /// and one range check either way. The split costs 2 and 1 on success
     /// or 11 and 3 on failure. Require a strict range-check saving on
     /// success and no increase in either worst-case local resource.

@@ -1646,3 +1646,32 @@ fn keep_array_data_out_of_recursive_specializations() {
     }
     assert_eq!(readers, 2);
 }
+
+#[test]
+fn full_width_debit_checks_the_terminal_difference() {
+    use cairo_lang_lowering::optimizations::OptimizationTarget;
+
+    let mut db = RootDatabase::builder().detect_corelib().build().unwrap();
+    let shape = |db: &RootDatabase, body: &str| {
+        let source = format!(
+            "pub fn f(a:u128,b:u128,c:u128,d:u128,e:u128,f:u128,g:u128,h:u128,i:u128,j:\
+             u128)->u128 {{ {body} }}"
+        );
+        let id = setup_test_crate(db, &source);
+        let p = crate::compile_prepared_db_program(db, vec![id], Default::default()).unwrap();
+        ["felt252_sub", "u128s_from_felt252", "u128_overflowing_sub"].map(|name| {
+            p.libfunc_declarations.iter().any(|d| d.long_id.generic_id.0.as_str() == name)
+        })
+    };
+    let chain = "a-b-c-d-e-f-g-h-i-j";
+    assert_eq!(shape(&db, chain), [true, true, false]);
+    for control in ["a-(b-c)-d-e-f-g-h-i-j", "a-b-c-d-e-(f-g)-h-i-j", "a-b-c-d+e-f-g-h-i-j"] {
+        assert_eq!(shape(&db, control), [false, false, true]);
+    }
+    for op in ["felt252_sub", "u128_to_felt252", "u128s_from_felt252"] {
+        OptimizationTarget::from_allowed(|name| name != op).install(&mut db);
+        assert_eq!(shape(&db, chain), [false, false, true]);
+    }
+    OptimizationTarget::SIERRA.install(&mut db);
+    assert_eq!(shape(&db, chain), [true, true, false]);
+}

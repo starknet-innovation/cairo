@@ -220,9 +220,15 @@ pub(super) fn fuse<'db>(
     } else {
         u128::try_from(priv_const_folding_info(db).signed_interval(db, ty)?.hi).ok()?
     };
-    let field = unsigned && op == Operation::Add && Target::get(db).prefers_field_sum(nodes.len());
+    let target = Target::get(db);
+    // The unsigned left spine admits no cancellation. If a prefix
+    // underflows, the final difference is in (-2^250, 0), so its field
+    // representative exceeds 2^128. Success is exactly the Narrow case.
+    let field = unsigned
+        && (op == Operation::Add || (op == Operation::Sub && target.field_debit))
+        && target.prefers_field_sum(nodes.len());
     let typed = Subtotal::plan(db, lowered, nodes, op, defs, limit)
-        .filter(|plan| plan.count == nodes.len() || !field);
+        .filter(|plan| plan.count == nodes.len() || !field || op == Operation::Sub);
     let chosen = if let Some(plan) = &typed {
         &nodes[..plan.count]
     } else if field {
@@ -235,22 +241,28 @@ pub(super) fn fuse<'db>(
     if let Some(plan) = typed {
         plan.emit(db, lowered, block, &mut end);
     } else {
-        field_sum(db, lowered, chosen, &mut end);
+        field_balance(db, lowered, chosen, op, &mut end);
     }
     connect(lowered, chosen, end, covered);
     Some(())
 }
 
-fn field_sum<'db>(
+fn field_balance<'db>(
     db: &'db dyn Database,
     lowered: &mut Lowered<'db>,
     nodes: &[Node<'db>],
+    op: Operation,
     end: &mut MatchExternInfo<'db>,
 ) {
     let core = ModuleHelper::core(db);
     let integer = core.submodule("integer");
     let lift = integer.function_id("u128_to_felt252", vec![]).lowered(db);
-    let add = core.function_id("felt252_add", vec![]).lowered(db);
+    let name = match op {
+        Operation::Add => "felt252_add",
+        Operation::Sub => "felt252_sub",
+        Operation::Mul => unreachable!(),
+    };
+    let combine = core.function_id(name, vec![]).lowered(db);
     let field = db.core_info().felt252;
     let mut values = Vec::with_capacity(nodes.len());
     for node in nodes {
@@ -262,7 +274,7 @@ fn field_sum<'db>(
                 call(db, lowered, site, lift, vec![node.inputs[i]], field)
             }
         });
-        values.push(call(db, lowered, site, add, inputs.to_vec(), field));
+        values.push(call(db, lowered, site, combine, inputs.to_vec(), field));
     }
     let (function, selectors) = split(db);
     end.function = function;
