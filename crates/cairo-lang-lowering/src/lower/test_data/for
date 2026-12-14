@@ -1167,3 +1167,575 @@ Statements:
   (v49: core::panics::PanicResult::<(core::array::SpanIter::<core::integer::u32>, core::integer::u256, core::integer::u256, ())>) <- PanicResult::Err(v48)
 End:
   Return(v6, v7, v49)
+
+//! > ==========================================================================
+
+//! > Two range loop adjustments share a final projection when every prefix fits.
+
+//! > test_runner_name
+test_generated_function
+
+//! > cairo_code
+#[target_function]
+fn foo(items: Span<(i16, i16)>) -> i64 {
+    let mut sum = 0_i64;
+    for i in 0..items.len() {
+        let (a, b) = *items.at(i);
+        sum += a.into();
+        sum -= b.into();
+    }
+    sum
+}
+
+//! > semantic_diagnostics
+
+//! > lowering_diagnostics
+
+//! > lowering_flat
+
+//! > lowering
+Main:
+Parameters: v0: core::array::Span::<(core::integer::i16, core::integer::i16)>
+blk0 (root):
+Statements:
+  (v1: core::integer::i64) <- 0
+  (v2: core::integer::u32) <- 0
+  (v3: core::integer::u32) <- core::array::SpanImpl::<(core::integer::i16, core::integer::i16)>::len(v0)
+  (v4: core::ops::range::Range::<core::integer::u32>) <- core::ops::range::RangeOpImpl::<core::integer::u32>::range(v2, v3)
+  (v5: core::ops::range::internal::IntRange::<core::integer::u32>) <- core::ops::range::SierraRangeIntoIterator::<core::integer::u32, core::integer::u32Copy, core::integer::u32Drop, core::ops::range::SierraIntRangeSupportU32>::into_iter(v4)
+  (v7: core::ops::range::internal::IntRange::<core::integer::u32>, v8: core::integer::i64, v6: ()) <- test::foo::{loop#0}(v5, v0, v1)
+End:
+  Return(v8)
+
+
+Final lowering:
+Parameters: v0: core::RangeCheck, v1: core::gas::GasBuiltin, v2: core::array::Span::<(core::integer::i16, core::integer::i16)>
+blk0 (root):
+Statements:
+  (v3: @core::array::Array::<(core::integer::i16, core::integer::i16)>) <- struct_destructure(v2)
+  (v4: core::integer::u32) <- core::array::array_len::<(core::integer::i16, core::integer::i16)>(v3)
+  (v5: core::integer::u32) <- 0
+End:
+  Match(match core::ops::range::internal::int_range_try_new::<core::integer::u32>(v0, v5, v4) {
+    Result::Ok(v6, v7) => blk1,
+    Result::Err(v8, v9) => blk2,
+  })
+
+blk1:
+Statements:
+  (v10: core::gas::GasBuiltin) <- core::gas::redeposit_gas(v1)
+End:
+  Goto(blk3, {v6 -> v11, v10 -> v12, v7 -> v13})
+
+blk2:
+Statements:
+  (v14: core::gas::GasBuiltin) <- core::gas::redeposit_gas(v1)
+End:
+  Goto(blk3, {v8 -> v11, v14 -> v12, v9 -> v13})
+
+blk3:
+Statements:
+  (v15: core::RangeCheck, v16: core::gas::GasBuiltin, v17: core::panics::PanicResult::<(core::ops::range::internal::IntRange::<core::integer::u32>, core::integer::i64, ())>) <- test::foo::{loop#0}{NotSpecialized, NotSpecialized, 0, }(v11, v12, v13, v2)
+End:
+  Match(match_enum(v17) {
+    PanicResult::Ok(v18) => blk4,
+    PanicResult::Err(v19) => blk5,
+  })
+
+blk4:
+Statements:
+  (v20: core::gas::GasBuiltin) <- core::gas::redeposit_gas(v16)
+  (v21: core::ops::range::internal::IntRange::<core::integer::u32>, v22: core::integer::i64, v23: ()) <- struct_destructure(v18)
+  (v24: (core::integer::i64,)) <- struct_construct(v22)
+  (v25: core::panics::PanicResult::<(core::integer::i64,)>) <- PanicResult::Ok(v24)
+End:
+  Return(v15, v20, v25)
+
+blk5:
+Statements:
+  (v26: core::panics::PanicResult::<(core::integer::i64,)>) <- PanicResult::Err(v19)
+End:
+  Return(v15, v16, v26)
+
+
+Generated loop lowering for source location:
+      for i in 0..items.len() {
+ _____^
+| ...
+|     }
+|_____^
+
+Parameters: v0: core::ops::range::internal::IntRange::<core::integer::u32>, v1: core::array::Span::<(core::integer::i16, core::integer::i16)>, v2: core::integer::i64
+blk0 (root):
+Statements:
+  (v4: core::ops::range::internal::IntRange::<core::integer::u32>, v3: core::option::Option::<core::integer::u32>) <- core::ops::range::internal::IntRangeIteratorImpl::<core::integer::u32, core::integer::u32Copy, core::integer::u32Drop>::next(v0)
+End:
+  Match(match_enum(v3) {
+    Option::Some(v5) => blk1,
+    Option::None(v19) => blk2,
+  })
+
+blk1:
+Statements:
+  (v6: @(core::integer::i16, core::integer::i16)) <- core::array::SpanImpl::<(core::integer::i16, core::integer::i16)>::at(v1, v5)
+  (v7: (core::integer::i16, core::integer::i16)) <- desnap(v6)
+  (v8: core::integer::i16, v9: core::integer::i16) <- struct_destructure(v7)
+  (v10: core::integer::i64) <- core::integer::UpcastableInto::<core::integer::i16, core::integer::i64, core::integer::UpcastableI16I64>::into(v8)
+  (v12: core::integer::i64, v11: ()) <- core::ops::arith::DeprecatedAddAssign::<core::integer::i64, core::integer::op_eq_by_op::AddEqImpl::<core::integer::i64, core::integer::I64Add>>::add_assign(v2, v10)
+  (v13: core::integer::i64) <- core::integer::UpcastableInto::<core::integer::i16, core::integer::i64, core::integer::UpcastableI16I64>::into(v9)
+  (v15: core::integer::i64, v14: ()) <- core::ops::arith::DeprecatedSubAssign::<core::integer::i64, core::integer::op_eq_by_op::SubEqImpl::<core::integer::i64, core::integer::I64Sub>>::sub_assign(v12, v13)
+  (v17: core::ops::range::internal::IntRange::<core::integer::u32>, v18: core::integer::i64, v16: ()) <- test::foo::{loop#0}(v4, v1, v15)
+End:
+  Return(v17, v18, v16)
+
+blk2:
+Statements:
+  (v20: ()) <- struct_construct()
+End:
+  Return(v4, v2, v20)
+
+
+Final lowering:
+Parameters: v0: core::RangeCheck, v1: core::gas::GasBuiltin, v2: core::ops::range::internal::IntRange::<core::integer::u32>, v3: core::array::Span::<(core::integer::i16, core::integer::i16)>, v4: core::felt252
+blk0 (root):
+Statements:
+End:
+  Match(match core::gas::withdraw_gas(v0, v1) {
+    Option::Some(v5, v6) => blk1,
+    Option::None(v7, v8) => blk8,
+  })
+
+blk1:
+Statements:
+End:
+  Match(match core::ops::range::internal::int_range_pop_front::<core::integer::u32>(v2) {
+    OptionRev::None => blk2,
+    OptionRev::Some(v9, v10) => blk5,
+  })
+
+blk2:
+Statements:
+End:
+  Match(match core::integer::i64_try_from_felt252(v5, v4) {
+    Option::Some(v11, v12) => blk3,
+    Option::None(v13) => blk4,
+  })
+
+blk3:
+Statements:
+  (v14: core::gas::GasBuiltin) <- core::gas::redeposit_gas(v6)
+  (v15: ()) <- struct_construct()
+  (v16: (core::ops::range::internal::IntRange::<core::integer::u32>, core::integer::i64, ())) <- struct_construct(v2, v12, v15)
+  (v17: core::panics::PanicResult::<(core::ops::range::internal::IntRange::<core::integer::u32>, core::integer::i64, ())>) <- PanicResult::Ok(v16)
+End:
+  Return(v11, v14, v17)
+
+blk4:
+Statements:
+  (v18: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<35801698772452681588875905231230325256055>()
+  (v19: core::panics::PanicResult::<(core::ops::range::internal::IntRange::<core::integer::u32>, core::integer::i64, ())>) <- PanicResult::Err(v18)
+End:
+  Return(v13, v6, v19)
+
+blk5:
+Statements:
+  (v20: @core::array::Array::<(core::integer::i16, core::integer::i16)>) <- struct_destructure(v3)
+End:
+  Match(match core::array::array_get::<(core::integer::i16, core::integer::i16)>(v5, v20, v10) {
+    Option::Some(v21, v22) => blk6,
+    Option::None(v23) => blk7,
+  })
+
+blk6:
+Statements:
+  (v24: core::gas::GasBuiltin) <- core::gas::redeposit_gas(v6)
+  (v25: @(core::integer::i16, core::integer::i16)) <- unbox(v22)
+  (v26: (core::integer::i16, core::integer::i16)) <- desnap(v25)
+  (v27: core::integer::i16, v28: core::integer::i16) <- struct_destructure(v26)
+  (v29: core::integer::i64) <- core::internal::bounded_int::upcast::<core::integer::i16, core::integer::i64>(v27)
+  (v30: core::felt252) <- core::integer::i64_to_felt252(v29)
+  (v31: core::integer::i64) <- core::internal::bounded_int::upcast::<core::integer::i16, core::integer::i64>(v28)
+  (v32: core::felt252) <- core::integer::i64_to_felt252(v31)
+  (v33: core::felt252) <- core::felt252_add(v4, v30)
+  (v34: core::felt252) <- core::felt252_sub(v33, v32)
+  (v35: core::RangeCheck, v36: core::gas::GasBuiltin, v37: core::panics::PanicResult::<(core::ops::range::internal::IntRange::<core::integer::u32>, core::integer::i64, ())>) <- test::foo::{loop#0}(v21, v24, v9, v3, v34)
+End:
+  Return(v35, v36, v37)
+
+blk7:
+Statements:
+  (v38: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<1637570914057682275393755530660268060279989363>()
+  (v39: core::panics::PanicResult::<(core::ops::range::internal::IntRange::<core::integer::u32>, core::integer::i64, ())>) <- PanicResult::Err(v38)
+End:
+  Return(v23, v6, v39)
+
+blk8:
+Statements:
+  (v40: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<375233589013918064796019>()
+  (v41: core::panics::PanicResult::<(core::ops::range::internal::IntRange::<core::integer::u32>, core::integer::i64, ())>) <- PanicResult::Err(v40)
+End:
+  Return(v7, v8, v41)
+
+
+Final lowering of specialized call "test::foo::{loop#0}{NotSpecialized, NotSpecialized, 0, }":
+Parameters: v0: core::RangeCheck, v1: core::gas::GasBuiltin, v2: core::ops::range::internal::IntRange::<core::integer::u32>, v3: core::array::Span::<(core::integer::i16, core::integer::i16)>
+blk0 (root):
+Statements:
+End:
+  Match(match core::gas::withdraw_gas(v0, v1) {
+    Option::Some(v4, v5) => blk1,
+    Option::None(v6, v7) => blk6,
+  })
+
+blk1:
+Statements:
+End:
+  Match(match core::ops::range::internal::int_range_pop_front::<core::integer::u32>(v2) {
+    OptionRev::None => blk2,
+    OptionRev::Some(v8, v9) => blk3,
+  })
+
+blk2:
+Statements:
+  (v10: core::gas::GasBuiltin) <- core::gas::redeposit_gas(v5)
+  (v11: core::integer::i64) <- 0
+  (v12: ()) <- struct_construct()
+  (v13: (core::ops::range::internal::IntRange::<core::integer::u32>, core::integer::i64, ())) <- struct_construct(v2, v11, v12)
+  (v14: core::panics::PanicResult::<(core::ops::range::internal::IntRange::<core::integer::u32>, core::integer::i64, ())>) <- PanicResult::Ok(v13)
+End:
+  Return(v4, v10, v14)
+
+blk3:
+Statements:
+  (v15: @core::array::Array::<(core::integer::i16, core::integer::i16)>) <- struct_destructure(v3)
+End:
+  Match(match core::array::array_get::<(core::integer::i16, core::integer::i16)>(v4, v15, v9) {
+    Option::Some(v16, v17) => blk4,
+    Option::None(v18) => blk5,
+  })
+
+blk4:
+Statements:
+  (v19: core::gas::GasBuiltin) <- core::gas::redeposit_gas(v5)
+  (v20: @(core::integer::i16, core::integer::i16)) <- unbox(v17)
+  (v21: (core::integer::i16, core::integer::i16)) <- desnap(v20)
+  (v22: core::integer::i16, v23: core::integer::i16) <- struct_destructure(v21)
+  (v24: core::internal::bounded_int::BoundedInt::<-65535, 65535>) <- core::internal::bounded_int::bounded_int_sub::<core::integer::i16, core::integer::i16, Generated core::internal::bounded_int::SubHelper::<core::integer::i16, core::integer::i16>>(v22, v23)
+  (v25: core::integer::i64) <- core::internal::bounded_int::upcast::<core::internal::bounded_int::BoundedInt::<-65535, 65535>, core::integer::i64>(v24)
+  (v26: core::felt252) <- core::integer::i64_to_felt252(v25)
+  (v27: core::RangeCheck, v28: core::gas::GasBuiltin, v29: core::panics::PanicResult::<(core::ops::range::internal::IntRange::<core::integer::u32>, core::integer::i64, ())>) <- test::foo::{loop#0}(v16, v19, v8, v3, v26)
+End:
+  Return(v27, v28, v29)
+
+blk5:
+Statements:
+  (v30: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<1637570914057682275393755530660268060279989363>()
+  (v31: core::panics::PanicResult::<(core::ops::range::internal::IntRange::<core::integer::u32>, core::integer::i64, ())>) <- PanicResult::Err(v30)
+End:
+  Return(v18, v5, v31)
+
+blk6:
+Statements:
+  (v32: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<375233589013918064796019>()
+  (v33: core::panics::PanicResult::<(core::ops::range::internal::IntRange::<core::integer::u32>, core::integer::i64, ())>) <- PanicResult::Err(v32)
+End:
+  Return(v6, v7, v33)
+
+//! > ==========================================================================
+
+//! > Keep both checks when range loop prefixes exceed the signed limit.
+
+//! > test_runner_name
+test_generated_function
+
+//! > cairo_code
+#[target_function]
+fn foo(items: Span<(i32, i32)>) -> i64 {
+    let mut sum = 0_i64;
+    for i in 0..items.len() {
+        let (a, b) = *items.at(i);
+        sum += a.into();
+        sum -= b.into();
+    }
+    sum
+}
+
+//! > semantic_diagnostics
+
+//! > lowering_diagnostics
+
+//! > lowering_flat
+
+//! > lowering
+Main:
+Parameters: v0: core::array::Span::<(core::integer::i32, core::integer::i32)>
+blk0 (root):
+Statements:
+  (v1: core::integer::i64) <- 0
+  (v2: core::integer::u32) <- 0
+  (v3: core::integer::u32) <- core::array::SpanImpl::<(core::integer::i32, core::integer::i32)>::len(v0)
+  (v4: core::ops::range::Range::<core::integer::u32>) <- core::ops::range::RangeOpImpl::<core::integer::u32>::range(v2, v3)
+  (v5: core::ops::range::internal::IntRange::<core::integer::u32>) <- core::ops::range::SierraRangeIntoIterator::<core::integer::u32, core::integer::u32Copy, core::integer::u32Drop, core::ops::range::SierraIntRangeSupportU32>::into_iter(v4)
+  (v7: core::ops::range::internal::IntRange::<core::integer::u32>, v8: core::integer::i64, v6: ()) <- test::foo::{loop#0}(v5, v0, v1)
+End:
+  Return(v8)
+
+
+Final lowering:
+Parameters: v0: core::RangeCheck, v1: core::gas::GasBuiltin, v2: core::array::Span::<(core::integer::i32, core::integer::i32)>
+blk0 (root):
+Statements:
+  (v3: @core::array::Array::<(core::integer::i32, core::integer::i32)>) <- struct_destructure(v2)
+  (v4: core::integer::u32) <- core::array::array_len::<(core::integer::i32, core::integer::i32)>(v3)
+  (v5: core::integer::u32) <- 0
+End:
+  Match(match core::ops::range::internal::int_range_try_new::<core::integer::u32>(v0, v5, v4) {
+    Result::Ok(v6, v7) => blk1,
+    Result::Err(v8, v9) => blk2,
+  })
+
+blk1:
+Statements:
+  (v10: core::gas::GasBuiltin) <- core::gas::redeposit_gas(v1)
+End:
+  Goto(blk3, {v6 -> v11, v10 -> v12, v7 -> v13})
+
+blk2:
+Statements:
+  (v14: core::gas::GasBuiltin) <- core::gas::redeposit_gas(v1)
+End:
+  Goto(blk3, {v8 -> v11, v14 -> v12, v9 -> v13})
+
+blk3:
+Statements:
+  (v15: core::RangeCheck, v16: core::gas::GasBuiltin, v17: core::panics::PanicResult::<(core::ops::range::internal::IntRange::<core::integer::u32>, core::integer::i64, ())>) <- test::foo::{loop#0}{NotSpecialized, NotSpecialized, 0, }(v11, v12, v13, v2)
+End:
+  Match(match_enum(v17) {
+    PanicResult::Ok(v18) => blk4,
+    PanicResult::Err(v19) => blk5,
+  })
+
+blk4:
+Statements:
+  (v20: core::gas::GasBuiltin) <- core::gas::redeposit_gas(v16)
+  (v21: core::ops::range::internal::IntRange::<core::integer::u32>, v22: core::integer::i64, v23: ()) <- struct_destructure(v18)
+  (v24: (core::integer::i64,)) <- struct_construct(v22)
+  (v25: core::panics::PanicResult::<(core::integer::i64,)>) <- PanicResult::Ok(v24)
+End:
+  Return(v15, v20, v25)
+
+blk5:
+Statements:
+  (v26: core::panics::PanicResult::<(core::integer::i64,)>) <- PanicResult::Err(v19)
+End:
+  Return(v15, v16, v26)
+
+
+Generated loop lowering for source location:
+      for i in 0..items.len() {
+ _____^
+| ...
+|     }
+|_____^
+
+Parameters: v0: core::ops::range::internal::IntRange::<core::integer::u32>, v1: core::array::Span::<(core::integer::i32, core::integer::i32)>, v2: core::integer::i64
+blk0 (root):
+Statements:
+  (v4: core::ops::range::internal::IntRange::<core::integer::u32>, v3: core::option::Option::<core::integer::u32>) <- core::ops::range::internal::IntRangeIteratorImpl::<core::integer::u32, core::integer::u32Copy, core::integer::u32Drop>::next(v0)
+End:
+  Match(match_enum(v3) {
+    Option::Some(v5) => blk1,
+    Option::None(v19) => blk2,
+  })
+
+blk1:
+Statements:
+  (v6: @(core::integer::i32, core::integer::i32)) <- core::array::SpanImpl::<(core::integer::i32, core::integer::i32)>::at(v1, v5)
+  (v7: (core::integer::i32, core::integer::i32)) <- desnap(v6)
+  (v8: core::integer::i32, v9: core::integer::i32) <- struct_destructure(v7)
+  (v10: core::integer::i64) <- core::integer::UpcastableInto::<core::integer::i32, core::integer::i64, core::integer::UpcastableI32I64>::into(v8)
+  (v12: core::integer::i64, v11: ()) <- core::ops::arith::DeprecatedAddAssign::<core::integer::i64, core::integer::op_eq_by_op::AddEqImpl::<core::integer::i64, core::integer::I64Add>>::add_assign(v2, v10)
+  (v13: core::integer::i64) <- core::integer::UpcastableInto::<core::integer::i32, core::integer::i64, core::integer::UpcastableI32I64>::into(v9)
+  (v15: core::integer::i64, v14: ()) <- core::ops::arith::DeprecatedSubAssign::<core::integer::i64, core::integer::op_eq_by_op::SubEqImpl::<core::integer::i64, core::integer::I64Sub>>::sub_assign(v12, v13)
+  (v17: core::ops::range::internal::IntRange::<core::integer::u32>, v18: core::integer::i64, v16: ()) <- test::foo::{loop#0}(v4, v1, v15)
+End:
+  Return(v17, v18, v16)
+
+blk2:
+Statements:
+  (v20: ()) <- struct_construct()
+End:
+  Return(v4, v2, v20)
+
+
+Final lowering:
+Parameters: v0: core::RangeCheck, v1: core::gas::GasBuiltin, v2: core::ops::range::internal::IntRange::<core::integer::u32>, v3: core::array::Span::<(core::integer::i32, core::integer::i32)>, v4: core::integer::i64
+blk0 (root):
+Statements:
+End:
+  Match(match core::gas::withdraw_gas(v0, v1) {
+    Option::Some(v5, v6) => blk1,
+    Option::None(v7, v8) => blk12,
+  })
+
+blk1:
+Statements:
+End:
+  Match(match core::ops::range::internal::int_range_pop_front::<core::integer::u32>(v2) {
+    OptionRev::None => blk2,
+    OptionRev::Some(v9, v10) => blk3,
+  })
+
+blk2:
+Statements:
+  (v11: core::gas::GasBuiltin) <- core::gas::redeposit_gas(v6)
+  (v12: ()) <- struct_construct()
+  (v13: (core::ops::range::internal::IntRange::<core::integer::u32>, core::integer::i64, ())) <- struct_construct(v2, v4, v12)
+  (v14: core::panics::PanicResult::<(core::ops::range::internal::IntRange::<core::integer::u32>, core::integer::i64, ())>) <- PanicResult::Ok(v13)
+End:
+  Return(v5, v11, v14)
+
+blk3:
+Statements:
+  (v15: @core::array::Array::<(core::integer::i32, core::integer::i32)>) <- struct_destructure(v3)
+End:
+  Match(match core::array::array_get::<(core::integer::i32, core::integer::i32)>(v5, v15, v10) {
+    Option::Some(v16, v17) => blk4,
+    Option::None(v18) => blk11,
+  })
+
+blk4:
+Statements:
+  (v19: @(core::integer::i32, core::integer::i32)) <- unbox(v17)
+  (v20: (core::integer::i32, core::integer::i32)) <- desnap(v19)
+  (v21: core::integer::i32, v22: core::integer::i32) <- struct_destructure(v20)
+  (v23: core::integer::i64) <- core::internal::bounded_int::upcast::<core::integer::i32, core::integer::i64>(v21)
+End:
+  Match(match core::integer::i64_overflowing_add_impl(v16, v4, v23) {
+    SignedIntegerResult::InRange(v24, v25) => blk5,
+    SignedIntegerResult::Underflow(v26, v27) => blk9,
+    SignedIntegerResult::Overflow(v28, v29) => blk10,
+  })
+
+blk5:
+Statements:
+  (v30: core::integer::i64) <- core::internal::bounded_int::upcast::<core::integer::i32, core::integer::i64>(v22)
+End:
+  Match(match core::integer::i64_overflowing_sub_impl(v24, v25, v30) {
+    SignedIntegerResult::InRange(v31, v32) => blk6,
+    SignedIntegerResult::Underflow(v33, v34) => blk7,
+    SignedIntegerResult::Overflow(v35, v36) => blk8,
+  })
+
+blk6:
+Statements:
+  (v37: core::gas::GasBuiltin) <- core::gas::redeposit_gas(v6)
+  (v38: core::RangeCheck, v39: core::gas::GasBuiltin, v40: core::panics::PanicResult::<(core::ops::range::internal::IntRange::<core::integer::u32>, core::integer::i64, ())>) <- test::foo::{loop#0}(v31, v37, v9, v3, v32)
+End:
+  Return(v38, v39, v40)
+
+blk7:
+Statements:
+  (v41: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<35801698773884047341447986944824088227703>()
+  (v42: core::panics::PanicResult::<(core::ops::range::internal::IntRange::<core::integer::u32>, core::integer::i64, ())>) <- PanicResult::Err(v41)
+End:
+  Return(v33, v6, v42)
+
+blk8:
+Statements:
+  (v43: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<139850385835484559927101106393950482295>()
+  (v44: core::panics::PanicResult::<(core::ops::range::internal::IntRange::<core::integer::u32>, core::integer::i64, ())>) <- PanicResult::Err(v43)
+End:
+  Return(v35, v6, v44)
+
+blk9:
+Statements:
+  (v45: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<35801698772452681588875905231230325256055>()
+  (v46: core::panics::PanicResult::<(core::ops::range::internal::IntRange::<core::integer::u32>, core::integer::i64, ())>) <- PanicResult::Err(v45)
+End:
+  Return(v26, v6, v46)
+
+blk10:
+Statements:
+  (v47: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<139850385829893287456116412200224845687>()
+  (v48: core::panics::PanicResult::<(core::ops::range::internal::IntRange::<core::integer::u32>, core::integer::i64, ())>) <- PanicResult::Err(v47)
+End:
+  Return(v28, v6, v48)
+
+blk11:
+Statements:
+  (v49: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<1637570914057682275393755530660268060279989363>()
+  (v50: core::panics::PanicResult::<(core::ops::range::internal::IntRange::<core::integer::u32>, core::integer::i64, ())>) <- PanicResult::Err(v49)
+End:
+  Return(v18, v6, v50)
+
+blk12:
+Statements:
+  (v51: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<375233589013918064796019>()
+  (v52: core::panics::PanicResult::<(core::ops::range::internal::IntRange::<core::integer::u32>, core::integer::i64, ())>) <- PanicResult::Err(v51)
+End:
+  Return(v7, v8, v52)
+
+
+Final lowering of specialized call "test::foo::{loop#0}{NotSpecialized, NotSpecialized, 0, }":
+Parameters: v0: core::RangeCheck, v1: core::gas::GasBuiltin, v2: core::ops::range::internal::IntRange::<core::integer::u32>, v3: core::array::Span::<(core::integer::i32, core::integer::i32)>
+blk0 (root):
+Statements:
+End:
+  Match(match core::gas::withdraw_gas(v0, v1) {
+    Option::Some(v4, v5) => blk1,
+    Option::None(v6, v7) => blk6,
+  })
+
+blk1:
+Statements:
+End:
+  Match(match core::ops::range::internal::int_range_pop_front::<core::integer::u32>(v2) {
+    OptionRev::None => blk2,
+    OptionRev::Some(v8, v9) => blk3,
+  })
+
+blk2:
+Statements:
+  (v10: core::gas::GasBuiltin) <- core::gas::redeposit_gas(v5)
+  (v11: core::integer::i64) <- 0
+  (v12: ()) <- struct_construct()
+  (v13: (core::ops::range::internal::IntRange::<core::integer::u32>, core::integer::i64, ())) <- struct_construct(v2, v11, v12)
+  (v14: core::panics::PanicResult::<(core::ops::range::internal::IntRange::<core::integer::u32>, core::integer::i64, ())>) <- PanicResult::Ok(v13)
+End:
+  Return(v4, v10, v14)
+
+blk3:
+Statements:
+  (v15: @core::array::Array::<(core::integer::i32, core::integer::i32)>) <- struct_destructure(v3)
+End:
+  Match(match core::array::array_get::<(core::integer::i32, core::integer::i32)>(v4, v15, v9) {
+    Option::Some(v16, v17) => blk4,
+    Option::None(v18) => blk5,
+  })
+
+blk4:
+Statements:
+  (v19: core::gas::GasBuiltin) <- core::gas::redeposit_gas(v5)
+  (v20: @(core::integer::i32, core::integer::i32)) <- unbox(v17)
+  (v21: (core::integer::i32, core::integer::i32)) <- desnap(v20)
+  (v22: core::integer::i32, v23: core::integer::i32) <- struct_destructure(v21)
+  (v24: core::internal::bounded_int::BoundedInt::<-4294967295, 4294967295>) <- core::internal::bounded_int::bounded_int_sub::<core::integer::i32, core::integer::i32, Generated core::internal::bounded_int::SubHelper::<core::integer::i32, core::integer::i32>>(v22, v23)
+  (v25: core::integer::i64) <- core::internal::bounded_int::upcast::<core::internal::bounded_int::BoundedInt::<-4294967295, 4294967295>, core::integer::i64>(v24)
+  (v26: core::RangeCheck, v27: core::gas::GasBuiltin, v28: core::panics::PanicResult::<(core::ops::range::internal::IntRange::<core::integer::u32>, core::integer::i64, ())>) <- test::foo::{loop#0}(v16, v19, v8, v3, v25)
+End:
+  Return(v26, v27, v28)
+
+blk5:
+Statements:
+  (v29: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<1637570914057682275393755530660268060279989363>()
+  (v30: core::panics::PanicResult::<(core::ops::range::internal::IntRange::<core::integer::u32>, core::integer::i64, ())>) <- PanicResult::Err(v29)
+End:
+  Return(v18, v5, v30)
+
+blk6:
+Statements:
+  (v31: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<375233589013918064796019>()
+  (v32: core::panics::PanicResult::<(core::ops::range::internal::IntRange::<core::integer::u32>, core::integer::i64, ())>) <- PanicResult::Err(v31)
+End:
+  Return(v6, v7, v32)
