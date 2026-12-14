@@ -9,6 +9,8 @@ use super::arithmetic::Operation;
 pub struct OptimizationTarget {
     /// A single range check for a fixed prefix of a span.
     pub multi_pop: bool,
+    /// Expose a fixed-size snapshot inside a box without cloning its contents.
+    pub box_snapshot: bool,
     /// Advance an immutable array snapshot and reassemble its span.
     pub cursor_pop: bool,
     /// Compare a measured slice extent against the requested split point.
@@ -46,6 +48,7 @@ impl OptimizationTarget {
     /// A deferred binary expression and, at worst, one literal on the left.
     pub const SIERRA: Self = Self {
         multi_pop: true,
+        box_snapshot: true,
         cursor_pop: true,
         u32_eq: true,
         exact_frame: true,
@@ -77,6 +80,7 @@ impl OptimizationTarget {
             multi_pop: allows("array_snapshot_multi_pop_front")
                 && allows("unbox")
                 && allows("struct_deconstruct"),
+            box_snapshot: allows("box_forward_snapshot"),
             cursor_pop: allows("array_snapshot_pop_front") && allows("struct_construct"),
             u32_eq: allows("u32_eq"),
             exact_frame: allows("u32_to_felt252")

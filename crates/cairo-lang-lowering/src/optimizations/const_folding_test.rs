@@ -166,6 +166,38 @@ fn test_cast_witnesses(
 }
 
 cairo_lang_test_utils::test_file_test!(
+    windows,
+    "src/optimizations/test_data",
+    { window_cases: "window_cases", },
+    test_windows
+);
+
+fn test_windows(
+    inputs: &OrderedHashMap<String, String>,
+    _args: &OrderedHashMap<String, String>,
+) -> TestRunnerResult {
+    use OptimizationPhase::*;
+
+    use crate::db::init_lowering_group;
+    use crate::optimizations::OptimizationTarget;
+    use crate::optimizations::config::Optimizations;
+
+    let mut db = LoweringDatabaseForTesting::new();
+    let options = Optimizations::enabled_with_default_movable_functions(Default::default());
+    init_lowering_group(&mut db, options, Some(|_, _| Ok(1)));
+    if let Some(denied) = inputs.get("deny") {
+        OptimizationTarget::from_allowed(|op| op != denied).install(&mut db);
+    }
+    run_lowering_phases_test_with_db(
+        db,
+        inputs,
+        LoweringStage::PostBaseline,
+        &[TrimUnusedParams, PackLanes, ReorderStatements],
+        &[FuseWindowReads, Validate],
+    )
+}
+
+cairo_lang_test_utils::test_file_test!(
     array_reads,
     "src/optimizations/test_data",
     { array_reads: "array_reads", array_slices: "array_slices", array_splits: "array_splits", },

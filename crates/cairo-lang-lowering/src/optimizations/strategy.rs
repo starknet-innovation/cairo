@@ -65,6 +65,8 @@ pub enum OptimizationPhase<'db> {
     OptimizeMatches,
     /// Forward unique variant payloads past a join carrying unrelated state.
     ThreadEnumContinuations,
+    /// Read a contiguous fixed prefix under a shared rejection path.
+    FuseWindowReads,
     OptimizeRemappings,
     Reboxing,
     ReorderStatements,
@@ -182,6 +184,7 @@ impl<'db> ApplyOptimization<'db> for OptimizationPhase<'db> {
             }
             OptimizationPhase::EarlyUnsafePanic => early_unsafe_panic(db, lowered),
             OptimizationPhase::DedupBlocks => dedup_blocks(lowered),
+            OptimizationPhase::FuseWindowReads => super::const_folding::windows::fold(db, lowered),
             OptimizationPhase::ThreadEnumContinuations => {
                 super::enum_continuation::fold(db, lowered)
             }
@@ -350,6 +353,7 @@ pub fn final_optimization_strategy<'db>(db: &'db dyn Database) -> OptimizationSt
                 // A dead upcast can still prove a cancellation during
                 // the baseline phases. Erase it only at this point.
                 OptimizationPhase::PruneArithmetic,
+                OptimizationPhase::FuseWindowReads,
                 OptimizationPhase::GasRedeposit,
                 OptimizationPhase::EarlyUnsafePanic,
                 // Apply `TrimUnreachable` here to remove unreachable `redeposit_gas` and
