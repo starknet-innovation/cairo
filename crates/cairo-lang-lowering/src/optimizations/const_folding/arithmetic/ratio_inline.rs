@@ -62,11 +62,14 @@ impl<'db> Context<'db, '_> {
     /// Accept it only in its canonical layout and with an empty high limb.
     pub(super) fn denominator(&self, d: VarUsage<'db>) -> Option<Denominator<'db>> {
         if self.lowered.variables[d.var_id].ty == self.db.core_info().u128 {
-            if let Some(Factor::Constant(n)) = self.factor(d.var_id) {
-                return Some(Denominator::Literal(n));
+            if let Some(Statement::Const(c)) = self.definition(d.var_id) {
+                return (!c.boxed)
+                    .then_some(Denominator::Literal(c.value.to_int(self.db)?.to_u128()?));
             }
-            return (!matches!(self.definition(d.var_id), Some(Statement::Const(_))))
-                .then_some(Denominator::Runtime(d));
+            if let Some(Factor::Constant(n)) = self.factor(d.var_id) {
+                return Some(Denominator::Literal(n.into()));
+            }
+            return Some(Denominator::Runtime(d));
         }
         word_layout(self.db)?;
         let Statement::Const(c) = self.definition(d.var_id)? else { return None };
@@ -75,6 +78,6 @@ impl<'db> Context<'db, '_> {
         if *ty != self.db.core_info().u256 || !hi.to_int(self.db)?.is_zero() {
             return None;
         }
-        Some(Denominator::Literal(lo.to_int(self.db)?.to_u64()?))
+        Some(Denominator::Literal(lo.to_int(self.db)?.to_u128()?))
     }
 }

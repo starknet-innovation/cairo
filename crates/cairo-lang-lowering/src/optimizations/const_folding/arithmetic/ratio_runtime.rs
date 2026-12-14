@@ -186,6 +186,12 @@ impl<'db> Emitter<'db, '_> {
     }
 
     fn narrow(&mut self, term: Term<'db>, plan: &Plan<'db>) {
+        if term.hi.bits() <= 128 {
+            // A precise static denominator can prove the final cast too.
+            let result = self.extend(term, self.db.core_info().u128);
+            self.finish(Some(result), plan);
+            return;
+        }
         let (result, overflow) = self.split(term);
         self.finish(Some(result), plan);
         self.block = overflow;
@@ -195,6 +201,43 @@ impl<'db> Emitter<'db, '_> {
     /// Form an exact 256-bit product as a*K + b without ever materializing
     /// that integer in the field. K = 2^64, x = hi*K + lo, lo*y = c*K + b.
     /// Both partial products and a = hi*y + c are below 2^192.
+    fn product_digits(&mut self, x: Term<'db>, y: Term<'db>) -> Option<(Term<'db>, Term<'db>)> {
+        let (hi, lo) = self.divide(x, RADIX)?;
+        let low = self.binary(Operation::Mul, lo, y.clone())?;
+        let (c, b) = self.divide(low, RADIX)?;
+        let upper = self.binary(Operation::Mul, hi, y)?;
+        let a = self.binary(Operation::Add, upper, c)?;
+        Some((a, b))
+    }
+
+    /// If d < K and a >= 2^128 then even a*K/d overflows.
+    /// Otherwise both division witnesses have 128-bit numerators.
+    fn short_digit(&mut self, plan: &Plan<'db>, a: Term<'db>) -> Term<'db> {
+        let (value, overflow) = self.split(a);
+        let ok = self.block;
+        self.block = overflow;
+        self.finish(None, plan);
+        self.block = ok;
+        Term { value, lo: 0.into(), hi: u128::MAX.into() }
+    }
+
+    pub(super) fn fixed_digits(
+        &mut self,
+        plan: &Plan<'db>,
+        d: u128,
+        x: Term<'db>,
+        y: Term<'db>,
+    ) -> Option<()> {
+        let (a, b) = self.product_digits(x, y)?;
+        let a = if d < RADIX { self.short_digit(plan, a) } else { a };
+        let divisor = Side {
+            block: self.block,
+            value: self.constant(d, true).value,
+            inner: bounded_int_ty(self.db, d.into(), d.into()),
+        };
+        self.assemble(plan, a, b, divisor, d, d)
+    }
+
     pub(super) fn digits(
         &mut self,
         plan: &Plan<'db>,
@@ -203,21 +246,11 @@ impl<'db> Emitter<'db, '_> {
         y: Term<'db>,
     ) -> Option<()> {
         let d = self.nonzero(input);
-        let (hi, lo) = self.divide(x, RADIX)?;
-        let low = self.binary(Operation::Mul, lo, y.clone())?;
-        let (c, b) = self.divide(low, RADIX)?;
-        let upper = self.binary(Operation::Mul, hi, y)?;
-        let a = self.binary(Operation::Add, upper, c)?;
+        let (a, b) = self.product_digits(x, y)?;
         let [small, large] = self.partition(d)?;
-
-        // If d < K and a >= 2^128 then even a*K/d overflows.
-        // Otherwise both division witnesses have 128-bit numerators.
         self.block = small.block;
-        let (value, overflow) = self.split(a.clone());
-        let short = Term { value, lo: 0.into(), hi: u128::MAX.into() };
+        let short = self.short_digit(plan, a.clone());
         self.assemble(plan, short, b.clone(), small, 1, RADIX - 1)?;
-        self.block = overflow;
-        self.finish(None, plan);
 
         // If d >= K, both divisions have a 128-bit quotient even
         // for a 192-bit numerator. Check the final combined result.
@@ -256,6 +289,16 @@ impl<'db> Emitter<'db, '_> {
         weight: Term<'db>,
     ) -> Option<()> {
         let d = self.nonzero(input);
+        // Preserve a caller's two narrow operands before replacing a
+        // general helper. The entire product and quotient fit one word.
+        if amount.hi.bits() <= 64 {
+            let product = self.binary(Operation::Mul, amount, weight)?;
+            let ty = self.db.core_info().u128;
+            let (q, _) = self.quotient(product, ty, d, 1, u128::MAX)?;
+            let result = self.extend(q, ty);
+            self.finish(Some(result), plan);
+            return Some(());
+        }
         let [small, large] = self.partition(d)?;
 
         // Decompose x = q*d + r first. Since r < d < K, r*y
