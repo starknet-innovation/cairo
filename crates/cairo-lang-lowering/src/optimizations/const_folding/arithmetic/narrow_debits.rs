@@ -237,7 +237,7 @@ pub(super) fn plan<'db>(
 }
 
 impl<'db> Emitter<'db, '_> {
-    fn as_limb(&mut self, b: BlockId, value: VarUsage<'db>) -> VarUsage<'db> {
+    pub(super) fn as_limb(&mut self, b: BlockId, value: VarUsage<'db>) -> VarUsage<'db> {
         let ty = self.lowered.variables[value.var_id].ty;
         let core = self.db.core_info();
         if ty == core.u128 {

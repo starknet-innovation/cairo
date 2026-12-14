@@ -40,7 +40,7 @@ fn test_regions(
 cairo_lang_test_utils::test_file_test!(
     u256_regions,
     "src/optimizations/test_data",
-    { u256_regions: "u256_regions" },
+    { u256_regions: "u256_regions", word_products: "word_products" },
     test_multiword
 );
 
