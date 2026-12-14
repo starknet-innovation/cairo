@@ -355,6 +355,14 @@ fn wide_multiplication_requires_typed_evidence_for_the_entire_product() {
 
     use crate::compile_prepared_db_program;
 
+    #[derive(Debug, PartialEq)]
+    enum Product {
+        Bounded,
+        Split,
+        Full,
+    }
+    use Product::{Bounded, Full, Split};
+
     let mut db = RootDatabase::builder().detect_corelib().build().unwrap();
     let wide = |db: &RootDatabase, src: &str| {
         let id = setup_test_crate(db, src);
@@ -362,10 +370,16 @@ fn wide_multiplication_requires_typed_evidence_for_the_entire_product() {
         let uses = |name: &str| {
             p.libfunc_declarations.iter().any(|d| d.long_id.generic_id.0.as_str() == name)
         };
-        let needs_full_product = uses("u128_guarantee_mul");
-        assert_eq!(uses("u128_mul_guarantee_verify"), needs_full_product);
-        assert_eq!(uses("bounded_int_mul"), !needs_full_product);
-        needs_full_product
+        let full = uses("u128_guarantee_mul");
+        let split = uses("felt252_mul");
+        assert_eq!(uses("u128_mul_guarantee_verify"), full);
+        assert_eq!(uses("u128s_from_felt252"), split);
+        match (uses("bounded_int_mul"), split, full) {
+            (true, false, false) => Bounded,
+            (false, true, false) => Split,
+            (false, false, true) => Full,
+            other => panic!("Expected exactly one product strategy for {src}: {other:?}"),
+        }
     };
     let src = indoc! {r#"
         pub fn mul(a:u64,b:u64)->u128 {
@@ -374,23 +388,36 @@ fn wide_multiplication_requires_typed_evidence_for_the_entire_product() {
             x*y
         }
     "#};
-    assert!(!wide(&db, src));
+    assert_eq!(wide(&db, src), Bounded);
     for id in ["upcast", "bounded_int_mul"] {
         OptimizationTarget::from_allowed(|name| name != id).install(&mut db);
-        assert!(wide(&db, src));
+        assert_eq!(wide(&db, src), Full);
     }
     OptimizationTarget::SIERRA.install(&mut db);
-    assert!(!wide(&db, src));
-    assert!(wide(&db, &src.replace("b:u64", "b:u128").replace("b.into()", "b")));
+    assert_eq!(wide(&db, src), Bounded);
+    // A product exceeding u128 can still fit the field. Check both limbs
+    // and make sure the third strategy requires its actual target primitives.
+    let mixed = src.replace("b:u64", "b:u128").replace("b.into()", "b");
+    assert_eq!(wide(&db, &mixed), Split);
+    assert_eq!(wide(&db, "pub fn mul(a:u128,b:u128)->u128 { a*b }"), Full);
+    for id in
+        ["upcast", "felt252_mul", "u128_to_felt252", "u128s_from_felt252", "const_as_immediate"]
+    {
+        OptimizationTarget::from_allowed(|name| name != id).install(&mut db);
+        assert_eq!(wide(&db, &mixed), Full);
+    }
+    OptimizationTarget::SIERRA.install(&mut db);
     // Largest multiplier for all u64 values, followed by its successor.
-    for (k, expected) in [(0x10000000000000001_u128, false), (0x10000000000000002, true)] {
+    for (k, expected) in [(0x10000000000000001_u128, Bounded), (0x10000000000000002, Split)] {
         let code = format!("pub fn mul(a:u64)->u128 {{let x:u128=a.into(); x*{k}}}");
         assert_eq!(wide(&db, &code), expected);
     }
     let observe =
         src.replace("->u128", "->u256").replace("x*y", "core::num::traits::WideMul::wide_mul(x,y)");
-    assert!(!wide(&db, &observe));
-    assert!(!wide(&db, src));
+    assert_eq!(wide(&db, &observe), Bounded);
+    let mixed_wide = observe.replace("b:u64", "b:u128").replace("b.into()", "b");
+    assert_eq!(wide(&db, &mixed_wide), Split);
+    assert_eq!(wide(&db, src), Bounded);
 }
 
 #[test]
