@@ -47,19 +47,19 @@ enum Rounding<'db> {
 }
 
 enum Denominator<'db> {
-    Literal(u64),
+    Literal(u128),
     Runtime(VarUsage<'db>),
 }
 
 enum Divisor<'db> {
-    Fixed(u64),
+    Fixed(u128),
     Runtime(runtime::Input<'db>),
 }
 
 struct Plan<'db> {
     block: BlockId,
     location: LocationId<'db>,
-    amount: VarUsage<'db>,
+    amount: Factor<'db>,
     factor: Factor<'db>,
     divisor: Divisor<'db>,
     private: Option<[VariableId; 2]>,
@@ -151,17 +151,18 @@ impl<'db> Context<'db, '_> {
             }
             _ => return None,
         };
+        let denominator = self.denominator(d)?;
         let (amount, factor) = if let Some(c) = self.factor(y.var_id) {
             (x, c)
         } else if let Some(c) = self.factor(x.var_id) {
             (y, c)
-        } else if private.is_some()
+        } else if (private.is_some() || matches!(denominator, Denominator::Literal(_)))
             && ![x, y]
                 .into_iter()
                 .any(|v| matches!(self.definition(v.var_id), Some(Statement::Const(_))))
         {
-            // Optimize a general helper once, inside its own body. The
-            // specialized plans above still win at its narrower callers.
+            // General helpers are optimized once in their own body. A
+            // caller's fixed scale removes the entire runtime partition.
             (x, Factor::Full(y))
         } else {
             return None;
@@ -174,23 +175,29 @@ impl<'db> Context<'db, '_> {
         } else {
             shape::rounding(db, call.function)?
         };
-        let divisor = match self.denominator(d)? {
-            // Both constant divisors D and D*2^64 must fit KnownSmallRhs.
-            Denominator::Literal(n)
-                if !matches!(factor, Factor::Full(_)) && (2..(1 << 58)).contains(&n) =>
-            {
+        let divisor = match denominator {
+            Denominator::Literal(0 | 1) => return None,
+            Denominator::Literal(n) => {
+                // Full products need a canonical split for the final
+                // narrowing. Only the floor plan supports both digits.
+                if matches!(factor, Factor::Full(_))
+                    && (matches!(rounding, Rounding::Ceiling) || !Target::get(db).field_sum)
+                {
+                    return None;
+                }
                 Divisor::Fixed(n)
             }
-            Denominator::Literal(_) => return None,
             // Ceiling by zero can underflow before division. Never skip
             // this check or replace it with a zero-divisor panic.
             Denominator::Runtime(d) => {
                 let Rounding::Floor(division) = rounding else { return None };
-                if self.factor(amount.var_id).is_some() {
-                    return None;
-                }
                 Divisor::Runtime(self.runtime(b, division, d)?)
             }
+        };
+        let amount = if matches!(divisor, Divisor::Runtime(_)) {
+            self.factor(amount.var_id).unwrap_or(Factor::Full(amount))
+        } else {
+            Factor::Full(amount)
         };
         Some(Plan {
             block: b,
@@ -293,7 +300,10 @@ impl<'db> Emitter<'db, '_> {
     }
 
     fn divide(&mut self, x: Term<'db>, d: u128) -> Option<(Term<'db>, Term<'db>)> {
-        if d <= 1 || d >= 1 << 122 || (&x.hi / d).bits() > 128 {
+        // For a dividend below 2^192, either d < 2^122 or
+        // q < 2^70. The installed small-denominator or small-quotient
+        // verifier always applies, even when d is itself a scaled digit.
+        if d <= 1 || (&x.hi / d).bits() > 128 {
             return None;
         }
         let rhs = bounded_int_ty(self.db, d.into(), d.into());
@@ -395,6 +405,19 @@ impl<'db> Emitter<'db, '_> {
         self.lowered.blocks[self.block].end = BlockEnd::Goto(plan.next, remap);
     }
 
+    fn operand(&mut self, factor: Factor<'db>) -> Option<Term<'db>> {
+        Some(match factor {
+            Factor::Full(value) => Term { value, lo: 0.into(), hi: u128::MAX.into() },
+            Factor::Constant(n) => self.constant(n.into(), false),
+            Factor::Narrow(value) => {
+                let hi = super::super::priv_const_folding_info(self.db)
+                    .unsigned_interval(self.db, self.ty(value))?
+                    .hi;
+                Term { value, lo: 0.into(), hi: hi.into() }
+            }
+        })
+    }
+
     fn emit(&mut self, plan: Plan<'db>) -> Option<()> {
         let db = self.db;
         self.lowered.blocks[plan.block].statements.pop();
@@ -408,23 +431,16 @@ impl<'db> Emitter<'db, '_> {
         } else {
             self.lowered.blocks[plan.next].statements.remove(0);
         }
-        let x = Term { value: plan.amount, lo: 0.into(), hi: u128::MAX.into() };
-        let y = match plan.factor {
-            Factor::Full(value) => {
-                let Divisor::Runtime(input) = &plan.divisor else { return None };
-                let y = Term { value, lo: 0.into(), hi: u128::MAX.into() };
-                return self.digits(&plan, input, x, y);
-            }
-            Factor::Constant(n) => self.constant(n.into(), false),
-            Factor::Narrow(value) => {
-                let hi = super::super::priv_const_folding_info(db)
-                    .unsigned_interval(db, self.ty(value))?
-                    .hi;
-                Term { value, lo: 0.into(), hi: hi.into() }
-            }
-        };
+        let x = self.operand(plan.amount)?;
+        let y = self.operand(plan.factor)?;
+        if matches!(plan.factor, Factor::Full(_)) {
+            return match &plan.divisor {
+                Divisor::Runtime(input) => self.digits(&plan, input, x, y),
+                Divisor::Fixed(d) => self.fixed_digits(&plan, *d, x, y),
+            };
+        }
         let d = match &plan.divisor {
-            Divisor::Fixed(n) => u128::from(*n),
+            Divisor::Fixed(n) => *n,
             Divisor::Runtime(input) => return self.weighted(&plan, input, x, y),
         };
         let mut p = self.binary(Operation::Mul, x, y)?;
@@ -442,7 +458,7 @@ impl<'db> Emitter<'db, '_> {
             if !Target::get(db).downcast {
                 return None;
             }
-            let (high, r) = self.divide(p, d * RADIX)?;
+            let (high, r) = self.divide(p, d.checked_mul(RADIX)?)?;
             let (high, fail) = self.restrict(high);
             let low = self.divide(r, d)?.0;
             let weight = self.constant(RADIX, false);
