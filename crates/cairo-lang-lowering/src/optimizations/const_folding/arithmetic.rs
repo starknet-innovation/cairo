@@ -8,6 +8,7 @@ pub(crate) mod fusion;
 pub(super) mod guarantee;
 pub(crate) mod lanes;
 mod merge;
+pub(crate) mod ratio;
 mod refine;
 pub(crate) mod returns;
 pub(super) mod signed;

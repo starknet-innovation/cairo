@@ -44,6 +44,13 @@ cairo_lang_test_utils::test_file_test!(
     test_multiword
 );
 
+cairo_lang_test_utils::test_file_test!(
+    ratios,
+    "src/optimizations/test_data",
+    { scaled_ratios: "scaled_ratios" },
+    test_multiword
+);
+
 fn test_multiword(
     inputs: &OrderedHashMap<String, String>,
     _args: &OrderedHashMap<String, String>,

@@ -35,7 +35,7 @@ pub enum OptimizationPhase<'db> {
     ApplyInlining {
         enable_const_folding: bool,
     },
-    /// Check closed multiword sums before inlining their carry branches.
+    /// Check multiword arithmetic regions before inlining their carry branches.
     FuseWordSums,
     BranchInversion,
     /// Expose a fixed local cursor to the following constant propagation.
@@ -123,6 +123,7 @@ impl<'db> ApplyOptimization<'db> for OptimizationPhase<'db> {
                 apply_inlining(db, function, lowered, *enable_const_folding)?
             }
             OptimizationPhase::FuseWordSums => {
+                super::const_folding::arithmetic::ratio::fold(db, lowered);
                 super::const_folding::arithmetic::fusion::words::fold(db, lowered)
             }
             OptimizationPhase::BranchInversion => branch_inversion(db, lowered),
