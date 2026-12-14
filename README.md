@@ -20,6 +20,12 @@
 
 </div>
 
+**Starknet Innovation research fork** · [Cairo compiler challenge](https://github.com/starknet-innovation/cairo-compiler-challenge)
+
+The [research checkpoint](https://github.com/starknet-innovation/cairo-compiler-challenge/blob/main/rounds/adoption/CHECKPOINT.md)
+maps compiler revisions to benchmarks, Lean proofs and checks on emitted instructions.
+Each result documents the revision and scope it covers.
+
 <details open="open">
 <summary>Table of Contents</summary>
 
