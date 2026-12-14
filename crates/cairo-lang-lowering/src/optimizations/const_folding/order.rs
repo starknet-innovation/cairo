@@ -16,6 +16,8 @@ use crate::{BlockEnd, BlockId, Lowered, MatchInfo, VariableId};
 
 #[path = "order_join.rs"]
 mod join;
+#[path = "order_tail.rs"]
+mod tail;
 #[path = "order_translate.rs"]
 mod translate;
 use translate::{Equations, Exact, Pair};
@@ -241,6 +243,7 @@ pub(crate) fn fold<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>) {
             proposed.blocks[block].end = BlockEnd::Goto(target, Default::default());
         }
         reorganize_blocks(&mut proposed);
+        tail::close(db, &mut proposed);
         if validate(&proposed).is_ok() {
             *lowered = proposed;
         }
