@@ -1,7 +1,8 @@
 //! Promote independent zero-based totals to field values in a private loop.
 //!
 //! A checked unsigned counter increment on every back edge bounds the number of
-//! updates by max(counter)+1. Count even the update before a failing increment.
+//! visits by max(counter)+1. Charge every update for every visit, including
+//! the visit ending in a failed increment. Never depend on cancellation.
 //! No assumption about array lengths, available gas, or the number of back edges
 //! actually taken is needed for this arithmetic bound. Convert back on exit.
 use std::cell::OnceCell;
@@ -10,12 +11,14 @@ use cairo_lang_semantic::corelib::{self, CorelibSemantic};
 use cairo_lang_semantic::helper::ModuleHelper;
 use cairo_lang_semantic::items::functions::GenericFunctionId;
 use cairo_lang_semantic::{GenericArgumentId, MatchArmSelector, TypeId};
+use cairo_lang_utils::unordered_hash_map::UnorderedHashMap;
 use cairo_lang_utils::unordered_hash_set::UnorderedHashSet;
 use num_traits::{One, Zero};
 use salsa::Database;
 
 use super::{Operation, Target, priv_const_folding_info, wide};
 use crate::analysis::def_site::{DefSiteAnalysis, DefSites};
+use crate::analysis::forward::compute_predecessor_counts;
 use crate::analysis::use_sites::UseSites;
 use crate::analysis::{DefLocation, UseLocation};
 use crate::db::LoweringGroup;
@@ -238,6 +241,7 @@ struct Region {
     defs: DefSites,
     uses: UseSites,
     starts: Vec<bool>,
+    origins: OnceCell<UnorderedHashMap<VariableId, BlockId>>,
     count: u128,
 }
 
@@ -255,17 +259,62 @@ impl Region {
             .zip(&back.inputs)
             .filter_map(|(&index, arg)| iterations(db, body, &defs, index, arg.var_id))
             .min()?;
-        Some(Self { defs, uses: UseSites::analyze(body), starts: zero_slots(db, f)?, count })
+        Some(Self {
+            defs,
+            origins: OnceCell::new(),
+            uses: UseSites::analyze(body),
+            starts: zero_slots(db, f)?,
+            count,
+        })
+    }
+}
+
+/// Keep positive and negative headroom independent. The two endpoints
+/// need not be attainable together or by any complete iteration.
+#[derive(Clone, Copy)]
+struct Headroom {
+    negative: u128,
+    positive: u128,
+}
+
+impl Headroom {
+    fn charge(self, negative: u128, positive: u128) -> Option<Self> {
+        Some(Self {
+            negative: self.negative.checked_sub(negative)?,
+            positive: self.positive.checked_sub(positive)?,
+        })
     }
 }
 
 struct Plan<'db> {
     slot: usize,
-    block: BlockId,
     exit: BlockId,
+    updates: Vec<Update<'db>>,
+}
+
+struct Update<'db> {
+    block: BlockId,
     total: VarUsage<'db>,
     term: VarUsage<'db>,
     op: Operation,
+}
+
+/// A raw success binding is an unambiguous predecessor. In particular
+/// never follow a phi, a failure arm, or a join with another definition.
+fn origins(body: &Lowered<'_>) -> UnorderedHashMap<VariableId, BlockId> {
+    let preds = compute_predecessor_counts(body);
+    let mut result = UnorderedHashMap::default();
+    for (b, block) in body.blocks.iter() {
+        if let BlockEnd::Match { info: MatchInfo::Extern(info) } = &block.end
+            && let Some(ok) = info.arms.first()
+            && let [v] = ok.var_ids.as_slice()
+            && preds[ok.block_id.0] == 1
+            && ok.block_id.0 > b.0
+        {
+            result.insert(*v, b);
+        }
+    }
+    result
 }
 
 fn plan<'db>(
@@ -280,79 +329,99 @@ fn plan<'db>(
         return None;
     };
     let lib = priv_const_folding_info(db);
-    let id = cast.function.get_extern(db)?.0;
-    let target = Target::get(db);
-    let (signed, op) = if lib.uadd_fns.contains(&id) {
-        (false, Operation::Add)
-    } else if lib.iadd_fns.contains(&id) {
-        (true, Operation::Add)
-    } else if lib.isub_fns.contains(&id) && target.field_debit {
-        (true, Operation::Sub)
-    } else {
-        return None;
-    };
-    let arity = if signed { 3 } else { 2 };
-    if cast.arms.len() != arity || cast.arms.iter().any(|a| a.var_ids.len() != 1) {
-        return None;
-    }
-    // The recurrent result must be passed directly at the same argument
-    // position. This also supports term + total and ignores incidental
-    // parameters that may themselves supply the term.
-    let next = cast.arms[0].var_ids[0];
-    let slot = back.inputs.iter().position(|x| x.var_id == next)?;
+    let [next] = cast.arms.first()?.var_ids.as_slice() else { return None };
+    let slot = back.inputs.iter().position(|x| x.var_id == *next)?;
     let param = body.parameters[slot];
-    let (total, term) = match cast.inputs.as_slice() {
-        [total, term] if total.var_id == param => (*total, *term),
-        [term, total] if op == Operation::Add && total.var_id == param => (*total, *term),
-        _ => return None,
-    };
-    let ty = body.variables[total.var_id].ty;
+    let ty = body.variables[param].ty;
     let core = db.core_info();
-    let supported = if signed {
-        (ty == core.i64 && target.signed64_cast) || (ty == core.i128 && target.signed128_cast)
+    let target = Target::get(db);
+    let signed = ty == core.i64 || ty == core.i128;
+    let mut room = if signed {
+        if !(if ty == core.i64 { target.signed64_cast } else { target.signed128_cast }) {
+            return None;
+        }
+        let range = lib.signed_interval(db, ty)?;
+        Headroom { negative: range.lo.unsigned_abs(), positive: range.hi as u128 }
     } else {
-        ty == core.u128 || (ty == core.u64 && target.downcast)
+        if !(ty == core.u128 || (ty == core.u64 && target.downcast)) {
+            return None;
+        }
+        Headroom { negative: 0, positive: lib.unsigned_interval(db, ty)?.hi }
     };
-    if !supported || body.variables[term.var_id].ty != ty {
-        return None;
-    }
     let region = analysis.get_or_init(|| Region::analyze(db, f, body, back)).as_ref()?;
     let uses = &region.uses;
-    if !*region.starts.get(slot)?
-        || uses.use_count(total.var_id) != 2
-        || uses.use_count(next) != 1
-        || cast.arms[1..]
-            .iter()
-            .any(|arm| uses.use_count(arm.var_ids[0]) != 0 || !closed_failure(body, arm.block_id))
-    {
+    if !*region.starts.get(slot)? || uses.use_count(param) != 2 {
         return None;
     }
-    let source = widened(db, body, &region.defs, term.var_id)?;
-    let source_ty = body.variables[source].ty;
-    let bounded = if signed {
-        // Signed widening and product witnesses may straddle zero. Both
-        // underflow and overflow must be impossible at every prefix.
-        let amount = lib.signed_interval(db, source_ty)?;
-        let limit = lib.signed_interval(db, ty)?;
-        limit.includes(amount.prefixes(op, region.count)?)
-    } else {
-        let amount = lib.unsigned_interval(db, source_ty)?.hi;
-        let limit = lib.unsigned_interval(db, ty)?.hi;
-        amount <= limit / region.count
-    };
-    if !bounded {
-        return None;
+    let mut updates = Vec::new();
+    let mut block = b;
+    loop {
+        let BlockEnd::Match { info: MatchInfo::Extern(update) } = &body.blocks[block].end else {
+            return None;
+        };
+        let id = update.function.get_extern(db)?.0;
+        let op =
+            if (signed && lib.iadd_fns.contains(&id)) || (!signed && lib.uadd_fns.contains(&id)) {
+                Operation::Add
+            } else if signed && target.field_debit && lib.isub_fns.contains(&id) {
+                Operation::Sub
+            } else {
+                return None;
+            };
+        if updates.len() == 16
+            || update.arms.len() != if signed { 3 } else { 2 }
+            || update
+                .arms
+                .iter()
+                .any(|a| a.var_ids.len() != 1 || body.variables[a.var_ids[0]].ty != ty)
+            || uses.use_count(update.arms[0].var_ids[0]) != 1
+            || update.arms[1..]
+                .iter()
+                .any(|a| uses.use_count(a.var_ids[0]) != 0 || !closed_failure(body, a.block_id))
+        {
+            return None;
+        }
+        let [x, y] = update.inputs.as_slice() else { return None };
+        if body.variables[x.var_id].ty != ty || body.variables[y.var_id].ty != ty {
+            return None;
+        }
+        let source = |v: VarUsage<'db>| widened(db, body, &region.defs, v.var_id);
+        let (total, term, input) = if let Some(input) = source(*y) {
+            (*x, *y, input)
+        } else if op == Operation::Add {
+            (*y, *x, source(*x)?)
+        } else {
+            return None;
+        };
+        let source_ty = body.variables[input].ty;
+        room = if signed {
+            let amount = lib.signed_interval(db, source_ty)?.prefixes(op, region.count)?;
+            room.charge(amount.lo.unsigned_abs(), amount.hi as u128)?
+        } else {
+            let amount = lib.unsigned_interval(db, source_ty)?.hi;
+            room.charge(0, amount.checked_mul(region.count)?)?
+        };
+        updates.push(Update { block, total, term, op });
+        if total.var_id == param {
+            break;
+        }
+        let prior = *region.origins.get_or_init(|| origins(body)).get(&total.var_id)?;
+        if prior.0 >= block.0 {
+            return None;
+        }
+        block = prior;
     }
-    // Exactly one terminal observer and one update. The next value
-    // has only the recursive use. Neither can feed a sibling update.
-    let exit = uses.use_locs(total.var_id).find_map(|(location, _)| {
+    updates.reverse();
+    // The only observer of the original parameter besides the first
+    // update must be the final return. Every intermediate is single-use.
+    let exit = uses.use_locs(param).find_map(|(location, _)| {
         let UseLocation::Statement((id, i)) = location else { return None };
         let block = &body.blocks[id];
         (matches!(block.end, BlockEnd::Return(..))
             && matches!(block.statements[i], Statement::StructConstruct(_)))
         .then_some(id)
     })?;
-    Some(Plan { slot, block: b, exit, total, term, op })
+    Some(Plan { slot, exit, updates })
 }
 
 /// Replace the update in place. Chain projections by moving the
@@ -365,33 +434,39 @@ fn apply<'db>(
     plan: Plan<'db>,
     exit: BlockId,
 ) -> Option<BlockId> {
-    let Plan { slot, block: b, total, term, op, .. } = plan;
-    let BlockEnd::Match { info: MatchInfo::Extern(cast) } = &body.blocks[b].end else {
+    let Plan { slot, updates, .. } = plan;
+    let first = updates.first()?;
+    let BlockEnd::Match { info: MatchInfo::Extern(cast) } = &body.blocks[first.block].end else {
         return None;
     };
+    let mut cast = cast.clone();
+    let total = first.total;
     let core = db.core_info();
     let ty = body.variables[total.var_id].ty;
     let signed = ty == core.i64 || ty == core.i128;
-    let mut cast = cast.clone();
-    let next = cast.arms[0].var_ids[0];
     let field = core.felt252;
     out.signature.params[slot] = field;
     out.variables[total.var_id] = Variable::with_default_context(db, field, total.location);
-    out.variables[next] = Variable::with_default_context(db, field, cast.location);
-    let name = if op == Operation::Sub { "felt252_sub" } else { "felt252_add" };
-    let update = ModuleHelper::core(db).function_id(name, vec![]).lowered(db);
-    let site = (b, cast.location);
-    let delta = wide::call(db, out, site, lift(db, ty), vec![term], field);
-    out.blocks[b].statements.push(Statement::Call(StatementCall {
-        function: update,
-        inputs: vec![total, delta],
-        outputs: vec![next],
-        location: cast.location,
-        with_coupon: false,
-        is_specialization_base_call: false,
-    }));
-    out.blocks[b].end = BlockEnd::Goto(cast.arms[0].block_id, Default::default());
-
+    for Update { block: b, total, term, op } in updates {
+        let BlockEnd::Match { info: MatchInfo::Extern(cast) } = &body.blocks[b].end else {
+            return None;
+        };
+        let next = cast.arms[0].var_ids[0];
+        out.variables[next] = Variable::with_default_context(db, field, cast.location);
+        let name = if op == Operation::Sub { "felt252_sub" } else { "felt252_add" };
+        let update = ModuleHelper::core(db).function_id(name, vec![]).lowered(db);
+        let site = (b, cast.location);
+        let delta = wide::call(db, out, site, lift(db, ty), vec![term], field);
+        out.blocks[b].statements.push(Statement::Call(StatementCall {
+            function: update,
+            inputs: vec![total, delta],
+            outputs: vec![next],
+            location: cast.location,
+            with_coupon: false,
+            is_specialization_base_call: false,
+        }));
+        out.blocks[b].end = BlockEnd::Goto(cast.arms[0].block_id, Default::default());
+    }
     let restored = out.variables.alloc(body.variables[total.var_id].clone());
     let mut success = std::mem::take(&mut out.blocks[exit]);
     for stmt in &mut success.statements {
