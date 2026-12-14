@@ -5,17 +5,13 @@
 //! Keep each debit and recover the credit once when the loop returns.
 //! Analysis and edits to both units share one query before metering,
 //! inlining and specialization. The source borrow check is unchanged.
-use cairo_lang_defs::ids::{ModuleItemId, NamedLanguageElementId};
-use cairo_lang_filesystem::ids::SmolStrId;
 use cairo_lang_semantic::corelib::CorelibSemantic;
 use cairo_lang_semantic::helper::ModuleHelper;
 use cairo_lang_semantic::items::constant::{ConstValue, ConstValueId};
-use cairo_lang_semantic::items::functions::{GenericFunctionId, ImplGenericFunctionId};
-use cairo_lang_semantic::items::imp::ImplLongId;
-use cairo_lang_semantic::items::module::ModuleSemantic;
 use num_traits::Zero;
 use salsa::Database;
 
+use super::super::implementation;
 use super::{Kind, canonical, narrow, wrapper};
 use crate::db::LoweringGroup;
 use crate::ids::{
@@ -30,31 +26,6 @@ use crate::{
 
 fn plain(call: &StatementCall<'_>) -> bool {
     !call.with_coupon && !call.is_specialization_base_call
-}
-
-fn implementation<'db>(
-    db: &'db dyn Database,
-    f: FunctionId<'db>,
-    module: ModuleHelper<'db>,
-    name: &str,
-    method: &str,
-) -> bool {
-    let FunctionLongId::Semantic(id) = f.long(db) else { return false };
-    let concrete = id.get_concrete(db);
-    let GenericFunctionId::Impl(ImplGenericFunctionId { impl_id, function }) =
-        concrete.generic_function
-    else {
-        return false;
-    };
-    let ImplLongId::Concrete(imp) = impl_id.long(db) else { return false };
-    let Ok(Some(ModuleItemId::Impl(expected))) =
-        db.module_item_by_name(module.id, SmolStrId::from(db, name))
-    else {
-        return false;
-    };
-    imp.impl_def_id(db) == expected
-        && function.name(db) == SmolStrId::from(db, method)
-        && concrete.generic_args.is_empty()
 }
 
 /// Recognize the two assignment forwarding layers by identity and body.

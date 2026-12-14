@@ -44,9 +44,19 @@ fn plain(c: &StatementCall<'_>) -> bool {
     !c.with_coupon && !c.is_specialization_base_call
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Origin {
+    Unknown,
+    Zero,
+    ZeroRange,
+}
+
 /// Generated functions are only addressable through the lowering of their
 /// source function. Require one external entry and no sibling generated units.
-fn zero_slots<'db>(db: &'db dyn Database, f: ConcreteFunctionWithBodyId<'db>) -> Option<Vec<bool>> {
+fn entry_slots<'db>(
+    db: &'db dyn Database,
+    f: ConcreteFunctionWithBodyId<'db>,
+) -> Option<Vec<Origin>> {
     let ConcreteFunctionWithBodyLongId::Generated(GeneratedFunction {
         parent,
         key: GeneratedFunctionKey::Loop(_),
@@ -80,7 +90,53 @@ fn zero_slots<'db>(db: &'db dyn Database, f: ConcreteFunctionWithBodyId<'db>) ->
                     (!c.boxed && c.value.to_int(db).is_some_and(Zero::is_zero)).then_some(c.output)
                 })
                 .collect::<UnorderedHashSet<_>>();
-            found = Some(call.inputs.iter().map(|v| zeros.contains(&v.var_id)).collect());
+            let mut starts = call
+                .inputs
+                .iter()
+                .map(|v| if zeros.contains(&v.var_id) { Origin::Zero } else { Origin::Unknown })
+                .collect::<Vec<_>>();
+            let mut ranges = UnorderedHashSet::<VariableId>::default();
+            for stmt in &block.statements[..i] {
+                let Statement::Call(c) = stmt else { continue };
+                let [result] = c.outputs.as_slice() else { continue };
+                if !plain(c) {
+                    continue;
+                }
+                match c.inputs.as_slice() {
+                    [start, end]
+                        if zeros.contains(&start.var_id)
+                            && parent.variables[start.var_id].ty == db.core_info().u32
+                            && parent.variables[end.var_id].ty == db.core_info().u32
+                            && super::implementation(
+                                db,
+                                c.function,
+                                range_module(db),
+                                "RangeOpImpl",
+                                "range",
+                            ) =>
+                    {
+                        ranges.insert(*result);
+                    }
+                    [range]
+                        if ranges.contains(&range.var_id)
+                            && super::implementation(
+                                db,
+                                c.function,
+                                range_module(db),
+                                "SierraRangeIntoIterator",
+                                "into_iter",
+                            ) =>
+                    {
+                        for (slot, arg) in call.inputs.iter().enumerate() {
+                            if arg.var_id == *result {
+                                starts[slot] = Origin::ZeroRange;
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            found = Some(starts);
         }
     }
     found
@@ -184,49 +240,58 @@ fn iterations<'db>(
     None
 }
 
+fn range_module(db: &dyn Database) -> ModuleHelper<'_> {
+    ModuleHelper::core(db).submodule("ops").submodule("range")
+}
+
+struct RangeStep {
+    slot: usize,
+    item: VariableId,
+    count: u128,
+}
+
 /// A valid core IntRange has ordered endpoints. Its successful pop
 /// returns the exact suffix, decreasing (end - start) by one. Count
 /// one final visit even if the empty arm can reach a partial update.
 /// This is a bound on visits only, not a proof of a zero-based index.
-fn range_visits<'db>(
+fn range_steps<'a, 'db>(
     db: &'db dyn Database,
-    body: &Lowered<'db>,
-    back: &StatementCall<'db>,
-    defs: &DefSites,
-) -> Option<u128> {
+    body: &'a Lowered<'db>,
+    back: &'a StatementCall<'db>,
+    defs: &'a DefSites,
+) -> impl Iterator<Item = RangeStep> + 'a
+where
+    'db: 'a,
+{
     let preds = OnceCell::new();
-    body.blocks
-        .iter()
-        .filter_map(|(_, block)| {
-            let BlockEnd::Match { info: MatchInfo::Extern(pop) } = &block.end else { return None };
-            let [cursor] = pop.inputs.as_slice() else { return None };
-            let [empty, hit] = pop.arms.as_slice() else { return None };
-            let [rest, item] = hit.var_ids.as_slice() else { return None };
-            if !empty.var_ids.is_empty() {
-                return None;
-            }
-            let slot = body.parameters.iter().position(|&v| v == cursor.var_id)?;
-            if back.inputs[slot].var_id != *rest
-                || body.variables[*rest].ty != body.variables[cursor.var_id].ty
-                || defs[rest.index()] != Some(DefLocation::BlockEntry(hit.block_id))
-                || preds.get_or_init(|| compute_predecessor_counts(body))[hit.block_id.0] != 1
-            {
-                return None;
-            }
-            let (id, args) = pop.function.get_extern(db)?;
-            let range =
-                ModuleHelper::core(db).submodule("ops").submodule("range").submodule("internal");
-            let ty = body.variables[*item].ty;
-            if id != range.extern_function_id("int_range_pop_front")
-                || args.as_slice() != [GenericArgumentId::Type(ty)]
-                || body.variables[*rest].ty != range.ty("IntRange", args)
-            {
-                return None;
-            }
-            let domain = priv_const_folding_info(db).signed_interval(db, ty)?;
-            domain.hi.abs_diff(domain.lo).checked_add(1)
-        })
-        .min()
+    body.blocks.iter().filter_map(move |(_, block)| {
+        let BlockEnd::Match { info: MatchInfo::Extern(pop) } = &block.end else { return None };
+        let [cursor] = pop.inputs.as_slice() else { return None };
+        let [empty, hit] = pop.arms.as_slice() else { return None };
+        let [rest, item] = hit.var_ids.as_slice() else { return None };
+        if !empty.var_ids.is_empty() {
+            return None;
+        }
+        let slot = body.parameters.iter().position(|&v| v == cursor.var_id)?;
+        if back.inputs[slot].var_id != *rest
+            || body.variables[*rest].ty != body.variables[cursor.var_id].ty
+            || defs[rest.index()] != Some(DefLocation::BlockEntry(hit.block_id))
+            || preds.get_or_init(|| compute_predecessor_counts(body))[hit.block_id.0] != 1
+        {
+            return None;
+        }
+        let (id, args) = pop.function.get_extern(db)?;
+        let range = range_module(db).submodule("internal");
+        let ty = body.variables[*item].ty;
+        if id != range.extern_function_id("int_range_pop_front")
+            || args.as_slice() != [GenericArgumentId::Type(ty)]
+            || body.variables[*rest].ty != range.ty("IntRange", args)
+        {
+            return None;
+        }
+        let domain = priv_const_folding_info(db).signed_interval(db, ty)?;
+        Some(RangeStep { slot, item: *item, count: domain.hi.abs_diff(domain.lo).checked_add(1)? })
+    })
 }
 
 /// Reuse only a closed failure block, since its incoming edge will move
@@ -289,7 +354,7 @@ pub(crate) fn enter<'db>(
 struct Region {
     defs: DefSites,
     uses: UseSites,
-    starts: Vec<bool>,
+    starts: Vec<Origin>,
     origins: OnceCell<UnorderedHashMap<VariableId, BlockId>>,
     count: u128,
 }
@@ -307,13 +372,13 @@ impl Region {
             .iter()
             .zip(&back.inputs)
             .filter_map(|(&index, arg)| iterations(db, body, &defs, index, arg.var_id))
-            .chain(range_visits(db, body, back, &defs))
+            .chain(range_steps(db, body, back, &defs).map(|step| step.count))
             .min()?;
         Some(Self {
             defs,
             origins: OnceCell::new(),
             uses: UseSites::analyze(body),
-            starts: zero_slots(db, f)?,
+            starts: entry_slots(db, f)?,
             count,
         })
     }
@@ -402,7 +467,7 @@ fn plan<'db>(
     };
     let region = analysis.get_or_init(|| Region::analyze(db, f, body, back)).as_ref()?;
     let uses = &region.uses;
-    if !*region.starts.get(slot)? || uses.use_count(param) != 2 {
+    if *region.starts.get(slot)? != Origin::Zero || uses.use_count(param) != 2 {
         return None;
     }
     let mut updates = Vec::new();

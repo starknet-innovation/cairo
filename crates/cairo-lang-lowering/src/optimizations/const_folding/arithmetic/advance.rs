@@ -13,7 +13,7 @@ use cairo_lang_semantic::helper::ModuleHelper;
 use cairo_lang_semantic::items::functions::GenericFunctionId;
 use salsa::Database;
 
-use super::{Target, iterations, priv_const_folding_info, tail, zero_slots};
+use super::{Origin, Target, entry_slots, iterations, priv_const_folding_info, range_steps, tail};
 use crate::analysis::DefLocation;
 use crate::analysis::def_site::DefSiteAnalysis;
 use crate::analysis::dominator::Dominators;
@@ -50,13 +50,19 @@ fn rewrite<'db>(
         .peekable();
     reads.peek()?;
     let back = tail(db, f, body)?;
-    let starts = zero_slots(db, f)?;
+    let starts = entry_slots(db, f)?;
     let defs = DefSiteAnalysis::analyze(body);
     let DefLocation::Statement((tail_block, _)) = defs[back.outputs.first()?.index()]? else {
         return None;
     };
     let uses = UseSites::analyze(body);
     let preds = compute_predecessor_counts(body);
+    // A popped range index starts at zero only for the core range
+    // constructor proved at entry. An arbitrary IntRange can start anywhere.
+    let range_indices = range_steps(db, body, back, &defs)
+        .filter(|s| starts.get(s.slot) == Some(&Origin::ZeroRange))
+        .map(|s| s.item)
+        .collect::<Vec<_>>();
     let mut dom = None;
     let mut cursors = Vec::new();
     for (read, get, args) in reads {
@@ -75,7 +81,11 @@ fn rewrite<'db>(
         };
         let span = unpack.input.var_id;
         let Some(slot) = body.parameters.iter().position(|&p| p == span) else { continue };
-        let Some(counter) = body.parameters.iter().position(|&p| p == at.var_id) else { continue };
+        let counter = body.parameters.iter().position(|&p| p == at.var_id);
+        let advances = counter.is_some_and(|slot| {
+            starts.get(slot) == Some(&Origin::Zero)
+                && iterations(db, body, &defs, at.var_id, back.inputs[slot].var_id).is_some()
+        }) || range_indices.contains(&at.var_id);
         let var = &body.variables[span];
         if unpack.outputs.as_slice() != [array.var_id]
             || back.inputs[slot].var_id != span
@@ -83,8 +93,7 @@ fn rewrite<'db>(
             || var.info.copyable.is_err()
             || var.info.droppable.is_err()
             || var.ty != ModuleHelper::core(db).submodule("array").ty("Span", args.clone())
-            || iterations(db, body, &defs, at.var_id, back.inputs[counter].var_id).is_none()
-            || starts.get(counter) != Some(&true)
+            || !advances
             || !dom
                 .get_or_insert_with(|| Dominators::analyze(body))
                 .dominates(hit.block_id, tail_block)

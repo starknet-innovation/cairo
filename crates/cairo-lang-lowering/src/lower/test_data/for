@@ -1341,7 +1341,7 @@ blk5:
 Statements:
   (v20: @core::array::Array::<(core::integer::i16, core::integer::i16)>) <- struct_destructure(v3)
 End:
-  Match(match core::array::array_get::<(core::integer::i16, core::integer::i16)>(v5, v20, v10) {
+  Match(match core::array::array_snapshot_pop_front::<(core::integer::i16, core::integer::i16)>(v20) {
     Option::Some(v21, v22) => blk6,
     Option::None(v23) => blk7,
   })
@@ -1358,23 +1358,24 @@ Statements:
   (v32: core::felt252) <- core::integer::i64_to_felt252(v31)
   (v33: core::felt252) <- core::felt252_add(v4, v30)
   (v34: core::felt252) <- core::felt252_sub(v33, v32)
-  (v35: core::RangeCheck, v36: core::gas::GasBuiltin, v37: core::panics::PanicResult::<(core::ops::range::internal::IntRange::<core::integer::u32>, core::integer::i64, ())>) <- test::foo::{loop#0}(v21, v24, v9, v3, v34)
+  (v35: core::array::Span::<(core::integer::i16, core::integer::i16)>) <- struct_construct(v21)
+  (v36: core::RangeCheck, v37: core::gas::GasBuiltin, v38: core::panics::PanicResult::<(core::ops::range::internal::IntRange::<core::integer::u32>, core::integer::i64, ())>) <- test::foo::{loop#0}(v5, v24, v9, v35, v34)
 End:
-  Return(v35, v36, v37)
+  Return(v36, v37, v38)
 
 blk7:
 Statements:
-  (v38: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<1637570914057682275393755530660268060279989363>()
-  (v39: core::panics::PanicResult::<(core::ops::range::internal::IntRange::<core::integer::u32>, core::integer::i64, ())>) <- PanicResult::Err(v38)
+  (v39: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<1637570914057682275393755530660268060279989363>()
+  (v40: core::panics::PanicResult::<(core::ops::range::internal::IntRange::<core::integer::u32>, core::integer::i64, ())>) <- PanicResult::Err(v39)
 End:
-  Return(v23, v6, v39)
+  Return(v5, v6, v40)
 
 blk8:
 Statements:
-  (v40: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<375233589013918064796019>()
-  (v41: core::panics::PanicResult::<(core::ops::range::internal::IntRange::<core::integer::u32>, core::integer::i64, ())>) <- PanicResult::Err(v40)
+  (v41: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<375233589013918064796019>()
+  (v42: core::panics::PanicResult::<(core::ops::range::internal::IntRange::<core::integer::u32>, core::integer::i64, ())>) <- PanicResult::Err(v41)
 End:
-  Return(v7, v8, v41)
+  Return(v7, v8, v42)
 
 
 Final lowering of specialized call "test::foo::{loop#0}{NotSpecialized, NotSpecialized, 0, }":
@@ -1409,7 +1410,7 @@ blk3:
 Statements:
   (v15: @core::array::Array::<(core::integer::i16, core::integer::i16)>) <- struct_destructure(v3)
 End:
-  Match(match core::array::array_get::<(core::integer::i16, core::integer::i16)>(v4, v15, v9) {
+  Match(match core::array::array_snapshot_pop_front::<(core::integer::i16, core::integer::i16)>(v15) {
     Option::Some(v16, v17) => blk4,
     Option::None(v18) => blk5,
   })
@@ -1423,23 +1424,24 @@ Statements:
   (v24: core::internal::bounded_int::BoundedInt::<-65535, 65535>) <- core::internal::bounded_int::bounded_int_sub::<core::integer::i16, core::integer::i16, Generated core::internal::bounded_int::SubHelper::<core::integer::i16, core::integer::i16>>(v22, v23)
   (v25: core::integer::i64) <- core::internal::bounded_int::upcast::<core::internal::bounded_int::BoundedInt::<-65535, 65535>, core::integer::i64>(v24)
   (v26: core::felt252) <- core::integer::i64_to_felt252(v25)
-  (v27: core::RangeCheck, v28: core::gas::GasBuiltin, v29: core::panics::PanicResult::<(core::ops::range::internal::IntRange::<core::integer::u32>, core::integer::i64, ())>) <- test::foo::{loop#0}(v16, v19, v8, v3, v26)
+  (v27: core::array::Span::<(core::integer::i16, core::integer::i16)>) <- struct_construct(v16)
+  (v28: core::RangeCheck, v29: core::gas::GasBuiltin, v30: core::panics::PanicResult::<(core::ops::range::internal::IntRange::<core::integer::u32>, core::integer::i64, ())>) <- test::foo::{loop#0}(v4, v19, v8, v27, v26)
 End:
-  Return(v27, v28, v29)
+  Return(v28, v29, v30)
 
 blk5:
 Statements:
-  (v30: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<1637570914057682275393755530660268060279989363>()
-  (v31: core::panics::PanicResult::<(core::ops::range::internal::IntRange::<core::integer::u32>, core::integer::i64, ())>) <- PanicResult::Err(v30)
+  (v31: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<1637570914057682275393755530660268060279989363>()
+  (v32: core::panics::PanicResult::<(core::ops::range::internal::IntRange::<core::integer::u32>, core::integer::i64, ())>) <- PanicResult::Err(v31)
 End:
-  Return(v18, v5, v31)
+  Return(v4, v5, v32)
 
 blk6:
 Statements:
-  (v32: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<375233589013918064796019>()
-  (v33: core::panics::PanicResult::<(core::ops::range::internal::IntRange::<core::integer::u32>, core::integer::i64, ())>) <- PanicResult::Err(v32)
+  (v33: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<375233589013918064796019>()
+  (v34: core::panics::PanicResult::<(core::ops::range::internal::IntRange::<core::integer::u32>, core::integer::i64, ())>) <- PanicResult::Err(v33)
 End:
-  Return(v6, v7, v33)
+  Return(v6, v7, v34)
 
 //! > ==========================================================================
 
@@ -1599,7 +1601,7 @@ blk3:
 Statements:
   (v15: @core::array::Array::<(core::integer::i32, core::integer::i32)>) <- struct_destructure(v3)
 End:
-  Match(match core::array::array_get::<(core::integer::i32, core::integer::i32)>(v5, v15, v10) {
+  Match(match core::array::array_snapshot_pop_front::<(core::integer::i32, core::integer::i32)>(v15) {
     Option::Some(v16, v17) => blk4,
     Option::None(v18) => blk11,
   })
@@ -1611,7 +1613,7 @@ Statements:
   (v21: core::integer::i32, v22: core::integer::i32) <- struct_destructure(v20)
   (v23: core::integer::i64) <- core::internal::bounded_int::upcast::<core::integer::i32, core::integer::i64>(v21)
 End:
-  Match(match core::integer::i64_overflowing_add_impl(v16, v4, v23) {
+  Match(match core::integer::i64_overflowing_add_impl(v5, v4, v23) {
     SignedIntegerResult::InRange(v24, v25) => blk5,
     SignedIntegerResult::Underflow(v26, v27) => blk9,
     SignedIntegerResult::Overflow(v28, v29) => blk10,
@@ -1630,51 +1632,52 @@ End:
 blk6:
 Statements:
   (v37: core::gas::GasBuiltin) <- core::gas::redeposit_gas(v6)
-  (v38: core::RangeCheck, v39: core::gas::GasBuiltin, v40: core::panics::PanicResult::<(core::ops::range::internal::IntRange::<core::integer::u32>, core::integer::i64, ())>) <- test::foo::{loop#0}(v31, v37, v9, v3, v32)
+  (v38: core::array::Span::<(core::integer::i32, core::integer::i32)>) <- struct_construct(v16)
+  (v39: core::RangeCheck, v40: core::gas::GasBuiltin, v41: core::panics::PanicResult::<(core::ops::range::internal::IntRange::<core::integer::u32>, core::integer::i64, ())>) <- test::foo::{loop#0}(v31, v37, v9, v38, v32)
 End:
-  Return(v38, v39, v40)
+  Return(v39, v40, v41)
 
 blk7:
 Statements:
-  (v41: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<35801698773884047341447986944824088227703>()
-  (v42: core::panics::PanicResult::<(core::ops::range::internal::IntRange::<core::integer::u32>, core::integer::i64, ())>) <- PanicResult::Err(v41)
+  (v42: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<35801698773884047341447986944824088227703>()
+  (v43: core::panics::PanicResult::<(core::ops::range::internal::IntRange::<core::integer::u32>, core::integer::i64, ())>) <- PanicResult::Err(v42)
 End:
-  Return(v33, v6, v42)
+  Return(v33, v6, v43)
 
 blk8:
 Statements:
-  (v43: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<139850385835484559927101106393950482295>()
-  (v44: core::panics::PanicResult::<(core::ops::range::internal::IntRange::<core::integer::u32>, core::integer::i64, ())>) <- PanicResult::Err(v43)
+  (v44: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<139850385835484559927101106393950482295>()
+  (v45: core::panics::PanicResult::<(core::ops::range::internal::IntRange::<core::integer::u32>, core::integer::i64, ())>) <- PanicResult::Err(v44)
 End:
-  Return(v35, v6, v44)
+  Return(v35, v6, v45)
 
 blk9:
 Statements:
-  (v45: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<35801698772452681588875905231230325256055>()
-  (v46: core::panics::PanicResult::<(core::ops::range::internal::IntRange::<core::integer::u32>, core::integer::i64, ())>) <- PanicResult::Err(v45)
+  (v46: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<35801698772452681588875905231230325256055>()
+  (v47: core::panics::PanicResult::<(core::ops::range::internal::IntRange::<core::integer::u32>, core::integer::i64, ())>) <- PanicResult::Err(v46)
 End:
-  Return(v26, v6, v46)
+  Return(v26, v6, v47)
 
 blk10:
 Statements:
-  (v47: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<139850385829893287456116412200224845687>()
-  (v48: core::panics::PanicResult::<(core::ops::range::internal::IntRange::<core::integer::u32>, core::integer::i64, ())>) <- PanicResult::Err(v47)
+  (v48: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<139850385829893287456116412200224845687>()
+  (v49: core::panics::PanicResult::<(core::ops::range::internal::IntRange::<core::integer::u32>, core::integer::i64, ())>) <- PanicResult::Err(v48)
 End:
-  Return(v28, v6, v48)
+  Return(v28, v6, v49)
 
 blk11:
 Statements:
-  (v49: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<1637570914057682275393755530660268060279989363>()
-  (v50: core::panics::PanicResult::<(core::ops::range::internal::IntRange::<core::integer::u32>, core::integer::i64, ())>) <- PanicResult::Err(v49)
+  (v50: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<1637570914057682275393755530660268060279989363>()
+  (v51: core::panics::PanicResult::<(core::ops::range::internal::IntRange::<core::integer::u32>, core::integer::i64, ())>) <- PanicResult::Err(v50)
 End:
-  Return(v18, v6, v50)
+  Return(v5, v6, v51)
 
 blk12:
 Statements:
-  (v51: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<375233589013918064796019>()
-  (v52: core::panics::PanicResult::<(core::ops::range::internal::IntRange::<core::integer::u32>, core::integer::i64, ())>) <- PanicResult::Err(v51)
+  (v52: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<375233589013918064796019>()
+  (v53: core::panics::PanicResult::<(core::ops::range::internal::IntRange::<core::integer::u32>, core::integer::i64, ())>) <- PanicResult::Err(v52)
 End:
-  Return(v7, v8, v52)
+  Return(v7, v8, v53)
 
 
 Final lowering of specialized call "test::foo::{loop#0}{NotSpecialized, NotSpecialized, 0, }":
@@ -1709,7 +1712,7 @@ blk3:
 Statements:
   (v15: @core::array::Array::<(core::integer::i32, core::integer::i32)>) <- struct_destructure(v3)
 End:
-  Match(match core::array::array_get::<(core::integer::i32, core::integer::i32)>(v4, v15, v9) {
+  Match(match core::array::array_snapshot_pop_front::<(core::integer::i32, core::integer::i32)>(v15) {
     Option::Some(v16, v17) => blk4,
     Option::None(v18) => blk5,
   })
@@ -1722,20 +1725,21 @@ Statements:
   (v22: core::integer::i32, v23: core::integer::i32) <- struct_destructure(v21)
   (v24: core::internal::bounded_int::BoundedInt::<-4294967295, 4294967295>) <- core::internal::bounded_int::bounded_int_sub::<core::integer::i32, core::integer::i32, Generated core::internal::bounded_int::SubHelper::<core::integer::i32, core::integer::i32>>(v22, v23)
   (v25: core::integer::i64) <- core::internal::bounded_int::upcast::<core::internal::bounded_int::BoundedInt::<-4294967295, 4294967295>, core::integer::i64>(v24)
-  (v26: core::RangeCheck, v27: core::gas::GasBuiltin, v28: core::panics::PanicResult::<(core::ops::range::internal::IntRange::<core::integer::u32>, core::integer::i64, ())>) <- test::foo::{loop#0}(v16, v19, v8, v3, v25)
+  (v26: core::array::Span::<(core::integer::i32, core::integer::i32)>) <- struct_construct(v16)
+  (v27: core::RangeCheck, v28: core::gas::GasBuiltin, v29: core::panics::PanicResult::<(core::ops::range::internal::IntRange::<core::integer::u32>, core::integer::i64, ())>) <- test::foo::{loop#0}(v4, v19, v8, v26, v25)
 End:
-  Return(v26, v27, v28)
+  Return(v27, v28, v29)
 
 blk5:
 Statements:
-  (v29: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<1637570914057682275393755530660268060279989363>()
-  (v30: core::panics::PanicResult::<(core::ops::range::internal::IntRange::<core::integer::u32>, core::integer::i64, ())>) <- PanicResult::Err(v29)
+  (v30: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<1637570914057682275393755530660268060279989363>()
+  (v31: core::panics::PanicResult::<(core::ops::range::internal::IntRange::<core::integer::u32>, core::integer::i64, ())>) <- PanicResult::Err(v30)
 End:
-  Return(v18, v5, v30)
+  Return(v4, v5, v31)
 
 blk6:
 Statements:
-  (v31: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<375233589013918064796019>()
-  (v32: core::panics::PanicResult::<(core::ops::range::internal::IntRange::<core::integer::u32>, core::integer::i64, ())>) <- PanicResult::Err(v31)
+  (v32: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<375233589013918064796019>()
+  (v33: core::panics::PanicResult::<(core::ops::range::internal::IntRange::<core::integer::u32>, core::integer::i64, ())>) <- PanicResult::Err(v32)
 End:
-  Return(v6, v7, v32)
+  Return(v6, v7, v33)

@@ -3,8 +3,15 @@
 //! has the very same continuation with the same SSA arguments.
 use std::cell::OnceCell;
 
+use cairo_lang_defs::ids::{ModuleItemId, NamedLanguageElementId};
+use cairo_lang_filesystem::ids::SmolStrId;
 use cairo_lang_semantic::corelib::{self, CorelibSemantic, bounded_int_ty};
-use cairo_lang_semantic::items::functions::GenericFunctionWithBodyId;
+use cairo_lang_semantic::helper::ModuleHelper;
+use cairo_lang_semantic::items::functions::{
+    GenericFunctionId, GenericFunctionWithBodyId, ImplGenericFunctionId,
+};
+use cairo_lang_semantic::items::imp::ImplLongId;
+use cairo_lang_semantic::items::module::ModuleSemantic;
 use cairo_lang_semantic::{GenericArgumentId, MatchArmSelector};
 use cairo_lang_utils::unordered_hash_map::UnorderedHashMap;
 use num_bigint::BigInt;
@@ -17,7 +24,7 @@ use crate::analysis::def_site::{DefSiteAnalysis, DefSites};
 use crate::analysis::forward::compute_predecessor_counts;
 use crate::analysis::use_sites::UseSites;
 use crate::db::LoweringGroup;
-use crate::ids::SemanticFunctionIdEx;
+use crate::ids::{FunctionId, FunctionLongId, SemanticFunctionIdEx};
 use crate::optimizations::validate::validate;
 use crate::reorganize_blocks::reorganize_blocks;
 use crate::{
@@ -34,6 +41,32 @@ mod wide;
 pub(super) use wide::split as word_split;
 #[path = "word_regions.rs"]
 pub(crate) mod words;
+
+/// Require the canonical core implementation and the resolved trait method.
+fn implementation<'db>(
+    db: &'db dyn Database,
+    f: FunctionId<'db>,
+    module: ModuleHelper<'db>,
+    name: &str,
+    method: &str,
+) -> bool {
+    let FunctionLongId::Semantic(id) = f.long(db) else { return false };
+    let concrete = id.get_concrete(db);
+    let GenericFunctionId::Impl(ImplGenericFunctionId { impl_id, function }) =
+        concrete.generic_function
+    else {
+        return false;
+    };
+    let ImplLongId::Concrete(imp) = impl_id.long(db) else { return false };
+    let Ok(Some(ModuleItemId::Impl(expected))) =
+        db.module_item_by_name(module.id, SmolStrId::from(db, name))
+    else {
+        return false;
+    };
+    imp.impl_def_id(db) == expected
+        && function.name(db) == SmolStrId::from(db, method)
+        && concrete.generic_args.is_empty()
+}
 
 /// The same core panic may be inlined at several distinct source
 /// locations. Match the complete closed handler modulo its two fresh
