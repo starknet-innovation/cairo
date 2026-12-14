@@ -151,15 +151,6 @@ impl<'db> Emitter<'db, '_> {
         Some([small, large])
     }
 
-    fn extend(&mut self, term: Term<'db>, ty: TypeId<'db>) -> VarUsage<'db> {
-        let db = self.db;
-        let args = [self.ty(term.value), ty].map(GenericArgumentId::Type).to_vec();
-        let upcast = db.core_info().upcast_fn.concretize(db, args).lowered(db);
-        let result = self.fresh(ty);
-        self.call(upcast, vec![term.value], vec![result.var_id]);
-        result
-    }
-
     /// A canonical felt split distinguishes values below 2^128.
     /// Keep emitting from the small branch and return the error edge.
     fn split(&mut self, term: Term<'db>) -> (VarUsage<'db>, BlockId) {
