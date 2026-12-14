@@ -305,6 +305,33 @@ impl FilesGroupInput {
         )
     }
 
+    /// Treat a new user document as editable from its very first revision.
+    /// Otherwise its first edit also invalidates medium-durability queries
+    /// on unrelated libraries. This hint never disables a content update.
+    fn open_snapshot(self, db: &mut dyn Database, snapshot: OverrideMap) {
+        let core = self.crate_configs(db).as_ref().and_then(|configs| {
+            let key = CrateInput::Real { name: CORELIB_CRATE_NAME.into(), discriminator: None };
+            let DirectoryInput::Real(root) = &configs.get(&key)?.root else { return None };
+            Some(root)
+        });
+        let initial: OverrideSlots = snapshot
+            .into_iter()
+            .map(|(file, text)| {
+                let stability = match &file {
+                    FileInput::OnDisk(path) if core.is_some_and(|root| path.starts_with(root)) => {
+                        salsa::Durability::MEDIUM
+                    }
+                    _ => salsa::Durability::LOW,
+                };
+                (file, FileOverride::builder(text).durability(stability).new(db))
+            })
+            .collect();
+        self.set_base_slots(db)
+            .with_durability(salsa::Durability::MEDIUM)
+            .to(Some(initial.clone()));
+        self.set_override_slots(db).with_durability(salsa::Durability::LOW).to(Some(initial));
+    }
+
     /// Replace a client-managed snapshot of source buffers. The caller must
     /// supply the complete set of overrides each time, including any unsaved
     /// edits. Files outside the set continue to come from disk.
@@ -404,7 +431,8 @@ impl FilesGroupInput {
         }
     }
 
-    /// Bulk durability applies both to membership and each supplied buffer.
+    /// A complete snapshot preserves the inputs of continuing files. Setting
+    /// explicit durability replaces both membership and each supplied buffer.
     /// A client managing dependency snapshots can use MEDIUM and must explicitly
     /// update changed files. Individual edits demote only that file to LOW.
     pub fn set_file_overrides(
@@ -431,6 +459,19 @@ impl Setter for BulkOverrides<'_> {
 
     fn to(self, value: Self::FieldTy) -> Self::FieldTy {
         let previous = self.input.file_overrides(self.db).clone();
+        if self.durability.is_none()
+            && let Some(snapshot) = value
+        {
+            // A continuing file can keep its slot even across reordering.
+            // Explicit durability requests below must republish every slot,
+            // including those whose content has not changed.
+            if previous.as_ref().is_none_or(|map| map.is_empty()) && !snapshot.is_empty() {
+                self.input.open_snapshot(self.db, snapshot);
+            } else {
+                self.input.refresh_file_overrides(self.db, snapshot);
+            }
+            return previous;
+        }
         let next =
             value.map(|map| slots(self.db, map, self.durability.unwrap_or(salsa::Durability::LOW)));
 

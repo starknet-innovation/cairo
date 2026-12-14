@@ -336,3 +336,67 @@ fn managed_index_tracks_the_authoritative_view_across_all_writers() {
         }
     }
 }
+
+#[test]
+fn default_bulk_updates_keep_identity_and_return_the_original_order() {
+    use salsa::{Durability, Setter};
+
+    use super::{OverrideMap, files_group_input};
+    use crate::ids::FileInput;
+
+    let mut db = FilesDatabaseForTesting::default();
+    let group = files_group_input(&db);
+    let a = FileInput::OnDisk("a.cairo".into());
+    let b = FileInput::OnDisk("b.cairo".into());
+    let one: OverrideMap = [(a.clone(), "a".into()), (b.clone(), "b".into())].into_iter().collect();
+    let two: OverrideMap = [(b.clone(), "b".into()), (a.clone(), "c".into())].into_iter().collect();
+    let set = |db: &mut FilesDatabaseForTesting, values: &OverrideMap| {
+        group.set_file_overrides(db).to(Some(values.clone()))
+    };
+    assert!(set(&mut db, &one).unwrap().is_empty());
+    let slots = group.override_slots(&db).clone().unwrap();
+    assert!(set(&mut db, &two).unwrap().iter().eq(one.iter()));
+    assert!(group.file_overrides(&db).as_ref().unwrap().iter().eq(two.iter()));
+    for key in [&a, &b] {
+        assert!(group.override_slots(&db).as_ref().unwrap()[key] == slots[key]);
+    }
+    assert!(set(&mut db, &two).unwrap().iter().eq(two.iter()));
+    let old = group
+        .set_file_overrides(&mut db)
+        .with_durability(Durability::MEDIUM)
+        .to(Some(one.clone()))
+        .unwrap();
+    assert!(old.iter().eq(two.iter()));
+    for key in [&a, &b] {
+        assert!(group.override_slots(&db).as_ref().unwrap()[key] != slots[key]);
+        assert!(slots[key].text(&db).is_empty());
+    }
+    assert!(group.set_file_overrides(&mut db).to(None).unwrap().iter().eq(one.iter()));
+    assert!(group.file_overrides(&db).is_none());
+    assert!(set(&mut db, &two).is_none());
+    assert!(group.file_overrides(&db).as_ref().unwrap().iter().eq(two.iter()));
+}
+
+#[test]
+fn both_user_and_core_sources_remain_editable() {
+    use salsa::Setter;
+
+    use super::{OverrideMap, files_group_input, init_dev_corelib};
+    use crate::ids::FileInput;
+
+    let mut db = FilesDatabaseForTesting::default();
+    init_dev_corelib(&mut db, "lib/core".into());
+    let group = files_group_input(&db);
+    let core = FileInput::OnDisk("lib/core/lib.cairo".into());
+    let local = FileInput::OnDisk("lib/core_app/lib.cairo".into());
+    let mut snapshot: OverrideMap =
+        [(core.clone(), "core".into()), (local.clone(), "app".into())].into_iter().collect();
+    for (key, text) in [(&local, "app"), (&local, "changed"), (&core, "new"), (&local, "undo")] {
+        snapshot.insert(key.clone(), text.into());
+        group.set_file_overrides(&mut db).to(Some(snapshot.clone()));
+        for (name, want) in snapshot.iter() {
+            let id = name.clone().into_file_long_id(&db).intern(&db);
+            assert_eq!(db.file_content(id), Some(want.as_ref()));
+        }
+    }
+}
