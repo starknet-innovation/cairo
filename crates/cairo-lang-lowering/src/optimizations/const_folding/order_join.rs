@@ -38,22 +38,7 @@ pub(super) struct Query<'a, 'db> {
 }
 
 impl Query<'_, '_> {
-    pub(super) fn arm(
-        &mut self,
-        at: BlockId,
-        x: VariableId,
-        y: VariableId,
-        eq: bool,
-    ) -> Option<usize> {
-        let xy = self.prove(at, x, y, 0);
-        if xy == Some(Relation::Strict) {
-            return Some(usize::from(!eq));
-        }
-        let yx = self.prove(at, y, x, 0)?;
-        if !eq || yx == Relation::Strict { Some(0) } else { xy.map(|_| 1) }
-    }
-
-    fn prove(
+    pub(super) fn prove(
         &mut self,
         at: BlockId,
         x: VariableId,

@@ -77,22 +77,18 @@ impl Orders {
         }
         result
     }
+}
 
-    fn arm(
-        &mut self,
-        dom: &Dominators,
-        at: BlockId,
-        x: VariableId,
-        y: VariableId,
-        eq: bool,
-    ) -> Option<usize> {
-        let xy = self.prove(dom, at, x, y);
-        if xy == Some(Relation::Strict) {
-            return Some(usize::from(!eq));
-        }
-        let yx = self.prove(dom, at, y, x)?;
-        if !eq || yx == Relation::Strict { Some(0) } else { xy.map(|_| 1) }
+/// Keep the two directions independent. A weak order established
+/// along all incoming paths can meet its converse in a later block.
+fn select(eq: bool, xy: Option<Relation>, yx: Option<Relation>) -> Option<usize> {
+    if xy == Some(Relation::Strict) {
+        return Some(usize::from(!eq));
     }
+    if !eq || yx == Some(Relation::Strict) {
+        return yx.map(|_| 0);
+    }
+    xy.and(yx).map(|_| 1)
 }
 
 pub(crate) fn fold<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>) {
@@ -143,12 +139,22 @@ pub(crate) fn fold<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>) {
         {
             let (dom, uses) = analysis
                 .get_or_insert_with(|| (Dominators::analyze(lowered), UseSites::analyze(lowered)));
-            let selected = facts.arm(dom, id, x, y, eq).or_else(|| {
+            let xy = facts.prove(dom, id, x, y);
+            let yx = if xy == Some(Strict) { None } else { facts.prove(dom, id, y, x) };
+            let selected = select(eq, xy, yx).or_else(|| {
                 if !merge || facts.edges.is_empty() {
                     return None;
                 }
                 let joins = joins.get_or_insert_with(|| join::Joins::new(lowered, preds));
-                join::Query { lowered, orders: &mut facts, dom, joins }.arm(id, x, y, eq)
+                let mut query = join::Query { lowered, orders: &mut facts, dom, joins };
+                // If x <= y was too weak for a difference, a strict
+                // joined proof may still discharge the negative arm.
+                let forward = query.prove(id, x, y, 0).or(xy);
+                if let Some(arm) = select(eq, forward, yx) {
+                    return Some(arm);
+                }
+                let reverse = query.prove(id, y, x, 0).or(yx);
+                select(eq, forward, reverse)
             });
             if let Some(i) = selected {
                 let arm = &info.arms[i];
