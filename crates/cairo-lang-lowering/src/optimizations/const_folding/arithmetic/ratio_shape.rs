@@ -12,6 +12,7 @@ use cairo_lang_semantic::{GenericArgumentId, MatchArmSelector, TypeId, TypeLongI
 use cairo_lang_utils::Intern;
 use salsa::Database;
 
+use super::Rounding;
 use crate::db::LoweringGroup;
 use crate::ids::{FunctionId, FunctionLongId, SemanticFunctionIdEx};
 use crate::reorganize_blocks::reorganize_blocks;
@@ -19,7 +20,7 @@ use crate::{
     BlockEnd, BlockId, Lowered, LoweringStage, MatchInfo, Statement, StatementCall, VariableId,
 };
 
-fn core_method<'db>(
+pub(super) fn core_method<'db>(
     db: &'db dyn Database,
     f: FunctionId<'db>,
     imp: &str,
@@ -105,7 +106,7 @@ pub(super) fn widen<'db>(
     (call.function == cast && ret.len() == 1 && result(call, &[*x])? == ret[0].var_id).then_some(())
 }
 
-fn result(call: &StatementCall<'_>, args: &[VariableId]) -> Option<VariableId> {
+pub(super) fn result(call: &StatementCall<'_>, args: &[VariableId]) -> Option<VariableId> {
     let [id] = call.outputs.as_slice() else { return None };
     (!call.with_coupon
         && !call.is_specialization_base_call
@@ -198,7 +199,9 @@ fn ceiling<'db>(db: &'db dyn Database, f: FunctionId<'db>) -> Option<()> {
 
 /// Recognize WideMulU128, unsigned extension of the divisor, direct
 /// division or its checked ceiling variant, then TryInto<u128>.
-pub(super) fn rounding<'db>(db: &'db dyn Database, f: FunctionId<'db>) -> Option<bool> {
+/// Return the checked floor operation when present. A valid ceiling
+/// plan has no direct floor divisor check at its caller.
+pub(super) fn rounding<'db>(db: &'db dyn Database, f: FunctionId<'db>) -> Option<Rounding<'db>> {
     let body = body(db, f)?;
     let [x, y, d] = body.parameters.as_slice() else { return None };
     let root = BlockId::root();
@@ -210,11 +213,11 @@ pub(super) fn rounding<'db>(db: &'db dyn Database, f: FunctionId<'db>) -> Option
     core_method(db, product.function, "WideMulU128", "wide_mul")?;
     core_method(db, extend.function, "U128IntoU256", "into")?;
     let args = [result(product, &[*x, *y])?, result(extend, &[*d])?];
-    let round_up = if core_method(db, div.function, "DivImpl", "div").is_some() {
-        false
+    let rounding = if core_method(db, div.function, "DivImpl", "div").is_some() {
+        Rounding::Floor(div.function)
     } else {
         ceiling(db, div.function)?;
-        true
+        Rounding::Ceiling
     };
     let (next, _, q) = projection(db, &body, root, result(div, &args)?, db.core_info().u256)?;
     let [_, Statement::Call(cast), tail @ ..] = body.blocks[next].statements.as_slice() else {
@@ -222,7 +225,7 @@ pub(super) fn rounding<'db>(db: &'db dyn Database, f: FunctionId<'db>) -> Option
     };
     core_method(db, cast.function, "U256TryIntoU128", "try_into")?;
     returns(db, &body, next, tail, result(cast, &[q])?)?;
-    Some(round_up)
+    Some(rounding)
 }
 
 /// Exact failure packet of the installed DivImpl. The caller has
@@ -232,12 +235,8 @@ pub(super) fn zero_message<'db>(
     db: &'db dyn Database,
     f: FunctionId<'db>,
 ) -> Option<cairo_lang_semantic::items::constant::ConstValueId<'db>> {
-    let helper = body(db, f)?;
-    let [_, _, Statement::Call(div)] = helper.blocks[BlockId::root()].statements.as_slice() else {
-        return None;
-    };
-    core_method(db, div.function, "DivImpl", "div")?;
-    let division = body(db, div.function)?;
+    core_method(db, f, "DivImpl", "div")?;
+    let division = body(db, f)?;
     let [_, denominator] = division.parameters.as_slice() else { return None };
     let [Statement::Call(convert), Statement::Const(code), Statement::Call(expect)] =
         division.blocks[BlockId::root()].statements.as_slice()

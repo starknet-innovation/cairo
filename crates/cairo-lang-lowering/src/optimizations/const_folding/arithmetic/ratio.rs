@@ -24,6 +24,8 @@ use crate::{
     VarUsage, Variable, VariableId,
 };
 
+#[path = "ratio_inline.rs"]
+mod inline;
 #[path = "ratio_runtime.rs"]
 mod runtime;
 #[path = "ratio_shape.rs"]
@@ -37,6 +39,17 @@ enum Factor<'db> {
     Constant(u64),
 }
 
+#[derive(Clone, Copy)]
+enum Rounding<'db> {
+    Floor(FunctionId<'db>),
+    Ceiling,
+}
+
+enum Denominator<'db> {
+    Literal(u64),
+    Runtime(VarUsage<'db>),
+}
+
 enum Divisor<'db> {
     Fixed(u64),
     Runtime(runtime::Input<'db>),
@@ -48,6 +61,7 @@ struct Plan<'db> {
     amount: VarUsage<'db>,
     factor: Factor<'db>,
     divisor: Divisor<'db>,
+    private: Option<[VariableId; 2]>,
     rounded: bool,
     next: BlockId,
     output: VariableId,
@@ -57,13 +71,18 @@ fn candidate<'a, 'db>(
     lowered: &'a Lowered<'db>,
     b: BlockId,
     limb: TypeId<'db>,
+    word: TypeId<'db>,
 ) -> Option<&'a StatementCall<'db>> {
     let Statement::Call(call) = lowered.blocks[b].statements.last()? else { return None };
-    (call.inputs.len() == 3
-        && call.outputs.len() == 1
+    let expected = match call.inputs.len() {
+        3 => limb,
+        2 if lowered.blocks[b].statements.len() >= 3 => word,
+        _ => return None,
+    };
+    (call.outputs.len() == 1
         && !call.with_coupon
         && !call.is_specialization_base_call
-        && call.inputs.iter().all(|v| lowered.variables[v.var_id].ty == limb))
+        && call.inputs.iter().all(|v| lowered.variables[v.var_id].ty == expected))
     .then_some(call)
 }
 
@@ -111,38 +130,49 @@ impl<'db> Context<'db, '_> {
     fn plan(&self, b: BlockId) -> Option<Plan<'db>> {
         let db = self.db;
         let limb = db.core_info().u128;
-        let call = candidate(self.lowered, b, limb)?;
+        let word = db.core_info().u256;
+        let call = candidate(self.lowered, b, limb, word)?;
         let option = corelib::core_option_ty(db, limb);
-        let (next, tuple, output) =
-            shape::projection(db, self.lowered, b, call.outputs[0], option)?;
+        let projected = if call.inputs.len() == 2 { word } else { option };
+        let (next, tuple, value) =
+            shape::projection(db, self.lowered, b, call.outputs[0], projected)?;
         if self.preds[next.0] != 1
             || self.uses.use_count(tuple) != 1
             || self.uses.use_count(call.outputs[0]) != 1
         {
             return None;
         }
-        let x = call.inputs[0];
-        let y = call.inputs[1];
+        let ([x, y, d], private, output) = match *call.inputs.as_slice() {
+            [x, y, d] => ([x, y, d], None, value),
+            [p, r] => {
+                let (inputs, result) = self.inline(b, call, next, value)?;
+                (inputs, Some([p.var_id, r.var_id]), result)
+            }
+            _ => return None,
+        };
         let (amount, factor) =
             if let Some(c) = self.factor(y.var_id) { (x, c) } else { (y, self.factor(x.var_id)?) };
         if matches!(factor, Factor::Constant(0 | 1)) || self.constant(amount.var_id).is_some() {
             return None;
         }
-        let rounded = shape::rounding(db, call.function)?;
-        let d = call.inputs[2];
-        let divisor = match self.factor(d.var_id) {
+        let rounding = if private.is_some() {
+            Rounding::Floor(call.function)
+        } else {
+            shape::rounding(db, call.function)?
+        };
+        let divisor = match self.denominator(d)? {
             // Both constant divisors D and D*2^64 must fit KnownSmallRhs.
-            Some(Factor::Constant(n)) if (2..(1 << 58)).contains(&n) => Divisor::Fixed(n),
-            Some(Factor::Constant(_)) => return None,
+            Denominator::Literal(n) if (2..(1 << 58)).contains(&n) => Divisor::Fixed(n),
+            Denominator::Literal(_) => return None,
             // Ceiling by zero can underflow before division. Never skip
             // this check or replace it with a zero-divisor panic.
-            _ if rounded
-                || matches!(self.definition(d.var_id), Some(Statement::Const(_)))
-                || self.factor(amount.var_id).is_some() =>
-            {
-                return None;
+            Denominator::Runtime(d) => {
+                let Rounding::Floor(division) = rounding else { return None };
+                if self.factor(amount.var_id).is_some() {
+                    return None;
+                }
+                Divisor::Runtime(self.runtime(b, division, d)?)
             }
-            _ => Divisor::Runtime(self.runtime(b, call.function, d)?),
         };
         Some(Plan {
             block: b,
@@ -150,7 +180,8 @@ impl<'db> Context<'db, '_> {
             amount,
             factor,
             divisor,
-            rounded,
+            private,
+            rounded: matches!(rounding, Rounding::Ceiling),
             next,
             output,
         })
@@ -347,7 +378,16 @@ impl<'db> Emitter<'db, '_> {
     fn emit(&mut self, plan: Plan<'db>) -> Option<()> {
         let db = self.db;
         self.lowered.blocks[plan.block].statements.pop();
-        self.lowered.blocks[plan.next].statements.remove(0);
+        if let Some(ids) = plan.private {
+            // Keep all argument preparation and intervening effects in
+            // order. Only the two private definitions are consumed here.
+            self.lowered.blocks[plan.block]
+                .statements
+                .retain(|statement| !matches!(statement.outputs(), [out] if ids.contains(out)));
+            self.lowered.blocks[plan.next].statements.drain(..2);
+        } else {
+            self.lowered.blocks[plan.next].statements.remove(0);
+        }
         let x = Term { value: plan.amount, lo: 0.into(), hi: u128::MAX.into() };
         let y = match plan.factor {
             Factor::Constant(n) => self.constant(n.into(), false),
@@ -413,8 +453,8 @@ pub(crate) fn fold<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>) {
     {
         return;
     }
-    let ty = db.core_info().u128;
-    if !lowered.blocks.iter().any(|(b, _)| candidate(lowered, b, ty).is_some()) {
+    let core = db.core_info();
+    if !lowered.blocks.iter().any(|(b, _)| candidate(lowered, b, core.u128, core.u256).is_some()) {
         return;
     }
     let ctx = Context {

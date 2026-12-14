@@ -27,7 +27,7 @@ impl<'db> Context<'db, '_> {
     pub(super) fn runtime(
         &self,
         b: BlockId,
-        helper: FunctionId<'db>,
+        division: FunctionId<'db>,
         denominator: VarUsage<'db>,
     ) -> Option<Input<'db>> {
         let db = self.db;
@@ -43,7 +43,7 @@ impl<'db> Context<'db, '_> {
         if self.preds[err.block_id.0] != 1 || err.block_id.0 <= b.0 {
             return None;
         }
-        let code = shape::zero_message(db, helper)?;
+        let code = shape::zero_message(db, division)?;
         let panic = GenericFunctionId::Free(priv_const_folding_info(db).panic_with_const_felt252)
             .concretize(db, vec![GenericArgumentId::Constant(code)])
             .lowered(db);
