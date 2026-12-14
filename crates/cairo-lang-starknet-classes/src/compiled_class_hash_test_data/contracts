@@ -135,10 +135,10 @@ test_compiled_class_hash
 token_bridge__token_bridge
 
 //! > compiled_class_hash
-2f4c49b06d8f266fb5a8498531540c178ef0b9b6e771c6c2efa57b94860aa12
+6737b0974c5ff2f3c3ebe4fedd52c4ac20320c959aa2905625e76a60fc272a0
 
 //! > legacy_compiled_class_hash
-29b596aaad62a3550232469803bc69f41171acb59f6473bd8fd1728ad55743e
+649c0a4dcad3e4b6bc2c94ef9c4ceecdb7dfb2ac3f295d332547ef61c343b42
 
 //! > ==========================================================================
 
