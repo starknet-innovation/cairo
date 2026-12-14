@@ -1,6 +1,8 @@
 //! Remove residual checks after constant folding has forwarded a local array
 //! element. Exact lengths travel only along single-definition SSA values.
 //! A pop may disappear only if the residual array also becomes unused.
+mod splits;
+
 use num_traits::ToPrimitive;
 use salsa::Database;
 
@@ -28,14 +30,21 @@ pub(crate) fn fold<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>) -> bo
             || op == lib.array_snapshot_pop_back
             || op == lib.array_pop_front
     };
-    if !lowered.blocks.iter().any(|(_, block)| {
-        let BlockEnd::Match { info: MatchInfo::Extern(info) } = &block.end else { return false };
-        info.function
-            .get_extern(db)
-            .is_some_and(|(op, _)| op == lib.array_get || op == lib.array_slice || pop(op))
-    }) {
+    let mut reads = false;
+    let mut slices = false;
+    for (_, block) in lowered.blocks.iter() {
+        let BlockEnd::Match { info: MatchInfo::Extern(info) } = &block.end else { continue };
+        let Some((op, _)) = info.function.get_extern(db) else { continue };
+        if op == lib.array_slice {
+            slices = true;
+            break;
+        }
+        reads |= op == lib.array_get || pop(op);
+    }
+    if !reads && !slices {
         return false;
     }
+    let changed = slices && splits::fold(db, lowered);
     let mut facts = vec![Fact::Unknown; lowered.variables.len()];
     let mut preds = None;
     let mut candidates = Vec::new();
@@ -125,7 +134,7 @@ pub(crate) fn fold<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>) -> bo
         candidates.push((id, input.var_id, arm));
     }
     if candidates.is_empty() {
-        return false;
+        return changed;
     }
     // A removed read can be the last remaining use of an earlier pop.
     // Count all other references, including joins and returned slices.
@@ -141,7 +150,7 @@ pub(crate) fn fold<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>) -> bo
         }
     }
     if edits.is_empty() {
-        return false;
+        return changed;
     }
     for (id, target) in edits {
         lowered.blocks[id].end = BlockEnd::Goto(target, Default::default());

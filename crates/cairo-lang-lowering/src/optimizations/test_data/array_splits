@@ -1,0 +1,992 @@
+//! > Proven prefix eliminates only the unused suffix.
+
+//! > test_runner_name
+test_array_reads
+
+//! > cairo_code
+use core::num::traits::CheckedSub;
+
+#[target_function]
+pub fn head(input: Span<u256>, count: u32) -> Option<Span<u256>> {
+    let head = input.slice(0, count);
+    let width = input.len().checked_sub(count)?;
+    let _ = input.slice(count, width);
+    Some(head)
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::array::Span::<core::integer::u256>, v1: core::integer::u32
+blk0 (root):
+Statements:
+  (v2: core::integer::u32) <- 0
+  (v3: @core::array::Array::<core::integer::u256>) <- struct_destructure(v0)
+End:
+  Match(match core::array::array_slice::<core::integer::u256>(v3, v2, v1) {
+    Option::Some(v4) => blk1,
+    Option::None => blk6,
+  })
+
+blk1:
+Statements:
+  (v5: core::array::Span::<core::integer::u256>) <- struct_construct(v4)
+  (v6: (core::array::Span::<core::integer::u256>,)) <- struct_construct(v5)
+  (v7: core::integer::u32) <- core::array::SpanImpl::<core::integer::u256>::len(v0)
+  (v8: core::option::Option::<core::integer::u32>) <- core::integer::U32CheckedSub::checked_sub(v7, v1)
+End:
+  Match(match_enum(v8) {
+    Option::Some(v9) => blk2,
+    Option::None(v10) => blk5,
+  })
+
+blk2:
+Statements:
+  (v11: core::panics::PanicResult::<(core::array::Span::<core::integer::u256>,)>) <- core::array::SpanImpl::<core::integer::u256>::slice(v0, v1, v9)
+End:
+  Match(match_enum(v11) {
+    PanicResult::Ok(v12) => blk3,
+    PanicResult::Err(v13) => blk4,
+  })
+
+blk3:
+Statements:
+  (v14: core::array::Span::<core::integer::u256>) <- struct_destructure(v6)
+  (v15: core::option::Option::<core::array::Span::<core::integer::u256>>) <- Option::Some(v14)
+  (v16: (core::option::Option::<core::array::Span::<core::integer::u256>>,)) <- struct_construct(v15)
+  (v17: core::panics::PanicResult::<(core::option::Option::<core::array::Span::<core::integer::u256>>,)>) <- PanicResult::Ok(v16)
+End:
+  Return(v17)
+
+blk4:
+Statements:
+  (v18: core::panics::PanicResult::<(core::option::Option::<core::array::Span::<core::integer::u256>>,)>) <- PanicResult::Err(v13)
+End:
+  Return(v18)
+
+blk5:
+Statements:
+  (v19: core::option::Option::<core::array::Span::<core::integer::u256>>) <- Option::None(v10)
+  (v20: (core::option::Option::<core::array::Span::<core::integer::u256>>,)) <- struct_construct(v19)
+  (v21: core::panics::PanicResult::<(core::option::Option::<core::array::Span::<core::integer::u256>>,)>) <- PanicResult::Ok(v20)
+End:
+  Return(v21)
+
+blk6:
+Statements:
+  (v22: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<1637570914057682275393755530660268060279989363>()
+  (v23: core::panics::PanicResult::<(core::option::Option::<core::array::Span::<core::integer::u256>>,)>) <- PanicResult::Err(v22)
+End:
+  Return(v23)
+
+//! > after
+Parameters: v0: core::array::Span::<core::integer::u256>, v1: core::integer::u32
+blk0 (root):
+Statements:
+  (v2: core::integer::u32) <- 0
+  (v3: @core::array::Array::<core::integer::u256>) <- struct_destructure(v0)
+End:
+  Match(match core::array::array_slice::<core::integer::u256>(v3, v2, v1) {
+    Option::Some(v4) => blk1,
+    Option::None => blk6,
+  })
+
+blk1:
+Statements:
+  (v5: core::integer::u32) <- core::array::SpanImpl::<core::integer::u256>::len(v0)
+  (v6: core::option::Option::<core::integer::u32>) <- core::integer::U32CheckedSub::checked_sub(v5, v1)
+End:
+  Match(match_enum(v6) {
+    Option::Some(v7) => blk2,
+    Option::None(v8) => blk5,
+  })
+
+blk2:
+Statements:
+  (v9: core::panics::PanicResult::<(core::array::Span::<core::integer::u256>,)>) <- core::array::SpanImpl::<core::integer::u256>::slice(v0, v1, v7)
+End:
+  Match(match_enum(v9) {
+    PanicResult::Ok(v10) => blk3,
+    PanicResult::Err(v11) => blk4,
+  })
+
+blk3:
+Statements:
+  (v12: core::array::Span::<core::integer::u256>) <- struct_construct(v4)
+  (v13: core::option::Option::<core::array::Span::<core::integer::u256>>) <- Option::Some(v12)
+  (v14: (core::option::Option::<core::array::Span::<core::integer::u256>>,)) <- struct_construct(v13)
+  (v15: core::panics::PanicResult::<(core::option::Option::<core::array::Span::<core::integer::u256>>,)>) <- PanicResult::Ok(v14)
+End:
+  Return(v15)
+
+blk4:
+Statements:
+  (v16: core::panics::PanicResult::<(core::option::Option::<core::array::Span::<core::integer::u256>>,)>) <- PanicResult::Err(v11)
+End:
+  Return(v16)
+
+blk5:
+Statements:
+  (v17: core::option::Option::<core::array::Span::<core::integer::u256>>) <- Option::None(v8)
+  (v18: (core::option::Option::<core::array::Span::<core::integer::u256>>,)) <- struct_construct(v17)
+  (v19: core::panics::PanicResult::<(core::option::Option::<core::array::Span::<core::integer::u256>>,)>) <- PanicResult::Ok(v18)
+End:
+  Return(v19)
+
+blk6:
+Statements:
+  (v20: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<1637570914057682275393755530660268060279989363>()
+  (v21: core::panics::PanicResult::<(core::option::Option::<core::array::Span::<core::integer::u256>>,)>) <- PanicResult::Err(v20)
+End:
+  Return(v21)
+
+//! > lowering_diagnostics
+
+//! > ==========================================================================
+
+//! > A failed prefix still panics despite the checked subtraction returning None.
+
+//! > test_runner_name
+test_array_reads
+
+//! > cairo_code
+use core::num::traits::CheckedSub;
+
+#[target_function]
+pub fn tail(input: Span<u256>, count: u32) -> Option<Span<u256>> {
+    let _ = input.slice(0, count);
+    let width = input.len().checked_sub(count)?;
+    Some(input.slice(count, width))
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::array::Span::<core::integer::u256>, v1: core::integer::u32
+blk0 (root):
+Statements:
+  (v2: core::integer::u32) <- 0
+  (v3: @core::array::Array::<core::integer::u256>) <- struct_destructure(v0)
+End:
+  Match(match core::array::array_slice::<core::integer::u256>(v3, v2, v1) {
+    Option::Some(v4) => blk1,
+    Option::None => blk6,
+  })
+
+blk1:
+Statements:
+  (v5: core::array::Span::<core::integer::u256>) <- struct_construct(v4)
+  (v6: (core::array::Span::<core::integer::u256>,)) <- struct_construct(v5)
+  (v7: core::integer::u32) <- core::array::SpanImpl::<core::integer::u256>::len(v0)
+  (v8: core::option::Option::<core::integer::u32>) <- core::integer::U32CheckedSub::checked_sub(v7, v1)
+End:
+  Match(match_enum(v8) {
+    Option::Some(v9) => blk2,
+    Option::None(v10) => blk5,
+  })
+
+blk2:
+Statements:
+  (v11: core::panics::PanicResult::<(core::array::Span::<core::integer::u256>,)>) <- core::array::SpanImpl::<core::integer::u256>::slice(v0, v1, v9)
+End:
+  Match(match_enum(v11) {
+    PanicResult::Ok(v12) => blk3,
+    PanicResult::Err(v13) => blk4,
+  })
+
+blk3:
+Statements:
+  (v14: core::array::Span::<core::integer::u256>) <- struct_destructure(v12)
+  (v15: core::option::Option::<core::array::Span::<core::integer::u256>>) <- Option::Some(v14)
+  (v16: (core::option::Option::<core::array::Span::<core::integer::u256>>,)) <- struct_construct(v15)
+  (v17: core::panics::PanicResult::<(core::option::Option::<core::array::Span::<core::integer::u256>>,)>) <- PanicResult::Ok(v16)
+End:
+  Return(v17)
+
+blk4:
+Statements:
+  (v18: core::panics::PanicResult::<(core::option::Option::<core::array::Span::<core::integer::u256>>,)>) <- PanicResult::Err(v13)
+End:
+  Return(v18)
+
+blk5:
+Statements:
+  (v19: core::option::Option::<core::array::Span::<core::integer::u256>>) <- Option::None(v10)
+  (v20: (core::option::Option::<core::array::Span::<core::integer::u256>>,)) <- struct_construct(v19)
+  (v21: core::panics::PanicResult::<(core::option::Option::<core::array::Span::<core::integer::u256>>,)>) <- PanicResult::Ok(v20)
+End:
+  Return(v21)
+
+blk6:
+Statements:
+  (v22: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<1637570914057682275393755530660268060279989363>()
+  (v23: core::panics::PanicResult::<(core::option::Option::<core::array::Span::<core::integer::u256>>,)>) <- PanicResult::Err(v22)
+End:
+  Return(v23)
+
+//! > after
+Parameters: v0: core::array::Span::<core::integer::u256>, v1: core::integer::u32
+blk0 (root):
+Statements:
+  (v2: core::integer::u32) <- 0
+  (v3: @core::array::Array::<core::integer::u256>) <- struct_destructure(v0)
+End:
+  Match(match core::array::array_slice::<core::integer::u256>(v3, v2, v1) {
+    Option::Some(v4) => blk1,
+    Option::None => blk6,
+  })
+
+blk1:
+Statements:
+  (v5: core::integer::u32) <- core::array::SpanImpl::<core::integer::u256>::len(v0)
+  (v6: core::option::Option::<core::integer::u32>) <- core::integer::U32CheckedSub::checked_sub(v5, v1)
+End:
+  Match(match_enum(v6) {
+    Option::Some(v7) => blk2,
+    Option::None(v8) => blk5,
+  })
+
+blk2:
+Statements:
+  (v9: core::panics::PanicResult::<(core::array::Span::<core::integer::u256>,)>) <- core::array::SpanImpl::<core::integer::u256>::slice(v0, v1, v7)
+End:
+  Match(match_enum(v9) {
+    PanicResult::Ok(v10) => blk3,
+    PanicResult::Err(v11) => blk4,
+  })
+
+blk3:
+Statements:
+  (v12: core::array::Span::<core::integer::u256>) <- struct_destructure(v10)
+  (v13: core::option::Option::<core::array::Span::<core::integer::u256>>) <- Option::Some(v12)
+  (v14: (core::option::Option::<core::array::Span::<core::integer::u256>>,)) <- struct_construct(v13)
+  (v15: core::panics::PanicResult::<(core::option::Option::<core::array::Span::<core::integer::u256>>,)>) <- PanicResult::Ok(v14)
+End:
+  Return(v15)
+
+blk4:
+Statements:
+  (v16: core::panics::PanicResult::<(core::option::Option::<core::array::Span::<core::integer::u256>>,)>) <- PanicResult::Err(v11)
+End:
+  Return(v16)
+
+blk5:
+Statements:
+  (v17: core::option::Option::<core::array::Span::<core::integer::u256>>) <- Option::None(v8)
+  (v18: (core::option::Option::<core::array::Span::<core::integer::u256>>,)) <- struct_construct(v17)
+  (v19: core::panics::PanicResult::<(core::option::Option::<core::array::Span::<core::integer::u256>>,)>) <- PanicResult::Ok(v18)
+End:
+  Return(v19)
+
+blk6:
+Statements:
+  (v20: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<1637570914057682275393755530660268060279989363>()
+  (v21: core::panics::PanicResult::<(core::option::Option::<core::array::Span::<core::integer::u256>>,)>) <- PanicResult::Err(v20)
+End:
+  Return(v21)
+
+//! > lowering_diagnostics
+
+//! > ==========================================================================
+
+//! > Residual emptiness keeps the two distinct failure continuations.
+
+//! > test_runner_name
+test_array_reads
+
+//! > cairo_code
+use core::num::traits::CheckedSub;
+
+#[target_function]
+pub fn strict(input: Span<u256>, count: u32) -> Option<Span<u256>> {
+    let head = input.slice(0, count);
+    let width = input.len().checked_sub(count)?;
+    let tail = input.slice(count, width);
+    if tail.is_empty() {
+        Some(head)
+    } else {
+        None
+    }
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::array::Span::<core::integer::u256>, v1: core::integer::u32
+blk0 (root):
+Statements:
+  (v2: core::integer::u32) <- 0
+  (v3: @core::array::Array::<core::integer::u256>) <- struct_destructure(v0)
+End:
+  Match(match core::array::array_slice::<core::integer::u256>(v3, v2, v1) {
+    Option::Some(v4) => blk1,
+    Option::None => blk8,
+  })
+
+blk1:
+Statements:
+  (v5: core::array::Span::<core::integer::u256>) <- struct_construct(v4)
+  (v6: (core::array::Span::<core::integer::u256>,)) <- struct_construct(v5)
+  (v7: core::integer::u32) <- core::array::SpanImpl::<core::integer::u256>::len(v0)
+  (v8: core::option::Option::<core::integer::u32>) <- core::integer::U32CheckedSub::checked_sub(v7, v1)
+End:
+  Match(match_enum(v8) {
+    Option::Some(v9) => blk2,
+    Option::None(v10) => blk7,
+  })
+
+blk2:
+Statements:
+  (v11: core::panics::PanicResult::<(core::array::Span::<core::integer::u256>,)>) <- core::array::SpanImpl::<core::integer::u256>::slice(v0, v1, v9)
+End:
+  Match(match_enum(v11) {
+    PanicResult::Ok(v12) => blk3,
+    PanicResult::Err(v13) => blk6,
+  })
+
+blk3:
+Statements:
+  (v14: core::array::Span::<core::integer::u256>) <- struct_destructure(v12)
+  (v15: core::bool) <- core::array::SpanImpl::<core::integer::u256>::is_empty(v14)
+End:
+  Match(match_enum(v15) {
+    bool::False(v16) => blk4,
+    bool::True(v17) => blk5,
+  })
+
+blk4:
+Statements:
+  (v18: ()) <- struct_construct()
+  (v19: core::option::Option::<core::array::Span::<core::integer::u256>>) <- Option::None(v18)
+  (v20: (core::option::Option::<core::array::Span::<core::integer::u256>>,)) <- struct_construct(v19)
+  (v21: core::panics::PanicResult::<(core::option::Option::<core::array::Span::<core::integer::u256>>,)>) <- PanicResult::Ok(v20)
+End:
+  Return(v21)
+
+blk5:
+Statements:
+  (v22: core::array::Span::<core::integer::u256>) <- struct_destructure(v6)
+  (v23: core::option::Option::<core::array::Span::<core::integer::u256>>) <- Option::Some(v22)
+  (v24: (core::option::Option::<core::array::Span::<core::integer::u256>>,)) <- struct_construct(v23)
+  (v25: core::panics::PanicResult::<(core::option::Option::<core::array::Span::<core::integer::u256>>,)>) <- PanicResult::Ok(v24)
+End:
+  Return(v25)
+
+blk6:
+Statements:
+  (v26: core::panics::PanicResult::<(core::option::Option::<core::array::Span::<core::integer::u256>>,)>) <- PanicResult::Err(v13)
+End:
+  Return(v26)
+
+blk7:
+Statements:
+  (v27: core::option::Option::<core::array::Span::<core::integer::u256>>) <- Option::None(v10)
+  (v28: (core::option::Option::<core::array::Span::<core::integer::u256>>,)) <- struct_construct(v27)
+  (v29: core::panics::PanicResult::<(core::option::Option::<core::array::Span::<core::integer::u256>>,)>) <- PanicResult::Ok(v28)
+End:
+  Return(v29)
+
+blk8:
+Statements:
+  (v30: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<1637570914057682275393755530660268060279989363>()
+  (v31: core::panics::PanicResult::<(core::option::Option::<core::array::Span::<core::integer::u256>>,)>) <- PanicResult::Err(v30)
+End:
+  Return(v31)
+
+//! > after
+Parameters: v0: core::array::Span::<core::integer::u256>, v1: core::integer::u32
+blk0 (root):
+Statements:
+  (v2: core::integer::u32) <- 0
+  (v3: @core::array::Array::<core::integer::u256>) <- struct_destructure(v0)
+End:
+  Match(match core::array::array_slice::<core::integer::u256>(v3, v2, v1) {
+    Option::Some(v4) => blk1,
+    Option::None => blk8,
+  })
+
+blk1:
+Statements:
+  (v5: core::integer::u32) <- core::array::SpanImpl::<core::integer::u256>::len(v0)
+  (v6: core::option::Option::<core::integer::u32>) <- core::integer::U32CheckedSub::checked_sub(v5, v1)
+End:
+  Match(match_enum(v6) {
+    Option::Some(v7) => blk2,
+    Option::None(v8) => blk7,
+  })
+
+blk2:
+Statements:
+  (v9: core::panics::PanicResult::<(core::array::Span::<core::integer::u256>,)>) <- core::array::SpanImpl::<core::integer::u256>::slice(v0, v1, v7)
+End:
+  Match(match_enum(v9) {
+    PanicResult::Ok(v10) => blk3,
+    PanicResult::Err(v11) => blk6,
+  })
+
+blk3:
+Statements:
+  (v12: core::array::Span::<core::integer::u256>) <- struct_destructure(v10)
+  (v13: core::bool) <- core::array::SpanImpl::<core::integer::u256>::is_empty(v12)
+End:
+  Match(match_enum(v13) {
+    bool::False(v14) => blk4,
+    bool::True(v15) => blk5,
+  })
+
+blk4:
+Statements:
+  (v16: ()) <- struct_construct()
+  (v17: core::option::Option::<core::array::Span::<core::integer::u256>>) <- Option::None(v16)
+  (v18: (core::option::Option::<core::array::Span::<core::integer::u256>>,)) <- struct_construct(v17)
+  (v19: core::panics::PanicResult::<(core::option::Option::<core::array::Span::<core::integer::u256>>,)>) <- PanicResult::Ok(v18)
+End:
+  Return(v19)
+
+blk5:
+Statements:
+  (v20: core::array::Span::<core::integer::u256>) <- struct_construct(v4)
+  (v21: core::option::Option::<core::array::Span::<core::integer::u256>>) <- Option::Some(v20)
+  (v22: (core::option::Option::<core::array::Span::<core::integer::u256>>,)) <- struct_construct(v21)
+  (v23: core::panics::PanicResult::<(core::option::Option::<core::array::Span::<core::integer::u256>>,)>) <- PanicResult::Ok(v22)
+End:
+  Return(v23)
+
+blk6:
+Statements:
+  (v24: core::panics::PanicResult::<(core::option::Option::<core::array::Span::<core::integer::u256>>,)>) <- PanicResult::Err(v11)
+End:
+  Return(v24)
+
+blk7:
+Statements:
+  (v25: core::option::Option::<core::array::Span::<core::integer::u256>>) <- Option::None(v8)
+  (v26: (core::option::Option::<core::array::Span::<core::integer::u256>>,)) <- struct_construct(v25)
+  (v27: core::panics::PanicResult::<(core::option::Option::<core::array::Span::<core::integer::u256>>,)>) <- PanicResult::Ok(v26)
+End:
+  Return(v27)
+
+blk8:
+Statements:
+  (v28: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<1637570914057682275393755530660268060279989363>()
+  (v29: core::panics::PanicResult::<(core::option::Option::<core::array::Span::<core::integer::u256>>,)>) <- PanicResult::Err(v28)
+End:
+  Return(v29)
+
+//! > lowering_diagnostics
+
+//! > ==========================================================================
+
+//! > A nonzero start can still fail when subtraction succeeds.
+
+//! > test_runner_name
+test_array_reads
+
+//! > cairo_code
+use core::num::traits::CheckedSub;
+
+#[target_function]
+pub fn nonzero(input: Span<u256>, count: u32) -> Option<Span<u256>> {
+    let _ = input.slice(1, count);
+    let width = input.len().checked_sub(count)?;
+    Some(input.slice(count, width))
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::array::Span::<core::integer::u256>, v1: core::integer::u32
+blk0 (root):
+Statements:
+  (v2: core::integer::u32) <- 1
+  (v3: @core::array::Array::<core::integer::u256>) <- struct_destructure(v0)
+End:
+  Match(match core::array::array_slice::<core::integer::u256>(v3, v2, v1) {
+    Option::Some(v4) => blk1,
+    Option::None => blk6,
+  })
+
+blk1:
+Statements:
+  (v5: core::array::Span::<core::integer::u256>) <- struct_construct(v4)
+  (v6: (core::array::Span::<core::integer::u256>,)) <- struct_construct(v5)
+  (v7: core::integer::u32) <- core::array::SpanImpl::<core::integer::u256>::len(v0)
+  (v8: core::option::Option::<core::integer::u32>) <- core::integer::U32CheckedSub::checked_sub(v7, v1)
+End:
+  Match(match_enum(v8) {
+    Option::Some(v9) => blk2,
+    Option::None(v10) => blk5,
+  })
+
+blk2:
+Statements:
+  (v11: core::panics::PanicResult::<(core::array::Span::<core::integer::u256>,)>) <- core::array::SpanImpl::<core::integer::u256>::slice(v0, v1, v9)
+End:
+  Match(match_enum(v11) {
+    PanicResult::Ok(v12) => blk3,
+    PanicResult::Err(v13) => blk4,
+  })
+
+blk3:
+Statements:
+  (v14: core::array::Span::<core::integer::u256>) <- struct_destructure(v12)
+  (v15: core::option::Option::<core::array::Span::<core::integer::u256>>) <- Option::Some(v14)
+  (v16: (core::option::Option::<core::array::Span::<core::integer::u256>>,)) <- struct_construct(v15)
+  (v17: core::panics::PanicResult::<(core::option::Option::<core::array::Span::<core::integer::u256>>,)>) <- PanicResult::Ok(v16)
+End:
+  Return(v17)
+
+blk4:
+Statements:
+  (v18: core::panics::PanicResult::<(core::option::Option::<core::array::Span::<core::integer::u256>>,)>) <- PanicResult::Err(v13)
+End:
+  Return(v18)
+
+blk5:
+Statements:
+  (v19: core::option::Option::<core::array::Span::<core::integer::u256>>) <- Option::None(v10)
+  (v20: (core::option::Option::<core::array::Span::<core::integer::u256>>,)) <- struct_construct(v19)
+  (v21: core::panics::PanicResult::<(core::option::Option::<core::array::Span::<core::integer::u256>>,)>) <- PanicResult::Ok(v20)
+End:
+  Return(v21)
+
+blk6:
+Statements:
+  (v22: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<1637570914057682275393755530660268060279989363>()
+  (v23: core::panics::PanicResult::<(core::option::Option::<core::array::Span::<core::integer::u256>>,)>) <- PanicResult::Err(v22)
+End:
+  Return(v23)
+
+//! > after
+Parameters: v0: core::array::Span::<core::integer::u256>, v1: core::integer::u32
+blk0 (root):
+Statements:
+  (v2: core::integer::u32) <- 1
+  (v3: @core::array::Array::<core::integer::u256>) <- struct_destructure(v0)
+End:
+  Match(match core::array::array_slice::<core::integer::u256>(v3, v2, v1) {
+    Option::Some(v4) => blk1,
+    Option::None => blk6,
+  })
+
+blk1:
+Statements:
+  (v5: core::integer::u32) <- core::array::SpanImpl::<core::integer::u256>::len(v0)
+  (v6: core::option::Option::<core::integer::u32>) <- core::integer::U32CheckedSub::checked_sub(v5, v1)
+End:
+  Match(match_enum(v6) {
+    Option::Some(v7) => blk2,
+    Option::None(v8) => blk5,
+  })
+
+blk2:
+Statements:
+  (v9: core::panics::PanicResult::<(core::array::Span::<core::integer::u256>,)>) <- core::array::SpanImpl::<core::integer::u256>::slice(v0, v1, v7)
+End:
+  Match(match_enum(v9) {
+    PanicResult::Ok(v10) => blk3,
+    PanicResult::Err(v11) => blk4,
+  })
+
+blk3:
+Statements:
+  (v12: core::array::Span::<core::integer::u256>) <- struct_destructure(v10)
+  (v13: core::option::Option::<core::array::Span::<core::integer::u256>>) <- Option::Some(v12)
+  (v14: (core::option::Option::<core::array::Span::<core::integer::u256>>,)) <- struct_construct(v13)
+  (v15: core::panics::PanicResult::<(core::option::Option::<core::array::Span::<core::integer::u256>>,)>) <- PanicResult::Ok(v14)
+End:
+  Return(v15)
+
+blk4:
+Statements:
+  (v16: core::panics::PanicResult::<(core::option::Option::<core::array::Span::<core::integer::u256>>,)>) <- PanicResult::Err(v11)
+End:
+  Return(v16)
+
+blk5:
+Statements:
+  (v17: core::option::Option::<core::array::Span::<core::integer::u256>>) <- Option::None(v8)
+  (v18: (core::option::Option::<core::array::Span::<core::integer::u256>>,)) <- struct_construct(v17)
+  (v19: core::panics::PanicResult::<(core::option::Option::<core::array::Span::<core::integer::u256>>,)>) <- PanicResult::Ok(v18)
+End:
+  Return(v19)
+
+blk6:
+Statements:
+  (v20: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<1637570914057682275393755530660268060279989363>()
+  (v21: core::panics::PanicResult::<(core::option::Option::<core::array::Span::<core::integer::u256>>,)>) <- PanicResult::Err(v20)
+End:
+  Return(v21)
+
+//! > lowering_diagnostics
+
+//! > ==========================================================================
+
+//! > Another offset cannot prove the suffix.
+
+//! > test_runner_name
+test_array_reads
+
+//! > cairo_code
+use core::num::traits::CheckedSub;
+
+#[target_function]
+pub fn changed(input: Span<u256>, count: u32, offset: u32) -> Option<Span<u256>> {
+    let head = input.slice(0, count);
+    let width = input.len().checked_sub(offset)?;
+    let _ = input.slice(count, width);
+    Some(head)
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::array::Span::<core::integer::u256>, v1: core::integer::u32, v2: core::integer::u32
+blk0 (root):
+Statements:
+  (v3: core::integer::u32) <- 0
+  (v4: @core::array::Array::<core::integer::u256>) <- struct_destructure(v0)
+End:
+  Match(match core::array::array_slice::<core::integer::u256>(v4, v3, v1) {
+    Option::Some(v5) => blk1,
+    Option::None => blk6,
+  })
+
+blk1:
+Statements:
+  (v6: core::array::Span::<core::integer::u256>) <- struct_construct(v5)
+  (v7: (core::array::Span::<core::integer::u256>,)) <- struct_construct(v6)
+  (v8: core::integer::u32) <- core::array::SpanImpl::<core::integer::u256>::len(v0)
+  (v9: core::option::Option::<core::integer::u32>) <- core::integer::U32CheckedSub::checked_sub(v8, v2)
+End:
+  Match(match_enum(v9) {
+    Option::Some(v10) => blk2,
+    Option::None(v11) => blk5,
+  })
+
+blk2:
+Statements:
+  (v12: core::panics::PanicResult::<(core::array::Span::<core::integer::u256>,)>) <- core::array::SpanImpl::<core::integer::u256>::slice(v0, v1, v10)
+End:
+  Match(match_enum(v12) {
+    PanicResult::Ok(v13) => blk3,
+    PanicResult::Err(v14) => blk4,
+  })
+
+blk3:
+Statements:
+  (v15: core::array::Span::<core::integer::u256>) <- struct_destructure(v7)
+  (v16: core::option::Option::<core::array::Span::<core::integer::u256>>) <- Option::Some(v15)
+  (v17: (core::option::Option::<core::array::Span::<core::integer::u256>>,)) <- struct_construct(v16)
+  (v18: core::panics::PanicResult::<(core::option::Option::<core::array::Span::<core::integer::u256>>,)>) <- PanicResult::Ok(v17)
+End:
+  Return(v18)
+
+blk4:
+Statements:
+  (v19: core::panics::PanicResult::<(core::option::Option::<core::array::Span::<core::integer::u256>>,)>) <- PanicResult::Err(v14)
+End:
+  Return(v19)
+
+blk5:
+Statements:
+  (v20: core::option::Option::<core::array::Span::<core::integer::u256>>) <- Option::None(v11)
+  (v21: (core::option::Option::<core::array::Span::<core::integer::u256>>,)) <- struct_construct(v20)
+  (v22: core::panics::PanicResult::<(core::option::Option::<core::array::Span::<core::integer::u256>>,)>) <- PanicResult::Ok(v21)
+End:
+  Return(v22)
+
+blk6:
+Statements:
+  (v23: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<1637570914057682275393755530660268060279989363>()
+  (v24: core::panics::PanicResult::<(core::option::Option::<core::array::Span::<core::integer::u256>>,)>) <- PanicResult::Err(v23)
+End:
+  Return(v24)
+
+//! > after
+Parameters: v0: core::array::Span::<core::integer::u256>, v1: core::integer::u32, v2: core::integer::u32
+blk0 (root):
+Statements:
+  (v3: core::integer::u32) <- 0
+  (v4: @core::array::Array::<core::integer::u256>) <- struct_destructure(v0)
+End:
+  Match(match core::array::array_slice::<core::integer::u256>(v4, v3, v1) {
+    Option::Some(v5) => blk1,
+    Option::None => blk6,
+  })
+
+blk1:
+Statements:
+  (v6: core::integer::u32) <- core::array::SpanImpl::<core::integer::u256>::len(v0)
+  (v7: core::option::Option::<core::integer::u32>) <- core::integer::U32CheckedSub::checked_sub(v6, v2)
+End:
+  Match(match_enum(v7) {
+    Option::Some(v8) => blk2,
+    Option::None(v9) => blk5,
+  })
+
+blk2:
+Statements:
+  (v10: core::panics::PanicResult::<(core::array::Span::<core::integer::u256>,)>) <- core::array::SpanImpl::<core::integer::u256>::slice(v0, v1, v8)
+End:
+  Match(match_enum(v10) {
+    PanicResult::Ok(v11) => blk3,
+    PanicResult::Err(v12) => blk4,
+  })
+
+blk3:
+Statements:
+  (v13: core::array::Span::<core::integer::u256>) <- struct_construct(v5)
+  (v14: core::option::Option::<core::array::Span::<core::integer::u256>>) <- Option::Some(v13)
+  (v15: (core::option::Option::<core::array::Span::<core::integer::u256>>,)) <- struct_construct(v14)
+  (v16: core::panics::PanicResult::<(core::option::Option::<core::array::Span::<core::integer::u256>>,)>) <- PanicResult::Ok(v15)
+End:
+  Return(v16)
+
+blk4:
+Statements:
+  (v17: core::panics::PanicResult::<(core::option::Option::<core::array::Span::<core::integer::u256>>,)>) <- PanicResult::Err(v12)
+End:
+  Return(v17)
+
+blk5:
+Statements:
+  (v18: core::option::Option::<core::array::Span::<core::integer::u256>>) <- Option::None(v9)
+  (v19: (core::option::Option::<core::array::Span::<core::integer::u256>>,)) <- struct_construct(v18)
+  (v20: core::panics::PanicResult::<(core::option::Option::<core::array::Span::<core::integer::u256>>,)>) <- PanicResult::Ok(v19)
+End:
+  Return(v20)
+
+blk6:
+Statements:
+  (v21: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<1637570914057682275393755530660268060279989363>()
+  (v22: core::panics::PanicResult::<(core::option::Option::<core::array::Span::<core::integer::u256>>,)>) <- PanicResult::Err(v21)
+End:
+  Return(v22)
+
+//! > lowering_diagnostics
+
+//! > ==========================================================================
+
+//! > Returning both views preserves both slices.
+
+//! > test_runner_name
+test_array_reads
+
+//! > cairo_code
+use core::num::traits::CheckedSub;
+
+#[target_function]
+pub fn live(input: Span<u256>, count: u32) -> Option<(Span<u256>, Span<u256>)> {
+    let head = input.slice(0, count);
+    let width = input.len().checked_sub(count)?;
+    let tail = input.slice(count, width);
+    Some((head, tail))
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::array::Span::<core::integer::u256>, v1: core::integer::u32
+blk0 (root):
+Statements:
+  (v2: core::integer::u32) <- 0
+  (v3: @core::array::Array::<core::integer::u256>) <- struct_destructure(v0)
+End:
+  Match(match core::array::array_slice::<core::integer::u256>(v3, v2, v1) {
+    Option::Some(v4) => blk1,
+    Option::None => blk6,
+  })
+
+blk1:
+Statements:
+  (v5: core::array::Span::<core::integer::u256>) <- struct_construct(v4)
+  (v6: (core::array::Span::<core::integer::u256>,)) <- struct_construct(v5)
+  (v7: core::integer::u32) <- core::array::SpanImpl::<core::integer::u256>::len(v0)
+  (v8: core::option::Option::<core::integer::u32>) <- core::integer::U32CheckedSub::checked_sub(v7, v1)
+End:
+  Match(match_enum(v8) {
+    Option::Some(v9) => blk2,
+    Option::None(v10) => blk5,
+  })
+
+blk2:
+Statements:
+  (v11: core::panics::PanicResult::<(core::array::Span::<core::integer::u256>,)>) <- core::array::SpanImpl::<core::integer::u256>::slice(v0, v1, v9)
+End:
+  Match(match_enum(v11) {
+    PanicResult::Ok(v12) => blk3,
+    PanicResult::Err(v13) => blk4,
+  })
+
+blk3:
+Statements:
+  (v14: core::array::Span::<core::integer::u256>) <- struct_destructure(v6)
+  (v15: core::array::Span::<core::integer::u256>) <- struct_destructure(v12)
+  (v16: (core::array::Span::<core::integer::u256>, core::array::Span::<core::integer::u256>)) <- struct_construct(v14, v15)
+  (v17: core::option::Option::<(core::array::Span::<core::integer::u256>, core::array::Span::<core::integer::u256>)>) <- Option::Some(v16)
+  (v18: (core::option::Option::<(core::array::Span::<core::integer::u256>, core::array::Span::<core::integer::u256>)>,)) <- struct_construct(v17)
+  (v19: core::panics::PanicResult::<(core::option::Option::<(core::array::Span::<core::integer::u256>, core::array::Span::<core::integer::u256>)>,)>) <- PanicResult::Ok(v18)
+End:
+  Return(v19)
+
+blk4:
+Statements:
+  (v20: core::panics::PanicResult::<(core::option::Option::<(core::array::Span::<core::integer::u256>, core::array::Span::<core::integer::u256>)>,)>) <- PanicResult::Err(v13)
+End:
+  Return(v20)
+
+blk5:
+Statements:
+  (v21: core::option::Option::<(core::array::Span::<core::integer::u256>, core::array::Span::<core::integer::u256>)>) <- Option::None(v10)
+  (v22: (core::option::Option::<(core::array::Span::<core::integer::u256>, core::array::Span::<core::integer::u256>)>,)) <- struct_construct(v21)
+  (v23: core::panics::PanicResult::<(core::option::Option::<(core::array::Span::<core::integer::u256>, core::array::Span::<core::integer::u256>)>,)>) <- PanicResult::Ok(v22)
+End:
+  Return(v23)
+
+blk6:
+Statements:
+  (v24: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<1637570914057682275393755530660268060279989363>()
+  (v25: core::panics::PanicResult::<(core::option::Option::<(core::array::Span::<core::integer::u256>, core::array::Span::<core::integer::u256>)>,)>) <- PanicResult::Err(v24)
+End:
+  Return(v25)
+
+//! > after
+Parameters: v0: core::array::Span::<core::integer::u256>, v1: core::integer::u32
+blk0 (root):
+Statements:
+  (v2: core::integer::u32) <- 0
+  (v3: @core::array::Array::<core::integer::u256>) <- struct_destructure(v0)
+End:
+  Match(match core::array::array_slice::<core::integer::u256>(v3, v2, v1) {
+    Option::Some(v4) => blk1,
+    Option::None => blk6,
+  })
+
+blk1:
+Statements:
+  (v5: core::integer::u32) <- core::array::SpanImpl::<core::integer::u256>::len(v0)
+  (v6: core::option::Option::<core::integer::u32>) <- core::integer::U32CheckedSub::checked_sub(v5, v1)
+End:
+  Match(match_enum(v6) {
+    Option::Some(v7) => blk2,
+    Option::None(v8) => blk5,
+  })
+
+blk2:
+Statements:
+  (v9: core::panics::PanicResult::<(core::array::Span::<core::integer::u256>,)>) <- core::array::SpanImpl::<core::integer::u256>::slice(v0, v1, v7)
+End:
+  Match(match_enum(v9) {
+    PanicResult::Ok(v10) => blk3,
+    PanicResult::Err(v11) => blk4,
+  })
+
+blk3:
+Statements:
+  (v12: core::array::Span::<core::integer::u256>) <- struct_construct(v4)
+  (v13: core::array::Span::<core::integer::u256>) <- struct_destructure(v10)
+  (v14: (core::array::Span::<core::integer::u256>, core::array::Span::<core::integer::u256>)) <- struct_construct(v12, v13)
+  (v15: core::option::Option::<(core::array::Span::<core::integer::u256>, core::array::Span::<core::integer::u256>)>) <- Option::Some(v14)
+  (v16: (core::option::Option::<(core::array::Span::<core::integer::u256>, core::array::Span::<core::integer::u256>)>,)) <- struct_construct(v15)
+  (v17: core::panics::PanicResult::<(core::option::Option::<(core::array::Span::<core::integer::u256>, core::array::Span::<core::integer::u256>)>,)>) <- PanicResult::Ok(v16)
+End:
+  Return(v17)
+
+blk4:
+Statements:
+  (v18: core::panics::PanicResult::<(core::option::Option::<(core::array::Span::<core::integer::u256>, core::array::Span::<core::integer::u256>)>,)>) <- PanicResult::Err(v11)
+End:
+  Return(v18)
+
+blk5:
+Statements:
+  (v19: core::option::Option::<(core::array::Span::<core::integer::u256>, core::array::Span::<core::integer::u256>)>) <- Option::None(v8)
+  (v20: (core::option::Option::<(core::array::Span::<core::integer::u256>, core::array::Span::<core::integer::u256>)>,)) <- struct_construct(v19)
+  (v21: core::panics::PanicResult::<(core::option::Option::<(core::array::Span::<core::integer::u256>, core::array::Span::<core::integer::u256>)>,)>) <- PanicResult::Ok(v20)
+End:
+  Return(v21)
+
+blk6:
+Statements:
+  (v22: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<1637570914057682275393755530660268060279989363>()
+  (v23: core::panics::PanicResult::<(core::option::Option::<(core::array::Span::<core::integer::u256>, core::array::Span::<core::integer::u256>)>,)>) <- PanicResult::Err(v22)
+End:
+  Return(v23)
+
+//! > lowering_diagnostics
+
+//! > ==========================================================================
+
+//! > An isolated multi-cell width stays checked without a split.
+
+//! > test_runner_name
+test_array_reads
+
+//! > cairo_code
+use core::num::traits::CheckedSub;
+
+#[target_function]
+pub fn count_only(input: Span<u256>, from: u32, count: u32) -> usize {
+    input.slice(from, count).len()
+}
+
+//! > semantic_diagnostics
+
+//! > before
+Parameters: v0: core::array::Span::<core::integer::u256>, v1: core::integer::u32, v2: core::integer::u32
+blk0 (root):
+Statements:
+  (v3: @core::array::Array::<core::integer::u256>) <- struct_destructure(v0)
+End:
+  Match(match core::array::array_slice::<core::integer::u256>(v3, v1, v2) {
+    Option::Some(v4) => blk1,
+    Option::None => blk2,
+  })
+
+blk1:
+Statements:
+  (v5: core::array::Span::<core::integer::u256>) <- struct_construct(v4)
+  (v6: (core::array::Span::<core::integer::u256>,)) <- struct_construct(v5)
+  (v7: core::array::Span::<core::integer::u256>) <- struct_destructure(v6)
+  (v8: core::integer::u32) <- core::array::SpanImpl::<core::integer::u256>::len(v7)
+  (v9: (core::integer::u32,)) <- struct_construct(v8)
+  (v10: core::panics::PanicResult::<(core::integer::u32,)>) <- PanicResult::Ok(v9)
+End:
+  Return(v10)
+
+blk2:
+Statements:
+  (v11: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<1637570914057682275393755530660268060279989363>()
+  (v12: core::panics::PanicResult::<(core::integer::u32,)>) <- PanicResult::Err(v11)
+End:
+  Return(v12)
+
+//! > after
+Parameters: v0: core::array::Span::<core::integer::u256>, v1: core::integer::u32, v2: core::integer::u32
+blk0 (root):
+Statements:
+  (v3: @core::array::Array::<core::integer::u256>) <- struct_destructure(v0)
+End:
+  Match(match core::array::array_slice::<core::integer::u256>(v3, v1, v2) {
+    Option::Some(v4) => blk1,
+    Option::None => blk2,
+  })
+
+blk1:
+Statements:
+  (v5: core::array::Span::<core::integer::u256>) <- struct_construct(v4)
+  (v6: core::integer::u32) <- core::array::SpanImpl::<core::integer::u256>::len(v5)
+  (v7: (core::integer::u32,)) <- struct_construct(v6)
+  (v8: core::panics::PanicResult::<(core::integer::u32,)>) <- PanicResult::Ok(v7)
+End:
+  Return(v8)
+
+blk2:
+Statements:
+  (v9: (core::panics::Panic, core::array::Array::<core::felt252>)) <- core::panic_with_const_felt252::<1637570914057682275393755530660268060279989363>()
+  (v10: core::panics::PanicResult::<(core::integer::u32,)>) <- PanicResult::Err(v9)
+End:
+  Return(v10)
+
+//! > lowering_diagnostics
