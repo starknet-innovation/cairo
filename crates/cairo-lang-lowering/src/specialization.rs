@@ -388,19 +388,47 @@ pub fn priv_should_specialize<'db>(
             return Ok(false);
         }
     }
+    // An empty initial accumulator is transient. Pairing can make a
+    // single first trip look smaller than the paired base, even though
+    // the specialized entry then calls the original loop unchanged.
+    let generated_loop = matches!(
+        base.long(db),
+        ids::ConcreteFunctionWithBodyLongId::Generated(ids::GeneratedFunction {
+            key: ids::GeneratedFunctionKey::Loop(_),
+            ..
+        })
+    );
+    if generated_loop
+        && specialized
+            .long(db)
+            .args
+            .iter()
+            .any(|arg| matches!(arg, SpecializationArg::Array(_, values) if values.is_empty()))
+        && crate::optimizations::unroll::append_cursor(
+            db,
+            base,
+            db.lowered_body(base, LoweringStage::PostBaseline)?,
+        )
+    {
+        let entry = db.lowered_body(function_id, LoweringStage::Final)?;
+        for stmt in entry.blocks.iter().flat_map(|(_, b)| &b.statements) {
+            let Statement::Call(call) = stmt else { continue };
+            let Some(target) = call.function.body(db)? else { continue };
+            if target != function_id
+                && (target == base
+                    || matches!(target.long(db), ids::ConcreteFunctionWithBodyLongId::Specialized(s) if s.long(db).base == base))
+            {
+                return Ok(false);
+            }
+        }
+    }
     // A split tail can make the first constant iteration look relatively
     // cheap while still retaining the entire dynamic loop. Do not add a
     // large entry-only copy with multiple direct transfers back to it.
     // Both bodies remain live in this case. Use the smaller inlining
     // budget for a copy that cannot replace its original.
     if candidate >= (crate::inline::DEFAULT_INLINE_SMALL_FUNCTIONS_THRESHOLD / 2) as isize
-        && matches!(
-            base.long(db),
-            ids::ConcreteFunctionWithBodyLongId::Generated(ids::GeneratedFunction {
-                key: ids::GeneratedFunctionKey::Loop(_),
-                ..
-            })
-        )
+        && generated_loop
     {
         let body = db.lowered_body(function_id, LoweringStage::Final)?;
         let mut exits = 0;

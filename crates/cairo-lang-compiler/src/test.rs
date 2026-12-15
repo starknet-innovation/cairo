@@ -1781,3 +1781,49 @@ fn bypass_only_an_unobserved_owned_copy() {
         assert!(keep.contains(copy), "{other}\n{keep}");
     }
 }
+
+#[test]
+fn pair_metered_append_loops_only_with_a_direct_cursor() {
+    use cairo_lang_sierra::program::Statement;
+    let db = RootDatabase::builder().detect_corelib().build().unwrap();
+    let shape = |body: &str| {
+        let source = format!(
+            "
+            #[inline(never)]
+            pub fn transform(v: felt252) -> felt252 {{ v * v }}
+            pub fn collect(mut xs: Span<felt252>) -> Array<felt252> {{
+                let mut ys = array![];
+                while let Some(x) = xs.pop_front() {{ {body} }}
+                ys
+            }}
+        "
+        );
+        let id = setup_test_crate(&db, &source);
+        let config = CompilerConfig { replace_ids: true, ..Default::default() };
+        let p = crate::compile_prepared_db_program(&db, vec![id], config)
+            .unwrap_or_else(|e| panic!("{source}: {e}"));
+        let mut loops = vec![];
+        for (i, f) in p.funcs.iter().enumerate() {
+            if !f.id.to_string().contains("collect::{loop#0}") {
+                continue;
+            }
+            let end = p.funcs.get(i + 1).map_or(p.statements.len(), |g| g.entry_point.0);
+            let statements = &p.statements[f.entry_point.0..end];
+            let count = |name: &str| {
+                statements.iter().filter(|stmt| matches!(stmt, Statement::Invocation(call)
+                    if p.libfunc_declarations.iter().any(|d| d.id == call.libfunc_id && d.long_id.generic_id.0.as_str()==name))).count()
+            };
+            loops.push((
+                count("withdraw_gas"),
+                count("array_snapshot_pop_front"),
+                count("array_append"),
+            ));
+        }
+        loops
+    };
+    // The transient empty accumulator must not create a first-trip clone.
+    assert_eq!(shape("ys.append(*x);"), [(4, 4, 4)]);
+    // Neither an early break nor an arbitrary helper is a plain copy.
+    assert_eq!(shape("if *x == 3 { break; } ys.append(*x);"), [(1, 1, 1)]);
+    assert_eq!(shape("ys.append(transform(*x));"), [(1, 1, 1)]);
+}
