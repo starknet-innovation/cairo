@@ -12,6 +12,7 @@ pub(super) mod guarded_pops;
 pub(super) mod guards;
 pub(super) mod indexing;
 mod joins;
+mod loop_modulus;
 pub(super) mod order;
 mod parameters;
 pub(super) mod relations;
@@ -1040,6 +1041,12 @@ impl<'db, 'mt> ConstFoldingContext<'db, 'mt> {
             || !self.db.optimizations().parameter_ranges()
         {
             return None;
+        }
+        if !recursive
+            && super::loop_invariant::is_loop(self.db, called_base)
+            && let Some(stmt) = self.specialize_loop_modulus(call_stmt, called_base)
+        {
+            return Some(stmt);
         }
         self.specialize_parameters(call_stmt, called_base, recursive)
     }

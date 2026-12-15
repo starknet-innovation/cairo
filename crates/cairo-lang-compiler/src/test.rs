@@ -1697,3 +1697,52 @@ fn compress_only_profitable_repetitions_with_an_exact_product() {
         assert_eq!(shape(&db, debit), [false, false]);
     }
 }
+
+#[test]
+fn specialize_only_loop_invariant_divisors() {
+    use cairo_lang_lowering::optimizations::OptimizationTarget;
+
+    use crate::compile_prepared_db_program;
+
+    let mut db = RootDatabase::builder().detect_corelib().build().unwrap();
+    let compile = |db: &RootDatabase, src: &str| {
+        let id = setup_test_crate(db, src);
+        let config = CompilerConfig { replace_ids: true, ..Default::default() };
+        compile_prepared_db_program(db, vec![id], config).unwrap().to_string()
+    };
+    let src = indoc! {"
+        use core::num::traits::DivRem;
+        pub fn reductions(mut xs: Span<felt252>) -> Array<felt252> {
+            let d: NonZero<u128> = 12289;
+            let mut out = array![];
+            while let Some(v) = xs.pop_front() {
+                let x: u128 = (*v).try_into().unwrap();
+                let (_, r) = DivRem::div_rem(x, d);
+                out.append(r.into());
+            }
+            out
+        }
+    "};
+    let fixed = compile(&db, src);
+    assert!(fixed.contains("bounded_int_div_rem<u128, BoundedInt<12289, 12289>>"), "{fixed}");
+    assert!(!fixed.contains("u128_safe_divmod"));
+    let dynamic = compile(
+        &db,
+        &src.replace("xs: Span<felt252>", "xs: Span<felt252>, d: NonZero<u128>")
+            .replace("let d: NonZero<u128> = 12289;", ""),
+    );
+    assert!(dynamic.contains("u128_safe_divmod"));
+    // One edge changes d. A constant first trip may be specialized, but
+    // a fully fixed loop would use the wrong modulus for the next item.
+    let changed = compile(
+        &db,
+        &src.replace("let d:", "let mut d:").replace(
+            "out.append(r.into());",
+            "out.append(r.into()); if r == 1 { d = 17; continue; }",
+        ),
+    );
+    assert!(changed.contains("u128_safe_divmod"));
+    OptimizationTarget::from_allowed(|name| name != "bounded_int_div_rem").install(&mut db);
+    let disabled = compile(&db, src);
+    assert!(disabled.contains("u128_safe_divmod") && !disabled.contains("bounded_int_div_rem<"));
+}
