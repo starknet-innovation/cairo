@@ -686,6 +686,17 @@ pub fn core_libfunc_cost(
                 vec![ConstCost::steps(2).into(), ConstCost::steps(2).into()]
             }
         },
+        Blake(BlakeConcreteLibfunc::Blake2sChainChunk(chunk)) => {
+            let n = i32::from(chunk.rounds());
+            vec![BranchCost::Regular {
+                const_cost: ConstCost {
+                    steps: 48 * n + 6,
+                    range_checks: 9 * n,
+                    ..Default::default()
+                },
+                pre_cost: PreCost::n_builtins(CostTokenType::Blake, n),
+            }]
+        }
         // Experimental upper bound only. Never discount a dynamic count based on a hint.
         Blake(BlakeConcreteLibfunc::Blake2sChain(_)) => vec![BranchCost::Regular {
             const_cost: ConstCost::steps(1),

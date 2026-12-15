@@ -489,6 +489,9 @@ pub fn core_libfunc_ap_change<InfoProvider: InvocationApChangeInfoProvider>(
             IntRangeConcreteLibfunc::PopFront(_) => vec![ApChange::Known(1), ApChange::Known(1)],
         },
         Blake(libfunc) => match libfunc {
+            BlakeConcreteLibfunc::Blake2sChainChunk(chunk) => {
+                vec![ApChange::Known(27 * usize::from(chunk.rounds()) + 2)]
+            }
             BlakeConcreteLibfunc::Blake2sChain(_)
             | BlakeConcreteLibfunc::Blake2sCompress(_)
             | BlakeConcreteLibfunc::Blake2sFinalize(_)

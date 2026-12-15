@@ -881,3 +881,56 @@ fn checked_chain_requires_opt_in_and_a_typed_pair_snapshot() {
     let wrong = ProgramParser::new().parse(&sierra.replace("Array<P>", "Array<N>")).unwrap();
     assert!(ProgramRegistryInfo::new(&wrong).is_err());
 }
+
+#[test]
+fn blake_chunks_are_bounded_and_fully_metered() {
+    use cairo_lang_casm::instructions::InstructionBody;
+    use cairo_lang_sierra::extensions::gas::CostTokenType;
+
+    let sierra = indoc! {"
+        type rc = RangeCheck;
+        type u16 = u16;
+        type u32 = u32;
+        type I = Struct<ut@Tuple, u32, u32, u32, u32, u32, u32, u32, u32>;
+        type N = Struct<ut@Tuple, u32, u32, u32, u32, u32>;
+        type Iv = Box<I>;
+        type Output = Box<N>;
+        libfunc chain = blake2s_chain_chunk<ROUNDS>;
+        libfunc store = store_temp<rc>;
+
+        chain([0], [1], [2], [3], [4], [5], [6], [7], [8], [9], [10]) -> ([11], [12]);
+        store([11]) -> ([13]);
+        return([12], [13]);
+
+        test_program@0([0]: rc, [1]: Iv, [2]: u32, [3]: u16, [4]: u32, [5]: u32,
+                       [6]: u32, [7]: u32, [8]: u32, [9]: u32, [10]: u16) -> (Output, rc);
+    "};
+    for arg in ["0", "-1", "9", "257", "u32", "1, 2"] {
+        let program = ProgramParser::new().parse(&sierra.replace("ROUNDS", arg)).unwrap();
+        assert!(ProgramRegistryInfo::new(&program).is_err());
+    }
+    for n in 1..=8_usize {
+        let program =
+            ProgramParser::new().parse(&sierra.replace("ROUNDS", &n.to_string())).unwrap();
+        let info = ProgramRegistryInfo::new(&program).unwrap();
+        let metadata = calc_metadata(&program, &info, Default::default()).unwrap();
+        let costs = &metadata.gas_info.function_costs[&program.funcs[0].id];
+        assert_eq!(usize::try_from(costs[&CostTokenType::Blake]).unwrap(), n);
+        let config = SierraToCasmConfig { gas_usage_check: true, max_bytecode_size: 1024 };
+        let code = compile(&program, &info, &metadata, config).unwrap().instructions;
+        assert_eq!(code.len(), 48 * n + 8);
+        assert_eq!(code.iter().filter(|i| i.inc_ap).count(), 27 * n + 3);
+        let mut count = 0;
+        for inst in code {
+            match inst.body {
+                InstructionBody::Blake2sCompress(op) => {
+                    assert!(op.finalize && inst.inc_ap);
+                    count += 1;
+                }
+                InstructionBody::AssertEq(_) | InstructionBody::Ret(_) => {}
+                _ => panic!("unexpected instruction in checked chain"),
+            }
+        }
+        assert_eq!(count, n);
+    }
+}

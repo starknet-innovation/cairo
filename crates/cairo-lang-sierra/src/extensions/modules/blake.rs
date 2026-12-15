@@ -3,18 +3,22 @@ use num_bigint::BigInt;
 use super::array::ArrayType;
 use super::bounded_int::bounded_int_guarantee_ty;
 use super::boxing::box_ty;
-use super::int::unsigned::Uint32Type;
+use super::int::unsigned::{Uint16Type, Uint32Type};
+use super::range_check::RangeCheckType;
 use super::snapshot::snapshot_ty;
 use super::utils::fixed_size_array_ty;
 use crate::define_libfunc_hierarchy;
 use crate::extensions::lib_func::{
-    LibfuncSignature, OutputVarInfo, SierraApChange, SignatureSpecializationContext,
+    LibfuncSignature, OutputVarInfo, ParamSignature, SierraApChange,
+    SignatureSpecializationContext, SpecializationContext,
 };
 use crate::extensions::{
-    NamedType, NoGenericArgsGenericLibfunc, NoGenericArgsGenericType, OutputVarReferenceInfo,
-    SpecializationError,
+    NamedLibfunc, NamedType, NoGenericArgsGenericLibfunc, NoGenericArgsGenericType,
+    OutputVarReferenceInfo, SignatureBasedConcreteLibfunc, SpecializationError,
+    args_as_single_value,
 };
 use crate::ids::GenericTypeId;
+use crate::program::GenericArg;
 
 /// Type for the state of the Blake2s.
 #[derive(Default)]
@@ -29,6 +33,7 @@ impl NoGenericArgsGenericType for Blake2sState {
 
 define_libfunc_hierarchy! {
     pub enum BlakeLibfunc {
+        Blake2sChainChunk(Blake2sChainChunkLibfunc),
         Blake2sChain(Blake2sChainLibFunc),
         Blake2sCompress(Blake2sCompressLibFunc),
         Blake2sFinalize(Blake2sFinalizeLibFunc),
@@ -157,4 +162,81 @@ fn u32_guarantee_message_ty(
 ) -> Result<crate::ids::ConcreteTypeId, SpecializationError> {
     let u32_guarantee_ty = bounded_int_guarantee_ty(context, BigInt::ZERO, BigInt::from(u32::MAX))?;
     box_ty(context, fixed_size_array_ty(context, u32_guarantee_ty, 16)?)
+}
+
+/// A bounded run of regular SHRiNCS steps with no absorbing nodes.
+/// Unlike the target-specific dynamic chain, this expands to ordinary CASM.
+#[derive(Default)]
+pub struct Blake2sChainChunkLibfunc {}
+
+pub struct ConcreteChainChunk {
+    signature: LibfuncSignature,
+    rounds: u8,
+}
+
+impl ConcreteChainChunk {
+    pub fn rounds(&self) -> u8 {
+        self.rounds
+    }
+}
+
+impl SignatureBasedConcreteLibfunc for ConcreteChainChunk {
+    fn signature(&self) -> &LibfuncSignature {
+        &self.signature
+    }
+}
+
+fn chunk_length(args: &[GenericArg]) -> Result<u8, SpecializationError> {
+    match u8::try_from(args_as_single_value(args)?) {
+        Ok(n @ 1..=8) => Ok(n),
+        _ => Err(SpecializationError::UnsupportedGenericArg),
+    }
+}
+
+impl NamedLibfunc for Blake2sChainChunkLibfunc {
+    const STR_ID: &'static str = "blake2s_chain_chunk";
+    type Concrete = ConcreteChainChunk;
+
+    fn specialize_signature(
+        &self,
+        context: &dyn SignatureSpecializationContext,
+        args: &[GenericArg],
+    ) -> Result<LibfuncSignature, SpecializationError> {
+        chunk_length(args)?;
+        let rc = context.get_concrete_type(RangeCheckType::id(), &[])?;
+        let word = context.get_concrete_type(Uint32Type::id(), &[])?;
+        let narrow = context.get_concrete_type(Uint16Type::id(), &[])?;
+        let words = |count| box_ty(context, fixed_size_array_ty(context, word.clone(), count)?);
+        let mut inputs = vec![
+            ParamSignature::new(rc.clone()).with_allow_add_const(),
+            ParamSignature::new(words(8)?),
+            ParamSignature::new(word.clone()),
+            ParamSignature::new(narrow.clone()),
+        ];
+        // Address halves and the four low node limbs.
+        inputs.extend((0..6).map(|_| ParamSignature::new(word.clone())));
+        inputs.push(ParamSignature::new(narrow));
+        Ok(LibfuncSignature::new_non_branch_ex(
+            inputs,
+            vec![
+                OutputVarInfo::new_builtin(rc),
+                OutputVarInfo {
+                    ty: words(5)?,
+                    ref_info: OutputVarReferenceInfo::NewTempVar { idx: 0 },
+                },
+            ],
+            SierraApChange::Known { new_vars_only: false },
+        ))
+    }
+
+    fn specialize(
+        &self,
+        context: &dyn SpecializationContext,
+        args: &[GenericArg],
+    ) -> Result<Self::Concrete, SpecializationError> {
+        Ok(ConcreteChainChunk {
+            signature: self.specialize_signature(context, args)?,
+            rounds: chunk_length(args)?,
+        })
+    }
 }

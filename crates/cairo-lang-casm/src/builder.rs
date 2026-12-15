@@ -319,6 +319,27 @@ impl CasmBuilder {
         self.instructions.push(instruction);
     }
 
+    /// Finalize a 64-byte BLAKE2s frame with a caller-supplied byte counter.
+    /// Like the standalone instruction, the result is an eight-word box.
+    pub fn blake2s_finalize(&mut self, state: Var, byte_count: Var, message: Var) -> Var {
+        use crate::hints::CoreHint;
+        use crate::instructions::Blake2sCompressInstruction;
+
+        assert_eq!(self.curr_ap_change(), self.main_state.allocated.into_or_panic::<usize>());
+        let [state, byte_count, message] = [state, byte_count, message]
+            .map(|v| extract_matches!(self.get_adjusted(v), CellExpression::Deref));
+        let dst = self.alloc_var(false);
+        self.add_hint(
+            |[], [dst]| CoreHint::AllocConstantSize { dst, size: ResOperand::Immediate(8.into()) },
+            [],
+            [dst],
+        );
+        let body = Blake2sCompressInstruction { state, byte_count, message, finalize: true };
+        let instruction = self.next_instruction(InstructionBody::Blake2sCompress(body), true);
+        self.instructions.push(instruction);
+        dst
+    }
+
     /// Writes and increments a buffer.
     /// Useful for RangeCheck and similar buffers.
     /// `buffer` must be a cell reference, or a cell reference with a small added constant.

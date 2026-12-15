@@ -1,3 +1,4 @@
+mod chunk;
 use cairo_lang_casm::cell_expression::CellExpression;
 use cairo_lang_casm::cell_ref;
 use cairo_lang_casm::hints::CoreHint;
@@ -14,6 +15,7 @@ pub fn build(
     builder: CompiledInvocationBuilder<'_>,
 ) -> Result<CompiledInvocation, InvocationError> {
     match libfunc {
+        BlakeConcreteLibfunc::Blake2sChainChunk(chunk) => chunk::build(builder, chunk.rounds()),
         BlakeConcreteLibfunc::Blake2sChain(_) => build_chain(builder),
         BlakeConcreteLibfunc::Blake2sCompress(_)
         | BlakeConcreteLibfunc::Blake2sCompressGuarantees(_) => build_compress(builder, false),
