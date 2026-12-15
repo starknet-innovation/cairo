@@ -839,3 +839,45 @@ fn compiler_errors(
     };
     TestRunnerResult::success(OrderedHashMap::from([("error".into(), error_str)]))
 }
+
+#[test]
+fn checked_chain_requires_opt_in_and_a_typed_pair_snapshot() {
+    use cairo_lang_casm::instructions::InstructionBody;
+    use cairo_lang_sierra::extensions::gas::CostTokenType;
+
+    let sierra = indoc! {"
+        type u32 = u32;
+        type D = Struct<ut@Tuple, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32>;
+        type P = Struct<ut@Tuple, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32>;
+        type N = Struct<ut@Tuple, u32, u32, u32, u32, u32>;
+        type Descriptor = Box<D>;
+        type Rows = Array<P>;
+        type Pairs = Snapshot<Rows>;
+        type Output = Box<N>;
+        libfunc chain = blake2s_chain;
+
+        chain([0], [1]) -> ([2]);
+        return([2]);
+
+        test_program@0([0]: Descriptor, [1]: Pairs) -> (Output);
+    "};
+    let program = ProgramParser::new().parse(sierra).unwrap();
+    let info = ProgramRegistryInfo::new(&program).unwrap();
+    let metadata = calc_metadata(&program, &info, Default::default()).unwrap();
+    let costs = &metadata.gas_info.function_costs[&program.funcs[0].id];
+    assert_eq!(costs[&CostTokenType::Blake], 53);
+    let config = SierraToCasmConfig { gas_usage_check: true, max_bytecode_size: 2 };
+    let result = compile(&program, &info, &metadata, config);
+    if cfg!(feature = "perseverance-blake-chain") {
+        let code = result.unwrap().instructions;
+        assert_eq!(code.len(), 2);
+        assert!(matches!(code[0].body, InstructionBody::Blake2sChain { .. }));
+        assert!(code[0].inc_ap);
+        assert_eq!(code[0].hints.len(), 1);
+    } else {
+        assert!(result.unwrap_err().to_string().contains("Perseverance"));
+    }
+    // Changing the table shape must fail before execution.
+    let wrong = ProgramParser::new().parse(&sierra.replace("Array<P>", "Array<N>")).unwrap();
+    assert!(ProgramRegistryInfo::new(&wrong).is_err());
+}

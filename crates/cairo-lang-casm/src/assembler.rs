@@ -62,6 +62,7 @@ pub enum OpcodeExtension {
     Stone,
     Blake2s,
     Blake2sFinalize,
+    Blake2sChain,
     QM31,
 }
 
@@ -229,6 +230,24 @@ impl Instruction {
                     fp_update: FpUpdate::Dst,
                     opcode: Opcode::Ret,
                     opcode_extension: OpcodeExtension::Stone,
+                }
+            }
+            InstructionBody::Blake2sChain { descriptor, start, end } => {
+                assert!(self.inc_ap);
+                InstructionRepr {
+                    off0: descriptor.offset,
+                    off1: start.offset,
+                    off2: end.offset,
+                    imm: None,
+                    dst_register: descriptor.register,
+                    op0_register: start.register,
+                    op1_addr: end.register.to_op1_addr(),
+                    res: Res::Op1,
+                    pc_update: PcUpdate::Regular,
+                    ap_update: ApUpdate::Add1,
+                    fp_update: FpUpdate::Regular,
+                    opcode: Opcode::Nop,
+                    opcode_extension: OpcodeExtension::Blake2sChain,
                 }
             }
             InstructionBody::Blake2sCompress(insn) => {

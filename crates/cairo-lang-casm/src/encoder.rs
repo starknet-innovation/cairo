@@ -124,6 +124,9 @@ impl InstructionRepr {
             OpcodeExtension::Blake2sFinalize => {
                 bigint_encoding |= BigInt::from(2) << OPCODE_EXT_OFFSET
             }
+            OpcodeExtension::Blake2sChain => {
+                bigint_encoding |= BigInt::from(4) << OPCODE_EXT_OFFSET
+            }
             OpcodeExtension::QM31 => bigint_encoding |= BigInt::from(3) << OPCODE_EXT_OFFSET,
         };
         if let Some(imm) = self.imm { vec![bigint_encoding, imm] } else { vec![bigint_encoding] }

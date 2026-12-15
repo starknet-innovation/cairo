@@ -1,8 +1,10 @@
 use num_bigint::BigInt;
 
+use super::array::ArrayType;
 use super::bounded_int::bounded_int_guarantee_ty;
 use super::boxing::box_ty;
 use super::int::unsigned::Uint32Type;
+use super::snapshot::snapshot_ty;
 use super::utils::fixed_size_array_ty;
 use crate::define_libfunc_hierarchy;
 use crate::extensions::lib_func::{
@@ -27,11 +29,40 @@ impl NoGenericArgsGenericType for Blake2sState {
 
 define_libfunc_hierarchy! {
     pub enum BlakeLibfunc {
+        Blake2sChain(Blake2sChainLibFunc),
         Blake2sCompress(Blake2sCompressLibFunc),
         Blake2sFinalize(Blake2sFinalizeLibFunc),
         Blake2sCompressGuarantees(Blake2sCompressGuaranteesLibFunc),
         Blake2sFinalizeGuarantees(Blake2sFinalizeGuaranteesLibFunc),
     }, BlakeConcreteLibfunc
+}
+
+/// Experimental SHRiNCS chain. The target checks the descriptor, pair
+/// cursor, native compression inputs, reductions and final five words.
+#[derive(Default)]
+pub struct Blake2sChainLibFunc {}
+impl NoGenericArgsGenericLibfunc for Blake2sChainLibFunc {
+    const STR_ID: &'static str = "blake2s_chain";
+
+    fn specialize_signature(
+        &self,
+        context: &dyn SignatureSpecializationContext,
+    ) -> Result<LibfuncSignature, SpecializationError> {
+        let word = context.get_concrete_type(Uint32Type::id(), &[])?;
+        let words = |count| fixed_size_array_ty(context, word.clone(), count);
+        let descriptor = box_ty(context, words(12)?)?;
+        let pairs =
+            snapshot_ty(context, context.get_wrapped_concrete_type(ArrayType::id(), words(10)?)?)?;
+        let output = box_ty(context, words(5)?)?;
+        Ok(LibfuncSignature::new_non_branch(
+            vec![descriptor, pairs],
+            vec![OutputVarInfo {
+                ty: output,
+                ref_info: OutputVarReferenceInfo::NewTempVar { idx: 0 },
+            }],
+            SierraApChange::Known { new_vars_only: true },
+        ))
+    }
 }
 
 /// Libfunc for the Blake2s compress function.

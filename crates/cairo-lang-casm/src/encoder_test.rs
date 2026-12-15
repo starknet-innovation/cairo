@@ -117,6 +117,19 @@ fn test_encode_multiple(casm: CasmContext, expected: Vec<i128>) {
 
 #[test_case(
     Instruction::new(
+        InstructionBody::Blake2sChain {
+            descriptor: cell_ref!([fp + -1]),
+            start: cell_ref!([fp + 0]),
+            end: cell_ref!([ap + 0]),
+        },
+        true,
+    ),
+    0x2_0813_8000_8000_7fff,
+    None;
+    "blake2s_chain descriptor fp minus one, start fp, end ap"
+)]
+#[test_case(
+    Instruction::new(
         InstructionBody::Blake2sCompress(Blake2sCompressInstruction {
             state: cell_ref!([fp + 0]),
             message: cell_ref!([ap + 0]),

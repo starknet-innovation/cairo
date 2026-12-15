@@ -14,6 +14,7 @@
         "array_snapshot_pop_back",
         "array_snapshot_pop_front",
         "bitwise",
+        "blake2s_chain",
         "blake2s_compress",
         "blake2s_compress_guarantees",
         "blake2s_finalize",

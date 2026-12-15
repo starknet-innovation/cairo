@@ -20,6 +20,12 @@ pub enum InstructionBody {
     Jump(JumpInstruction),
     Ret(RetInstruction),
     Blake2sCompress(Blake2sCompressInstruction),
+    /// Experimental Perseverance opcode. Output pointer in [ap].
+    Blake2sChain {
+        descriptor: CellRef,
+        start: CellRef,
+        end: CellRef,
+    },
 }
 impl InstructionBody {
     pub fn op_size(&self) -> usize {
@@ -31,6 +37,7 @@ impl InstructionBody {
             InstructionBody::Jnz(insn) => insn.op_size(),
             InstructionBody::Ret(insn) => insn.op_size(),
             InstructionBody::Blake2sCompress(insn) => insn.op_size(),
+            InstructionBody::Blake2sChain { .. } => 1,
         }
     }
 }
@@ -45,6 +52,9 @@ impl Display for InstructionBody {
             InstructionBody::Jump(insn) => write!(f, "{insn}",),
             InstructionBody::Ret(insn) => write!(f, "{insn}",),
             InstructionBody::Blake2sCompress(insn) => write!(f, "{insn}",),
+            InstructionBody::Blake2sChain { descriptor, start, end } => {
+                write!(f, "blake2s_chain {descriptor}, {start}, {end}")
+            }
         }
     }
 }

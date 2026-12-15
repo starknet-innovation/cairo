@@ -686,6 +686,11 @@ pub fn core_libfunc_cost(
                 vec![ConstCost::steps(2).into(), ConstCost::steps(2).into()]
             }
         },
+        // Experimental upper bound only. Never discount a dynamic count based on a hint.
+        Blake(BlakeConcreteLibfunc::Blake2sChain(_)) => vec![BranchCost::Regular {
+            const_cost: ConstCost::steps(1),
+            pre_cost: PreCost::n_builtins(CostTokenType::Blake, 53),
+        }],
         Blake(
             BlakeConcreteLibfunc::Blake2sCompress(_)
             | BlakeConcreteLibfunc::Blake2sFinalize(_)

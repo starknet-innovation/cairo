@@ -30,3 +30,4 @@ tracing.workspace = true
 
 [features]
 testing = []
+perseverance-blake-chain = []
