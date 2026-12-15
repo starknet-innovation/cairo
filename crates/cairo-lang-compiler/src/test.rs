@@ -1841,3 +1841,27 @@ fn pair_metered_append_loops_only_with_a_direct_cursor() {
     assert_eq!(shape("if *x == 3 { break; } ys.append(*x);"), [(1, 1, 1)]);
     assert_eq!(shape("ys.append(transform(*x));"), [(1, 1, 1)]);
 }
+
+#[test]
+fn reuse_sign_for_reversed_unsigned_difference_only() {
+    let db = RootDatabase::builder().detect_corelib().build().unwrap();
+    let shape = |params: &str, body: &str| {
+        let source = format!("pub fn f({params}) -> u16 {{ {body} }}");
+        let id = setup_test_crate(&db, &source);
+        let config = CompilerConfig { replace_ids: true, ..Default::default() };
+        let p = crate::compile_prepared_db_program(&db, vec![id], config)
+            .unwrap_or_else(|e| panic!("{source}: {e}"));
+        let has = |name: &str| {
+            p.libfunc_declarations.iter().any(|d| d.long_id.generic_id.0.as_str() == name)
+        };
+        (has("bounded_int_constrain"), has("bounded_int_sub"), has("u16_overflowing_sub"))
+    };
+    assert_eq!(shape("a:u16, b:u16", "if a>=b { a-b } else { b-a }"), (true, true, false));
+    // The same type and bounds cannot stand in for SSA identity.
+    assert_eq!(shape("a:u16,b:u16,c:u16", "if a>=b { a-b } else { c-a }"), (false, false, true));
+    // An intervening checked operation can fail.
+    assert_eq!(
+        shape("a:u16,b:u16", "if a>=b { a-b } else { assert(a!=0, 'bad'); b-a }"),
+        (false, false, true)
+    );
+}

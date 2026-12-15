@@ -181,6 +181,7 @@ impl<'db> ApplyOptimization<'db> for OptimizationPhase<'db> {
             }
             OptimizationPhase::FuseConstraints => {
                 super::const_folding::order::fold(db, lowered);
+                super::const_folding::arithmetic::distance::fold(db, function, lowered);
                 super::const_folding::arithmetic::endpoint::fold(db, function, lowered);
                 super::const_folding::arithmetic::fusion::fold(db, lowered);
             }
