@@ -86,6 +86,8 @@ pub enum OptimizationPhase<'db> {
     /// signature and from every call site.
     /// Must be applied exactly once, directly on the `PostBaseline` stage lowering.
     TrimUnusedParams,
+    /// Borrow the source of an exact copy across a read-only loop boundary.
+    BypassSpanCopy,
     VariableForwarding,
     GasRedeposit,
     /// The following is not really an optimization but we want to apply optimizations before and
@@ -216,6 +218,9 @@ impl<'db> ApplyOptimization<'db> for OptimizationPhase<'db> {
             OptimizationPhase::SplitStructs => split_structs(lowered),
             OptimizationPhase::TrimUnreachable => trim_unreachable(db, lowered),
             OptimizationPhase::TrimUnusedParams => trim_unused_params(db, function, lowered)?,
+            OptimizationPhase::BypassSpanCopy => {
+                super::const_folding::span_copy::fold(db, function, lowered)
+            }
             OptimizationPhase::VariableForwarding => variable_forwarding(db, lowered),
             OptimizationPhase::LowerImplicits => lower_implicits(db, function, lowered),
             OptimizationPhase::PairLoopIterations => super::unroll::pair(db, function, lowered),
@@ -363,6 +368,7 @@ pub fn final_optimization_strategy<'db>(db: &'db dyn Database) -> OptimizationSt
                 // trimmed positions refer to its layout, before `LowerImplicits` prepends the
                 // implicit parameters.
                 OptimizationPhase::TrimUnusedParams,
+                OptimizationPhase::BypassSpanCopy,
                 OptimizationPhase::PackLanes,
                 // Cleans up the statements producing the trimmed call arguments.
                 // A dead upcast can still prove a cancellation during

@@ -375,7 +375,18 @@ pub fn priv_should_specialize<'db>(
     let original = db.estimate_size(base)?;
     let candidate = db.estimate_size(function_id)?;
     if original.saturating_mul(8) <= candidate.saturating_mul(10) {
-        return Ok(false);
+        // Account for a removed call to an existing generated loop when
+        // the consumer was inlined to borrow an immutable span directly.
+        let budget = crate::inline::DEFAULT_INLINE_SMALL_FUNCTIONS_THRESHOLD as isize;
+        if !matches!(base.long(db), ids::ConcreteFunctionWithBodyLongId::Semantic(_))
+            || candidate.saturating_sub(budget).saturating_mul(10) >= original.saturating_mul(8)
+            || crate::optimizations::const_folding::span_copy::moved_weight(db, function_id)
+                .is_none_or(|moved| {
+                    candidate.saturating_sub(moved).saturating_mul(10) >= original.saturating_mul(8)
+                })
+        {
+            return Ok(false);
+        }
     }
     // A split tail can make the first constant iteration look relatively
     // cheap while still retaining the entire dynamic loop. Do not add a

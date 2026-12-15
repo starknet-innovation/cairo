@@ -1746,3 +1746,38 @@ fn specialize_only_loop_invariant_divisors() {
     let disabled = compile(&db, src);
     assert!(disabled.contains("u128_safe_divmod") && !disabled.contains("bounded_int_div_rem<"));
 }
+
+#[test]
+fn bypass_only_an_unobserved_owned_copy() {
+    let db = RootDatabase::builder().detect_corelib().build().unwrap();
+    let compile = |src: &str| {
+        let id = setup_test_crate(&db, src);
+        let config = CompilerConfig { replace_ids: true, ..Default::default() };
+        crate::compile_prepared_db_program(&db, vec![id], config).unwrap().to_string()
+    };
+    let src = indoc! {"
+        pub fn first(mut input: Span<felt252>) -> Array<felt252> {
+            let mut cur = array![];
+            while let Some(v) = input.pop_front() { cur.append(*v); }
+            let mut n: u32 = 3;
+            while n != 0 {
+                let x = *cur.span().at(0);
+                cur = array![x + 1];
+                n -= 1;
+            }
+            cur
+        }
+    "};
+    let copy = "first::{loop#0}";
+    let pass = compile(src);
+    assert!(!pass.contains(copy), "{pass}");
+    for other in [
+        src.replace("array![]", "array![9]"),
+        src.replace("cur.append(*v)", "cur.append(*v + 1)"),
+        src.replace("cur = array![x + 1]", "cur.append(x + 1)"),
+        src.replace("cur.append(*v);", "assert(*v != 1, 'changed'); cur.append(*v);"),
+    ] {
+        let keep = compile(&other);
+        assert!(keep.contains(copy), "{other}\n{keep}");
+    }
+}
