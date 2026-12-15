@@ -23,6 +23,7 @@ pub mod cse;
 pub mod dedup_blocks;
 pub mod early_unsafe_panic;
 mod enum_continuation;
+mod field_factor;
 pub mod gas_redeposit;
 mod loop_invariant;
 pub mod match_optimizer;

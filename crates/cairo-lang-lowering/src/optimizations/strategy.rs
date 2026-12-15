@@ -212,6 +212,7 @@ impl<'db> ApplyOptimization<'db> for OptimizationPhase<'db> {
             OptimizationPhase::PruneArithmetic => {
                 super::reorder_statements::with_arithmetic(db, lowered, true);
                 super::cse::reuse_arithmetic(db, lowered);
+                super::field_factor::fold(db, lowered);
             }
             OptimizationPhase::ReorganizeBlocks => reorganize_blocks(lowered),
             OptimizationPhase::ReturnOptimization => return_optimization(db, lowered),
