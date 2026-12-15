@@ -1749,11 +1749,16 @@ fn specialize_only_loop_invariant_divisors() {
 
 #[test]
 fn bypass_only_an_unobserved_owned_copy() {
-    let db = RootDatabase::builder().detect_corelib().build().unwrap();
-    let compile = |src: &str| {
-        let id = setup_test_crate(&db, src);
+    use cairo_lang_lowering::optimizations::config::{LoopMetering, Optimizations};
+    let opts = Optimizations::enabled_with_default_movable_functions(Default::default());
+    let make_db = |options| {
+        RootDatabase::builder().detect_corelib().with_optimizations(options).build().unwrap()
+    };
+    let db = make_db(opts.clone().with_unmetered_identity_copy_elision(true));
+    let compile = |db: &RootDatabase, src: &str| {
+        let id = setup_test_crate(db, src);
         let config = CompilerConfig { replace_ids: true, ..Default::default() };
-        crate::compile_prepared_db_program(&db, vec![id], config).unwrap().to_string()
+        crate::compile_prepared_db_program(db, vec![id], config).unwrap().to_string()
     };
     let src = indoc! {"
         pub fn first(mut input: Span<felt252>) -> Array<felt252> {
@@ -1769,7 +1774,16 @@ fn bypass_only_an_unobserved_owned_copy() {
         }
     "};
     let copy = "first::{loop#0}";
-    let pass = compile(src);
+    for policy in [
+        opts.clone(),
+        opts.clone().with_loop_metering(LoopMetering::Pair),
+        opts.clone().with_loop_metering(LoopMetering::Quad),
+        opts.with_unmetered_identity_copy_elision(true).with_unmetered_identity_copy_elision(false),
+    ] {
+        let keep = compile(&make_db(policy), src);
+        assert!(keep.contains(copy), "{keep}");
+    }
+    let pass = compile(&db, src);
     assert!(!pass.contains(copy), "{pass}");
     for other in [
         src.replace("array![]", "array![9]"),
@@ -1777,7 +1791,7 @@ fn bypass_only_an_unobserved_owned_copy() {
         src.replace("cur = array![x + 1]", "cur.append(x + 1)"),
         src.replace("cur.append(*v);", "assert(*v != 1, 'changed'); cur.append(*v);"),
     ] {
-        let keep = compile(&other);
+        let keep = compile(&db, &other);
         assert!(keep.contains(copy), "{other}\n{keep}");
     }
 }

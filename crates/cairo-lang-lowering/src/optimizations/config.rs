@@ -30,6 +30,8 @@ pub enum LoopMetering {
 #[derive(Default, Debug, Eq, PartialEq, Clone)]
 pub struct OptimizationConfig {
     pub(crate) loop_metering: LoopMetering,
+    /// Allow eliminating all automatic withdrawals of a proved identity copy.
+    pub(crate) unmetered_identity_copy_elision: bool,
     /// A list of functions that can be moved during the reorder_statements optimization.
     pub(crate) moveable_functions: Vec<String>,
     /// Determines whether inlining is disabled.
@@ -57,6 +59,22 @@ impl Optimizations {
         self
     }
 
+    /// Permit removing a non-escaping identity copy together with its gas withdrawals.
+    ///
+    /// Requires sufficient gas and programs that do not depend on the remaining gas.
+    /// This may change out-of-gas behavior, observable gas and class hashes.
+    /// Bounded loop metering alone does not authorize this transformation.
+    pub fn with_unmetered_identity_copy_elision(mut self, allow: bool) -> Self {
+        if let Self::Enabled(config) = &mut self {
+            config.unmetered_identity_copy_elision = allow;
+        }
+        self
+    }
+
+    pub(crate) fn unmetered_identity_copy_elision(&self) -> bool {
+        matches!(self, Self::Enabled(c) if c.unmetered_identity_copy_elision)
+    }
+
     /// Disable only unsigned runtime parameter specialization. Constant
     /// specialization, inlining and the local arithmetic passes are unchanged.
     pub fn without_parameter_ranges(mut self) -> Self {
@@ -79,6 +97,7 @@ impl Optimizations {
             skip_const_folding: false,
             skip_parameter_ranges: false,
             loop_metering: LoopMetering::Single,
+            unmetered_identity_copy_elision: false,
         })
     }
 
@@ -91,6 +110,7 @@ impl Optimizations {
             skip_const_folding: false,
             skip_parameter_ranges: false,
             loop_metering: LoopMetering::Single,
+            unmetered_identity_copy_elision: false,
         })
     }
 

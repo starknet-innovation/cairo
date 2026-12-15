@@ -44,6 +44,7 @@ fn test_trim_unused_params(
             skip_const_folding: false,
             skip_parameter_ranges: false,
             loop_metering: Default::default(),
+            unmetered_identity_copy_elision: false,
         }),
         Some(|db, function_id| {
             Ok(match function_id.long(db) {

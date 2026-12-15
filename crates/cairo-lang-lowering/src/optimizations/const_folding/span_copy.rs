@@ -242,7 +242,9 @@ pub(crate) fn fold<'db>(
     caller: ConcreteFunctionWithBodyId<'db>,
     body: &mut Lowered<'db>,
 ) {
-    if !matches!(db.optimizations().inlining_strategy(), InliningStrategy::Default) {
+    if !db.optimizations().unmetered_identity_copy_elision()
+        || !matches!(db.optimizations().inlining_strategy(), InliningStrategy::Default)
+    {
         return;
     }
     let Some(Plan { entry, ok, call, callee }) =
@@ -273,7 +275,9 @@ pub(crate) fn moved_weight<'db>(
     db: &'db dyn Database,
     caller: ConcreteFunctionWithBodyId<'db>,
 ) -> Option<isize> {
-    if !matches!(db.optimizations().inlining_strategy(), InliningStrategy::Default) {
+    if !db.optimizations().unmetered_identity_copy_elision()
+        || !matches!(db.optimizations().inlining_strategy(), InliningStrategy::Default)
+    {
         return None;
     }
     let body = db.lowered_body(caller, LoweringStage::PostBaseline).ok()?;
