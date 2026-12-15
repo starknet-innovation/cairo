@@ -17,6 +17,7 @@ pub(super) mod order;
 mod parameters;
 pub(super) mod relations;
 mod slices;
+pub(crate) mod span_copy;
 pub(super) mod tail_slices;
 pub(super) mod windows;
 
