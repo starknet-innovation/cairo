@@ -1,6 +1,6 @@
 //! Inline the next iteration at a single direct tail recursion site.
-//! The optional pre-metering policy changes charge boundaries. The storage
-//! optimization below runs after implicit lowering and preserves all charges.
+//! The optional pre-metering policy changes charge boundaries. Storage and
+//! cursor pairing run after implicit lowering, retaining each withdrawal.
 use cairo_lang_defs::ids::{ModuleItemId, NamedLanguageElementId};
 use cairo_lang_diagnostics::Maybe;
 use cairo_lang_filesystem::ids::SmolStrId;
@@ -188,6 +188,18 @@ pub(super) fn pair<'db>(
     if !storage && known_tail::split(db, lowered, base) {
         return;
     }
+    // Apply the same size policy to specialized loops. Otherwise a
+    // one-trip variant can look disproportionately cheap. The clone
+    // retains all implicit arguments, failure exits and gas operations.
+    if !storage && append_cursor(db, f, lowered) {
+        rewrite_tail(db, f, lowered, true);
+        // Another pair only for tiny single-cursor bodies. The tail
+        // checker still requires one direct, type-aligned recursive edge.
+        if lowered.blocks.len() <= 10 {
+            rewrite_tail(db, f, lowered, true);
+        }
+        return;
+    }
     if f != base {
         return;
     }
@@ -239,7 +251,7 @@ fn rewrite_tail<'db>(
         }
     }
     let Some((site, names)) = site else { return };
-    // After implicit lowering, non-storage loops are eligible only for tail splitting.
+    // Outside explicitly admitted families only split a small join.
     if !duplicate_iteration {
         split_tail(db, lowered, site);
         return;
@@ -318,4 +330,86 @@ fn split_tail<'db>(db: &'db dyn Database, lowered: &mut Lowered<'db>, site: Bloc
     let dest = &mut lowered.blocks[pred];
     dest.statements.extend(body.statements);
     dest.end = body.end;
+}
+
+/// Only duplicate small loops that advance an immutable cursor and append
+/// the resulting items. The policy is shared with the specialization cost
+/// heuristic, both before and after implicit parameters have been added.
+/// It never substitutes for checking the tail edge in `rewrite_tail`.
+pub(crate) fn append_cursor<'db>(
+    db: &'db dyn Database,
+    f: ConcreteFunctionWithBodyId<'db>,
+    lowered: &Lowered<'db>,
+) -> bool {
+    if lowered.blocks.len() > 10 || lowered.parameters.len() > 8 {
+        return false;
+    }
+    let Ok(root) = lowered.blocks.root_block() else { return false };
+    let BlockEnd::Match { info: MatchInfo::Extern(meter) } = &root.end else { return false };
+    let [yes, _] = meter.arms.as_slice() else { return false };
+    let first = &lowered.blocks[yes.block_id];
+    let [Statement::StructDestructure(cursor)] = first.statements.as_slice() else { return false };
+    let BlockEnd::Match { info: MatchInfo::Extern(read) } = &first.end else { return false };
+    let [some, _] = read.arms.as_slice() else { return false };
+    let [.., rest, _] = some.var_ids.as_slice() else { return false };
+    let Some(slot) = lowered.parameters.iter().position(|&id| id == cursor.input.var_id) else {
+        return false;
+    };
+    if meter.function != cairo_lang_semantic::corelib::core_withdraw_gas_fns(db)[0].lowered(db)
+        || cursor.outputs.len() != 1
+        || read.inputs.last().map(|v| v.var_id) != Some(cursor.outputs[0])
+    {
+        return false;
+    }
+    let core = ModuleHelper::core(db);
+    let array = core.submodule("array");
+    let reads = ["array_snapshot_pop_front", "array_snapshot_multi_pop_front"]
+        .map(|name| array.extern_function_id(name));
+    let append = array.extern_function_id("array_append");
+    // All secondary checks must be pops. In particular, do not duplicate
+    // general-purpose decoders, conditionals or arithmetic overflow trees.
+    if lowered.blocks.iter().any(|(id, b)| {
+        id != BlockId::root()
+            && matches!(&b.end,
+        BlockEnd::Match{ info } if !matches!(info, MatchInfo::Extern(m)
+            if m.function.get_extern(db).is_some_and(|(id,_)| reads.contains(&id))))
+    }) {
+        return false;
+    }
+    let scalar =
+        ["felt252_add", "felt252_sub", "felt252_mul"].map(|name| core.extern_function_id(name));
+    let redeposit = core.submodule("gas").extern_function_id("redeposit_gas");
+    lowered.blocks.iter().any(|(_, block)| {
+        let [body @ .., Statement::Call(tail)] = block.statements.as_slice() else { return false };
+        if tail.function.body(db) != Ok(Some(f)) {
+            return false;
+        }
+        let Some(next) = tail.inputs.get(slot) else { return false };
+        let mut advances = false;
+        let mut writes = 0;
+        for stmt in body {
+            match stmt {
+                Statement::StructConstruct(make) if make.output == next.var_id => {
+                    advances = matches!(make.inputs.as_slice(), [item] if item.var_id == *rest);
+                }
+                Statement::Call(call) => {
+                    let Some((op, _)) = call.function.get_extern(db) else { return false };
+                    if call.with_coupon || call.is_specialization_base_call {
+                        return false;
+                    }
+                    if op == append {
+                        let [_, elem] = call.inputs.as_slice() else { return false };
+                        if db.type_size(lowered.variables[elem.var_id].ty) != 1 {
+                            return false;
+                        }
+                        writes += 1;
+                    } else if op != redeposit && !scalar.contains(&op) {
+                        return false;
+                    }
+                }
+                _ => {}
+            }
+        }
+        advances && (1..=8).contains(&writes)
+    })
 }
