@@ -18,7 +18,7 @@ use crate::{Lowered, LoweringStage, Statement};
 /// Returns the sorted positions of the parameters of the function that are never used by its
 /// body, based on the [LoweringStage::PostBaseline] lowering.
 #[salsa::tracked(returns(ref))]
-fn unused_parameters<'db>(
+pub(super) fn unused_parameters<'db>(
     db: &'db dyn Database,
     function: ConcreteFunctionWithBodyId<'db>,
 ) -> Vec<usize> {

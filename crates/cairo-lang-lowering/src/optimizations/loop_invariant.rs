@@ -93,6 +93,16 @@ fn plan<'db>(db: &'db dyn Database, f: ConcreteFunctionWithBodyId<'db>) -> Optio
     None
 }
 
+/// A post-trimming redirect must not pass hoisted values into a clone
+/// of the original graph. Signatures can agree even when a scalar slot
+/// has changed meaning without a redundant argument being removed.
+pub(super) fn changes_inputs<'db>(
+    db: &'db dyn Database,
+    f: ConcreteFunctionWithBodyId<'db>,
+) -> bool {
+    is_loop(db, f) && (plan(db, f).is_some() || indexed::proposed(db, f).is_some())
+}
+
 /// If both operands were solely used to compute the invariant, the second
 /// slot can disappear entirely. Trimming coordinates all signature edits.
 pub(super) fn redundant_parameter(

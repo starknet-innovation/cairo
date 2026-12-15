@@ -69,6 +69,7 @@ pub(super) fn plan<'db>(
     let id = SpecializedFunction {
         base,
         args: vec![SpecializationArg::NotSpecialized; call.inputs.len()],
+        collection: None,
         narrow_result: true,
     }
     .intern(db);

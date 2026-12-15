@@ -86,6 +86,8 @@ pub enum OptimizationPhase<'db> {
     /// signature and from every call site.
     /// Must be applied exactly once, directly on the `PostBaseline` stage lowering.
     TrimUnusedParams,
+    /// Propagate a typed element through private array-producing and consuming calls.
+    NarrowCollections,
     /// Borrow the source of an exact copy across a read-only loop boundary.
     BypassSpanCopy,
     VariableForwarding,
@@ -219,6 +221,9 @@ impl<'db> ApplyOptimization<'db> for OptimizationPhase<'db> {
             OptimizationPhase::SplitStructs => split_structs(lowered),
             OptimizationPhase::TrimUnreachable => trim_unreachable(db, lowered),
             OptimizationPhase::TrimUnusedParams => trim_unused_params(db, function, lowered)?,
+            OptimizationPhase::NarrowCollections => {
+                super::const_folding::collections::fold(db, function, lowered)
+            }
             OptimizationPhase::BypassSpanCopy => {
                 super::const_folding::span_copy::fold(db, function, lowered)
             }
@@ -369,6 +374,7 @@ pub fn final_optimization_strategy<'db>(db: &'db dyn Database) -> OptimizationSt
                 // trimmed positions refer to its layout, before `LowerImplicits` prepends the
                 // implicit parameters.
                 OptimizationPhase::TrimUnusedParams,
+                OptimizationPhase::NarrowCollections,
                 OptimizationPhase::BypassSpanCopy,
                 OptimizationPhase::PackLanes,
                 // Cleans up the statements producing the trimmed call arguments.

@@ -5,6 +5,7 @@ mod array_facts;
 pub(super) mod arrays;
 pub(super) mod cast_chains;
 pub(super) mod casts;
+pub(crate) mod collections;
 pub(super) mod cursor;
 pub(super) mod deferred;
 mod divisor;
@@ -1132,6 +1133,7 @@ impl<'db, 'mt> ConstFoldingContext<'db, 'mt> {
         let specialized = SpecializedFunction {
             base: called_function,
             args: specialization_args,
+            collection: None,
             narrow_result: false,
         }
         .intern(self.db);

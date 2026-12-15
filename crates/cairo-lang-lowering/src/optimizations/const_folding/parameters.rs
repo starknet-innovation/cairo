@@ -199,7 +199,8 @@ impl<'db> ConstFoldingContext<'db, '_> {
         {
             return None;
         }
-        let id = SpecializedFunction { base, args, narrow_result: false }.intern(db);
+        let id =
+            SpecializedFunction { base, args, collection: None, narrow_result: false }.intern(db);
         let variant = ConcreteFunctionWithBodyLongId::Specialized(id).intern(db);
         if !profitable(db, variant)?
             || db.estimate_size(variant).ok()? >= db.estimate_size(incumbent).ok()?
@@ -394,7 +395,8 @@ impl<'db> ConstFoldingContext<'db, '_> {
         if args.iter().all(|a| matches!(a, SpecializationArg::NotSpecialized)) {
             return None;
         }
-        let id = SpecializedFunction { base, args, narrow_result: false }.intern(db);
+        let id =
+            SpecializedFunction { base, args, collection: None, narrow_result: false }.intern(db);
         let variant = ConcreteFunctionWithBodyLongId::Specialized(id).intern(db);
         // Read the switch only at an eligible entry. The profitability of
         // a recursive variant must be evaluated with its own back edges

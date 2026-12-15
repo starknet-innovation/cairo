@@ -1865,3 +1865,54 @@ fn reuse_sign_for_reversed_unsigned_difference_only() {
         (false, false, true)
     );
 }
+
+#[test]
+fn preserve_only_private_checked_array_elements() {
+    let db = RootDatabase::builder().detect_corelib().build().unwrap();
+    let shape = |divisor: u128, start: &str, after: &str, term: &str| {
+        let source = format!(
+            r#"
+            #[inline(never)]
+            pub fn residues(xs: Span<felt252>, mut indexes: Span<u16>) -> Array<felt252> {{
+                let mut out = {start};
+                while let Some(index) = indexes.pop_front() {{
+                    let x: u128 = (*xs.at((*index).into())).try_into().unwrap();
+                    out.append((x % {divisor}_u128).into());
+                }}
+                out
+            }}
+            pub fn collect(xs: Span<felt252>, indexes: Span<u16>, a:felt252,b:felt252) -> felt252 {{
+                let vals = residues(xs,indexes);
+                let mut rest=vals.span();
+                let mut total=0;
+                while let Some(chunk) = rest.multi_pop_front::<2>() {{
+                    let [u,v] = (*chunk).unbox();
+                    let x:u8=u.try_into().unwrap();
+                    let y:u8=v.try_into().unwrap();
+                    total += 2*x.into() + y.into() + {term};
+                }}
+                total + {after}
+            }}
+        "#
+        );
+        let id = setup_test_crate(&db, &source);
+        let config = CompilerConfig { replace_ids: true, ..Default::default() };
+        let p = crate::compile_prepared_db_program(&db, vec![id], config)
+            .unwrap_or_else(|e| panic!("{source}: {e}"));
+        let count = |role: &str| p.funcs.iter().filter(|f| f.id.to_string().contains(role)).count();
+        let cast = p
+            .libfunc_declarations
+            .iter()
+            .any(|d| d.long_id.generic_id.0.as_str() == "u8_try_from_felt252");
+        (count("Emit::<"), count("Forward::<"), count("Visit::<"), cast)
+    };
+    let plain = (0, 0, 0, true);
+    assert_eq!(shape(251, "array![]", "a+b", "0"), (1, 1, 1, false));
+    // The bound is inclusive. 256 in the last digit cannot be stored in u8.
+    assert_eq!(shape(257, "array![]", "a+b", "0"), plain);
+    assert_eq!(shape(251, "array![256]", "a+b", "0"), plain);
+    assert_eq!(shape(251, "array![]", "a+b+*vals.at(0)", "0"), plain);
+    assert_eq!(shape(251, "array![]", "a+b+rest.len().into()", "0"), plain);
+    // Hoisting (a+b) into the a slot would recompute (a+b)+b in a clone.
+    assert_eq!(shape(251, "array![]", "0", "(a+b)+b"), plain);
+}

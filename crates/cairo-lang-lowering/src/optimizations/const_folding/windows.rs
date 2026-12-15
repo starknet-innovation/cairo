@@ -48,13 +48,12 @@ struct Bulk<'db> {
 
 /// Resolve the standard fixed-size array witness. Decline unknown corelib
 /// declarations instead of fabricating a function with an incompatible ABI.
-fn bulk<'db>(
+pub(super) fn typed_pop<'db>(
     db: &'db dyn Database,
     elem: TypeId<'db>,
     size: usize,
     source: TypeId<'db>,
-    get: FunctionId<'db>,
-) -> Option<Bulk<'db>> {
+) -> Option<(FunctionId<'db>, TypeId<'db>, TypeId<'db>)> {
     let array = ModuleHelper::core(db).submodule("array");
     let item = |name| db.module_item_by_name(array.id, SmolStrId::from(db, name)).ok().flatten();
     let ModuleItemId::Impl(impl_def_id) = item("FixedSizedArrayInfoImpl")? else { return None };
@@ -84,21 +83,36 @@ fn bulk<'db>(
     let snapshot_box = TypeLongId::Snapshot(corelib::core_box_ty(db, group)).intern(db);
     let sig = db.concrete_function_signature(pop).ok()?;
     let [arg] = sig.params.as_slice() else { return None };
-    let (get_op, get_args) = get.get_extern(db)?;
-    let read = GenericFunctionId::Extern(get_op).concretize(db, get_args);
     if arg.ty != source
         || arg.mutability != Mutability::Reference
         || sig.panicable
         || sig.return_type != corelib::core_option_ty(db, snapshot_box)
-        || sig.implicits != db.concrete_function_signature(read).ok()?.implicits
     {
+        return None;
+    }
+    Some((pop.lowered(db), group, snapshot_box))
+}
+
+fn bulk<'db>(
+    db: &'db dyn Database,
+    elem: TypeId<'db>,
+    size: usize,
+    source: TypeId<'db>,
+    get: FunctionId<'db>,
+) -> Option<Bulk<'db>> {
+    let (pop, group, snapshot_box) = typed_pop(db, elem, size, source)?;
+    let sig = |op: FunctionId<'db>| {
+        let (op, args) = op.get_extern(db)?;
+        db.concrete_function_signature(GenericFunctionId::Extern(op).concretize(db, args)).ok()
+    };
+    if sig(pop)?.implicits != sig(get)?.implicits {
         return None;
     }
     let forward = priv_const_folding_info(db)
         .box_forward_snapshot
         .concretize(db, vec![GenericArgumentId::Type(group)])
         .lowered(db);
-    Some(Bulk { pop: pop.lowered(db), forward, group, snapshot_box })
+    Some(Bulk { pop, forward, group, snapshot_box })
 }
 
 struct Plan<'db> {

@@ -119,7 +119,7 @@ struct Operand<'db> {
 
 impl<'db> super::ConstFoldingLibfuncInfo<'db> {
     /// Read only canonical primitive or bounded integer type witnesses.
-    fn integer_endpoints<'a>(
+    pub(super) fn integer_endpoints<'a>(
         &'a self,
         db: &'db dyn salsa::Database,
         ty: TypeId<'db>,

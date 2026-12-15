@@ -526,6 +526,13 @@ fn lowered_body<'db>(
             lowered
         }
         LoweringStage::PostBaseline => {
+            if let ids::ConcreteFunctionWithBodyLongId::Specialized(id) = function.long(db)
+                && id.long(db).collection.is_some()
+            {
+                return crate::optimizations::const_folding::collections::body(db, *id)
+                    .clone()
+                    .ok_or_else(cairo_lang_diagnostics::skip_diagnostic);
+            }
             // The result variant is created only from a checked copy of
             // this exact optimized graph. Re-running inlining on a wrapper
             // could choose different witnesses or change panic lowering.

@@ -32,7 +32,8 @@ impl<'db> ConstFoldingContext<'db, '_> {
             }
             let mut args = vec![SpecializationArg::NotSpecialized; call.inputs.len()];
             args[slot] = SpecializationArg::Const { value, boxed: false };
-            let id = SpecializedFunction { base, args, narrow_result: false }.intern(db);
+            let id = SpecializedFunction { base, args, collection: None, narrow_result: false }
+                .intern(db);
             let variant = ConcreteFunctionWithBodyLongId::Specialized(id).intern(db);
             if !closed(db, variant)? {
                 continue;
