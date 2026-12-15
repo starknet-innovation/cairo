@@ -164,9 +164,14 @@ impl<'db> AddStoreVariableStatements<'db> {
                             invocation,
                             following,
                             get_libfunc_signature,
+                        ) || self.share_checked_constant(
+                            &state,
+                            invocation,
+                            following,
+                            get_libfunc_signature,
                         ) =>
                     {
-                        // Every leaf would materialize its own copy. Store the
+                        // Every consumer would materialize a copy. Store the
                         // constant once, then let SameAsParam alias that cell.
                         vec![self.prepare_libfunc_argument(
                             &mut state,

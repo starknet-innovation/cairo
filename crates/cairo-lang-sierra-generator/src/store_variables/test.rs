@@ -72,7 +72,12 @@ fn get_libfunc_signature(
             }],
             fallthrough: Some(0),
         },
-        "felt252_const" => LibfuncSignature {
+        "drop" => LibfuncSignature::new_non_branch_ex(
+            vec![ParamSignature::new(felt252_ty.clone()).with_allow_const()],
+            vec![],
+            SierraApChange::Known { new_vars_only: true },
+        ),
+        "felt252_const" | "const_as_immediate" => LibfuncSignature {
             param_signatures: vec![],
             branch_signatures: vec![BranchSignature {
                 vars: vec![OutputVarInfo {
@@ -151,7 +156,7 @@ fn get_libfunc_signature(
             ],
             fallthrough: Some(1),
         },
-        "branch_with_param" => LibfuncSignature {
+        "branch_with_param" | "checked" => LibfuncSignature {
             param_signatures: vec![ParamSignature::new(felt252_ty.clone())],
             branch_signatures: vec![
                 BranchSignature {
@@ -163,7 +168,7 @@ fn get_libfunc_signature(
                     ap_change: SierraApChange::Known { new_vars_only: true },
                 },
             ],
-            fallthrough: Some(1),
+            fallthrough: Some(usize::from(name.as_str() != "checked")),
         },
         "store_temp<felt252>" => LibfuncSignature {
             param_signatures: vec![ParamSignature {
@@ -913,5 +918,41 @@ fn preserve_immediates_and_stop_before_ap_revocation() {
         let output = test_add_store_statements(&db, code, LocalVariables::default(), &["0", "5"]);
         assert_eq!(output[1], "dup(1) -> (1, 2)");
         assert_eq!(output[2], "store_temp<felt252>(2) -> (2)");
+    }
+}
+
+#[test]
+fn checked_constant_lives_only_until_the_last_consumer_or_drop() {
+    use cairo_lang_sierra::program::GenStatement;
+    let db = SierraGenDatabaseForTesting::default();
+    let s = |name, args: &[&str], outs: &[&str]| dummy_simple_statement(&db, name, args, outs);
+    for (changed, should_share) in
+        [("none", true), ("side", false), ("ap", false), ("immediate", false)]
+    {
+        let mut branch = dummy_simple_branch(&db, "checked", &["2"], 0);
+        let pre_sierra::Statement::Sierra(GenStatement::Invocation(inv)) = &mut branch.statement
+        else {
+            unreachable!()
+        };
+        inv.branches.swap(0, 1);
+        let mut code =
+            vec![s("const_as_immediate", &[], &["1"]), s("dup", &["1"], &["1", "2"]), branch];
+        if changed == "ap" {
+            code.push(s("revoke_ap", &[], &[]));
+        }
+        if changed == "immediate" {
+            code.push(s("felt252_add", &["0", "1"], &["3"]));
+        } else {
+            code.push(s("felt252_add", &["1", "0"], &["3"]));
+        }
+        code.extend([dummy_return_statement(&[]), dummy_label(&db, 0)]);
+        if changed == "side" {
+            code.push(s("felt252_add", &["0", "1"], &["4"]));
+        } else {
+            code.push(s("drop", &["1"], &[]));
+        }
+        code.push(dummy_return_statement(&[]));
+        let generated = test_add_store_statements(&db, code, LocalVariables::default(), &["0"]);
+        assert_eq!(generated[1] == "store_temp<felt252>(1) -> (1)", should_share, "{changed}");
     }
 }
